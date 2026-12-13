@@ -1,5 +1,6 @@
 mod accounts;
 mod oidc;
+mod refresh;
 
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 
 pub use accounts::{Account, Session, SignIn, TokenHash};
 pub use oidc::{Client, CodeGrant, RedeemedCode, RotationPolicy, StoredKey};
+pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 

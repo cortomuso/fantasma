@@ -165,7 +165,7 @@ impl Db {
         .await?)
     }
 
-    /// Deletes expired links, sessions and authorization codes, and retired signing keys;
+    /// Deletes expired links, sessions, authorization codes and refresh tokens, and retired signing keys;
     /// returns how many rows went.
     pub async fn sweep_expired(&self) -> Result<u64, Error> {
         let mut swept = 0;
@@ -174,6 +174,7 @@ impl Db {
             sqlx::query!("DELETE FROM sessions WHERE expires_at <= now()"),
             sqlx::query!("DELETE FROM authorization_codes WHERE expires_at <= now()"),
             sqlx::query!("DELETE FROM signing_keys WHERE retires_at <= now()"),
+            sqlx::query!("DELETE FROM refresh_tokens WHERE expires_at <= now()"),
         ] {
             swept += delete.execute(self.write()).await?.rows_affected();
         }

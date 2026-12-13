@@ -36,6 +36,14 @@ impl Token {
         URL_SAFE_NO_PAD.encode(self.0)
     }
 
+    pub(crate) fn from_bytes(bytes: [u8; BYTES]) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8; BYTES] {
+        &self.0
+    }
+
     #[must_use]
     pub fn hash(&self) -> [u8; 32] {
         Sha256::digest(self.0).into()

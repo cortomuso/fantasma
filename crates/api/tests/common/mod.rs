@@ -225,3 +225,46 @@ pub fn header(token: &str) -> serde_json::Value {
 pub fn challenge_for(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }
+
+pub fn authorize_uri(client: &Client, extra: &str) -> String {
+    format!(
+        "/oauth/authorize?response_type=code&client_id={}&redirect_uri={}&scope=openid%20email\
+         &state=xyz&nonce=n-0S6&code_challenge={CHALLENGE}&code_challenge_method=S256{extra}",
+        client.id,
+        url::form_urlencoded::byte_serialize(REDIRECT_URI.as_bytes()).collect::<String>(),
+    )
+}
+
+pub fn token_request(client: &Client, code: &str, verifier: &str) -> String {
+    format!(
+        "grant_type=authorization_code&code={code}&redirect_uri={}&client_id={}&code_verifier={verifier}",
+        url::form_urlencoded::byte_serialize(REDIRECT_URI.as_bytes()).collect::<String>(),
+        client.id
+    )
+}
+
+/// Signs in and runs the authorization request; returns the code from the callback.
+pub async fn code(app: &App, client: &Client, cookie: &str) -> String {
+    let response = app.get(&authorize_uri(client, ""), Some(cookie)).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    query(&location(&response), "code").expect("code")
+}
+
+pub async fn tokens(app: &App, client: &Client) -> serde_json::Value {
+    let cookie = app.signed_in("mario@example.it").await;
+    let code = code(app, client, &cookie).await;
+    let response = app
+        .send(form(
+            "/oauth/token",
+            &token_request(client, &code, VERIFIER),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await
+}
+
+pub async fn assert_oauth_error(response: Response, status: StatusCode, error: &str) {
+    assert_eq!(response.status(), status);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(json(response).await["error"], error);
+}

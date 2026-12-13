@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE refresh_tokens\n             SET token_hash = $2, rotated_at = now(),\n                 expires_at = least(now() + make_interval(secs => $3), absolute_expires_at)\n             WHERE family_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "47da046752baa65554ced9a6491a63268212fa0e9f8ca213fa71d13109d2353c"
+}
