@@ -30,6 +30,8 @@ pub enum Rotation {
     Replayed,
     /// Unknown, expired, or issued to another client.
     Invalid,
+    /// The requested scope goes beyond the grant; the presented secret stays current.
+    Widened,
 }
 
 /// A live refresh token, as introspection reports it.
@@ -70,12 +72,15 @@ impl Db {
     /// Swaps the family's current secret `presented` for `next`. Concurrent rotations serialize on
     /// the family row, so of two requests racing with the same token one rotates and the other,
     /// now holding a stale secret, revokes the family: replay detection cannot tell them apart.
+    /// Only the owning client can trigger replay detection. `narrow` is the space-separated scope
+    /// the caller wants for this access token; anything outside the grant refuses the rotation.
     pub async fn rotate_refresh_token(
         &self,
         family_id: Uuid,
         presented: &TokenHash,
         next: &TokenHash,
         client_id: Uuid,
+        narrow: Option<&str>,
         idle: Duration,
     ) -> Result<Rotation, Error> {
         let mut tx = self.write().begin().await?;
@@ -93,6 +98,9 @@ impl Db {
         else {
             return Ok(Rotation::Invalid);
         };
+        if family.client_id != client_id {
+            return Ok(Rotation::Invalid);
+        }
         if family.token_hash != presented[..] {
             sqlx::query!("DELETE FROM refresh_tokens WHERE family_id = $1", family_id)
                 .execute(&mut *tx)
@@ -100,8 +108,15 @@ impl Db {
             tx.commit().await?;
             return Ok(Rotation::Replayed);
         }
-        if !family.live || family.client_id != client_id {
+        if !family.live {
             return Ok(Rotation::Invalid);
+        }
+        if narrow.is_some_and(|narrow| {
+            narrow
+                .split(' ')
+                .any(|scope| !family.scope.split(' ').any(|granted| granted == scope))
+        }) {
+            return Ok(Rotation::Widened);
         }
         sqlx::query!(
             "UPDATE refresh_tokens

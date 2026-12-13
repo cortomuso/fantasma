@@ -46,6 +46,7 @@ async fn a_link_signs_in_once(pool: PgPool) {
     let session = db.session(&hash(10)).await.expect("session").expect("open");
     assert_eq!(session.account, sign_in.account);
     assert!(session.authenticated_at >= sign_in.account.created_at);
+    assert!(session.age < Duration::from_secs(5), "{:?}", session.age);
     assert_eq!(
         db.account(sign_in.account.id).await.expect("account"),
         Some(sign_in.account)
@@ -129,6 +130,26 @@ async fn links_to_one_address_are_throttled(pool: PgPool) {
             .await
             .expect("issue")
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn concurrent_requests_for_one_address_issue_one_link(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let mut requests = tokio::task::JoinSet::new();
+    for seed in 1..=20 {
+        let db = db.clone();
+        requests.spawn(async move {
+            db.issue_magic_link(&hash(seed), "mario@example.it", None, TTL, COOLDOWN)
+                .await
+                .expect("issue")
+        });
+    }
+    let issued = requests
+        .join_all()
+        .await
+        .into_iter()
+        .filter(|&issued| issued);
+    assert_eq!(issued.count(), 1);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

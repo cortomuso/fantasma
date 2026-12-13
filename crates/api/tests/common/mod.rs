@@ -8,7 +8,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use fantasma_api::{Config, Keys, Limits, SESSION_COOKIE, router};
 use fantasma_auth::{Kek, Mail, Mailer, Sending};
 use fantasma_store::{Client, Db};
@@ -184,6 +184,16 @@ pub fn form(uri: &str, body: &str) -> Request<Body> {
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body.to_owned()))
         .expect("request")
+}
+
+/// Authenticates `request` as a `client_secret_basic` client (RFC 6749 §2.3.1).
+pub fn basic(mut request: Request<Body>, client_id: &str, secret: &str) -> Request<Body> {
+    let credentials = STANDARD.encode(format!("{client_id}:{secret}"));
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Basic {credentials}").parse().expect("header"),
+    );
+    request
 }
 
 pub fn session_cookie(response: &Response) -> Option<String> {

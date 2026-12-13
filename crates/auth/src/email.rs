@@ -25,10 +25,12 @@ impl FromStr for Email {
     type Err = InvalidEmail;
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        let email = raw.trim().to_lowercase();
-        if email.len() > MAX_LEN || !email.is_ascii() {
+        // Check before lowercasing: Unicode case folding maps some non-ASCII letters onto ASCII ones.
+        let trimmed = raw.trim();
+        if trimmed.len() > MAX_LEN || !trimmed.is_ascii() {
             return Err(InvalidEmail);
         }
+        let email = trimmed.to_ascii_lowercase();
         let address = Address::from_str(&email).map_err(|_| InvalidEmail)?;
         if !address.domain().contains('.') {
             return Err(InvalidEmail);
@@ -72,6 +74,7 @@ mod tests {
             "mario@exa mple.it",
             "mario@@example.it",
             "màrio@example.it",
+            "\u{212A}im@example.it",
             "mario@example.it\r\nBcc: victim@example.it",
         ] {
             assert_eq!(raw.parse::<Email>(), Err(InvalidEmail), "{raw:?}");

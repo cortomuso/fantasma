@@ -3,7 +3,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use common::{App, CHALLENGE, VERIFIER, authorize, form, json, location, query};
+use common::{App, CHALLENGE, VERIFIER, authorize, basic, form, json, location, query};
 use sqlx::PgPool;
 
 fn register(body: &serde_json::Value) -> Request<Body> {
@@ -141,12 +141,20 @@ async fn a_web_app_is_confidential_by_default(pool: PgPool) {
     let unauthenticated = app.send(exchange(client_id, &code, redirect, "")).await;
     assert_error(unauthenticated, StatusCode::UNAUTHORIZED, "invalid_client").await;
     let code = code_for(&app, client_id, redirect, "openid%20offline_access").await;
-    let tokens = json(
-        app.send(exchange(
+    let posted = app
+        .send(exchange(
             client_id,
             &code,
             redirect,
             &format!("&client_secret={secret}"),
+        ))
+        .await;
+    assert_error(posted, StatusCode::UNAUTHORIZED, "invalid_client").await;
+    let tokens = json(
+        app.send(basic(
+            exchange(client_id, &code, redirect, ""),
+            client_id,
+            secret,
         ))
         .await,
     )
@@ -155,6 +163,42 @@ async fn a_web_app_is_confidential_by_default(pool: PgPool) {
         tokens["refresh_token"].is_string(),
         "refresh_token was registered"
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_client_authenticates_only_the_way_it_registered(pool: PgPool) {
+    let app = App::new(pool).await;
+    let registration = registered(
+        &app,
+        serde_json::json!({
+            "client_name": "Fanta Post",
+            "redirect_uris": ["https://web.example/cb"],
+            "token_endpoint_auth_method": "client_secret_post"
+        }),
+    )
+    .await;
+    let client_id = registration["client_id"].as_str().expect("id");
+    let secret = registration["client_secret"].as_str().expect("secret");
+    let redirect = "https://web.example/cb";
+
+    let code = code_for(&app, client_id, redirect, "openid").await;
+    let with_basic = app
+        .send(basic(
+            exchange(client_id, &code, redirect, ""),
+            client_id,
+            secret,
+        ))
+        .await;
+    assert_error(with_basic, StatusCode::UNAUTHORIZED, "invalid_client").await;
+    let posted = app
+        .send(exchange(
+            client_id,
+            &code,
+            redirect,
+            &format!("&client_secret={secret}"),
+        ))
+        .await;
+    assert_eq!(posted.status(), StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

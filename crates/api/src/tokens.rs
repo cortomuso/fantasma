@@ -6,13 +6,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use fantasma_auth::{RefreshToken, Token, jwt, pkce};
+use fantasma_auth::{RefreshToken, SigningKey, Token, jwt, pkce};
 use fantasma_store::{Client, RefreshGrant, RefreshLifetime, Rotation};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::keys::Keyring;
 use crate::limits::RetryAfter;
 use crate::{AppState, scopes};
 
@@ -175,7 +176,7 @@ async fn authenticate_client(
     form_id: Option<&str>,
     form_secret: Option<&str>,
 ) -> Result<Client, OAuthError> {
-    let (client_id, secret) = match basic_credentials(headers) {
+    let (client_id, secret, method) = match basic_credentials(headers) {
         Some(credentials) => {
             if form_secret.is_some() {
                 return Err(OAuthError::bad_request(
@@ -184,9 +185,17 @@ async fn authenticate_client(
                 ));
             }
             let (id, secret) = credentials?;
-            (Some(id), Some(secret))
+            (Some(id), Some(secret), "client_secret_basic")
         }
-        None => (form_id.map(str::to_owned), form_secret.map(str::to_owned)),
+        None => (
+            form_id.map(str::to_owned),
+            form_secret.map(str::to_owned),
+            if form_secret.is_some() {
+                "client_secret_post"
+            } else {
+                "none"
+            },
+        ),
     };
     let client_id = client_id
         .as_deref()
@@ -198,20 +207,22 @@ async fn authenticate_client(
         .await
         .map_err(|error| OAuthError::unavailable(&error))?
         .ok_or_else(OAuthError::invalid_client)?;
-    let authenticated = match (&client.secret_hash, secret) {
-        (None, None) => true,
-        (Some(expected), Some(secret)) => Token::parse(&secret).is_some_and(|secret| {
-            // Both sides are hashes of 256-bit secrets, but compare without an early exit anyway.
-            let actual = secret.hash();
-            expected.len() == actual.len()
-                && expected
-                    .iter()
-                    .zip(actual)
-                    .fold(0, |diff, (a, b)| diff | (a ^ b))
-                    == 0
-        }),
-        _ => false,
-    };
+    // A client authenticates only the way it registered (RFC 7591 §2).
+    let authenticated = method == client.token_endpoint_auth_method
+        && match (&client.secret_hash, secret) {
+            (None, None) => true,
+            (Some(expected), Some(secret)) => Token::parse(&secret).is_some_and(|secret| {
+                // Both sides are hashes of 256-bit secrets, but compare without an early exit anyway.
+                let actual = secret.hash();
+                expected.len() == actual.len()
+                    && expected
+                        .iter()
+                        .zip(actual)
+                        .fold(0, |diff, (a, b)| diff | (a ^ b))
+                        == 0
+            }),
+            _ => false,
+        };
     if !authenticated || form_id.is_some_and(|id| id != client.id.to_string()) {
         return Err(OAuthError::invalid_client());
     }
@@ -265,8 +276,18 @@ pub fn verify_access_token(state: &AppState, token: &str) -> Option<AccessClaims
         .then_some(claims)
 }
 
+/// The key to sign with, fetched before a code or refresh token is spent: once one is, minting
+/// must not fail, or the client loses a grant it can no longer redeem.
+fn signing_key(keyring: &Keyring, now: OffsetDateTime) -> Result<&SigningKey, OAuthError> {
+    keyring
+        .signing(now)
+        .ok_or_else(|| OAuthError::unavailable(&"no active signing key"))
+}
+
 /// What a token response is minted from, whichever grant produced it.
 struct Issue<'a> {
+    key: &'a SigningKey,
+    now: OffsetDateTime,
     client: &'a Client,
     account_id: Uuid,
     email: &'a str,
@@ -276,13 +297,9 @@ struct Issue<'a> {
     refresh_token: Option<RefreshToken>,
 }
 
-fn issue(state: &AppState, issue: Issue<'_>) -> Result<Response, OAuthError> {
-    let keyring = state.keys.current();
-    let now = OffsetDateTime::now_utc();
-    let key = keyring
-        .signing(now)
-        .ok_or_else(|| OAuthError::unavailable(&"no active signing key"))?;
-    let iat = now.unix_timestamp();
+fn issue(state: &AppState, issue: Issue<'_>) -> Response {
+    let key = issue.key;
+    let iat = issue.now.unix_timestamp();
     let auth_time = issue.auth_time.unix_timestamp();
     let sub = issue.account_id.to_string();
     let has = |wanted: &str| issue.scope.split(' ').any(|scope| scope == wanted);
@@ -319,7 +336,7 @@ fn issue(state: &AppState, issue: Issue<'_>) -> Result<Response, OAuthError> {
             },
         )
     });
-    Ok((
+    (
         [
             (header::CACHE_CONTROL, NO_STORE),
             (header::PRAGMA, HeaderValue::from_static("no-cache")),
@@ -333,7 +350,7 @@ fn issue(state: &AppState, issue: Issue<'_>) -> Result<Response, OAuthError> {
             id_token,
         }),
     )
-        .into_response())
+        .into_response()
 }
 
 const LIFETIME: RefreshLifetime = RefreshLifetime {
@@ -399,6 +416,9 @@ async fn exchange_code(
         .as_deref()
         .and_then(Token::parse)
         .ok_or_else(OAuthError::invalid_grant)?;
+    let keyring = state.keys.current();
+    let now = OffsetDateTime::now_utc();
+    let key = signing_key(&keyring, now)?;
     // Redeeming burns the code whether or not the checks below pass.
     let redeemed = state
         .db
@@ -443,9 +463,11 @@ async fn exchange_code(
     } else {
         None
     };
-    issue(
+    Ok(issue(
         state,
         Issue {
+            key,
+            now,
             client,
             account_id: grant.account_id,
             email: &redeemed.email,
@@ -454,7 +476,7 @@ async fn exchange_code(
             nonce: grant.nonce,
             refresh_token,
         },
-    )
+    ))
 }
 
 async fn refresh(
@@ -468,27 +490,16 @@ async fn refresh(
         .and_then(RefreshToken::parse)
         .ok_or_else(OAuthError::invalid_grant)?;
     let family = Uuid::from_bytes(presented.family());
-    let narrowed = match request.scope.as_deref() {
-        None => None,
-        Some(requested) => {
-            let invalid_scope =
-                || OAuthError::bad_request("invalid_scope", "scopes can only narrow on refresh");
-            let requested = scopes::parse(Some(requested)).ok_or_else(invalid_scope)?;
-            // Check against the grant before rotating, so a bad request does not cost the token.
-            let current = state
-                .db
-                .active_refresh_token(family, &presented.hash())
-                .await
-                .map_err(|error| OAuthError::unavailable(&error))?;
-            if let Some(current) = current {
-                let granted: Vec<&str> = current.grant.scope.split(' ').collect();
-                if !requested.iter().all(|scope| granted.contains(scope)) {
-                    return Err(invalid_scope());
-                }
-            }
-            Some(requested.join(" "))
-        }
-    };
+    let invalid_scope =
+        || OAuthError::bad_request("invalid_scope", "scopes can only narrow on refresh");
+    // An empty scope is the same as none: the token keeps the family's grant (RFC 6749 §6).
+    let narrowed = scopes::parse(request.scope.as_deref())
+        .ok_or_else(invalid_scope)?
+        .join(" ");
+    let narrowed = Some(narrowed).filter(|narrowed| !narrowed.is_empty());
+    let keyring = state.keys.current();
+    let now = OffsetDateTime::now_utc();
+    let key = signing_key(&keyring, now)?;
     let next = RefreshToken::next(presented.family());
     let rotation = state
         .db
@@ -497,6 +508,7 @@ async fn refresh(
             &presented.hash(),
             &next.hash(),
             client.id,
+            narrowed.as_deref(),
             REFRESH_IDLE,
         )
         .await
@@ -508,11 +520,14 @@ async fn refresh(
             return Err(OAuthError::invalid_grant());
         }
         Rotation::Invalid => return Err(OAuthError::invalid_grant()),
+        Rotation::Widened => return Err(invalid_scope()),
     };
     let scope = narrowed.unwrap_or(grant.scope);
-    issue(
+    Ok(issue(
         state,
         Issue {
+            key,
+            now,
             client,
             account_id: grant.account_id,
             email: &email,
@@ -521,7 +536,7 @@ async fn refresh(
             nonce: None,
             refresh_token: Some(next),
         },
-    )
+    ))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

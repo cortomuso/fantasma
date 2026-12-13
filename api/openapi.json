@@ -219,6 +219,12 @@
               }
             }
           },
+          "429": {
+            "description": "Form posts: a link went to this address within the last minute",
+            "content": {
+              "text/html": {}
+            }
+          },
           "503": {
             "description": "Email delivery is unavailable",
             "content": {

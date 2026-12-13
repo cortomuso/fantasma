@@ -4,10 +4,22 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use common::{App, ORIGIN, assert_problem, json, request_link, session_cookie, sign_in, text};
+use common::{
+    App, ORIGIN, assert_problem, form, json, request_link, session_cookie, sign_in, text,
+};
 use fantasma_api::{MAGIC_LINK_COOLDOWN, SESSION_COOKIE};
-use fantasma_auth::Unconfigured;
+use fantasma_auth::{Mail, Mailer, Sending, Unconfigured};
 use sqlx::PgPool;
+
+/// A relay that accepts the connection and never answers.
+#[derive(Debug)]
+struct Hung;
+
+impl Mailer for Hung {
+    fn send(&self, _: Mail) -> Sending<'_> {
+        Box::pin(std::future::pending())
+    }
+}
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn signs_in_with_an_emailed_link(pool: PgPool) {
@@ -37,7 +49,7 @@ async fn signs_in_with_an_emailed_link(pool: PgPool) {
         .await;
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
-    assert_eq!(page.headers()[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(page.headers()[header::REFERRER_POLICY], "same-origin");
     assert!(
         page.headers()[header::CONTENT_SECURITY_POLICY]
             .to_str()
@@ -127,6 +139,62 @@ async fn repeated_requests_send_one_link_per_cooldown(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_login_form_says_when_a_link_was_just_sent(pool: PgPool) {
+    let app = App::new(pool).await;
+    let first = app
+        .send(form("/auth/email", "email=mario%40example.it"))
+        .await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let again = app
+        .send(form("/auth/email", "email=mario%40example.it"))
+        .await;
+    assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        again.headers()[header::RETRY_AFTER],
+        MAGIC_LINK_COOLDOWN.as_secs().to_string().as_str()
+    );
+    assert!(text(again).await.contains("less than a minute ago"));
+    assert_eq!(app.outbox.sent().len(), 1);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_login_form_gets_errors_as_pages(pool: PgPool) {
+    let app = App::new(pool).await;
+    for (body, status, message) in [
+        (
+            "email=mario",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not a valid email address",
+        ),
+        ("nothing=here", StatusCode::UNPROCESSABLE_ENTITY, "email"),
+        (
+            "email=mario%40example.it&return_to=%2Faccount",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "return_to must be an authorization request",
+        ),
+    ] {
+        let response = app.send(form("/auth/email", body)).await;
+        assert_eq!(response.status(), status, "{body}");
+        assert!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .expect("content type")
+                .starts_with("text/html"),
+            "{body}"
+        );
+        assert!(text(response).await.contains(message), "{body}");
+    }
+    let response = app
+        .send_with(
+            Arc::new(Unconfigured),
+            form("/auth/email", "email=mario%40example.it"),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(text(response).await.contains("Go back and try again"));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn rejects_what_is_not_an_email(pool: PgPool) {
     let app = App::new(pool).await;
     let problem = assert_problem(
@@ -173,6 +241,25 @@ async fn failed_delivery_is_reported_and_can_be_retried(pool: PgPool) {
         app.outbox.sent().len(),
         1,
         "the failed attempt does not start a cooldown"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_hung_relay_is_reported_before_the_request_times_out(pool: PgPool) {
+    let app = App::new(pool).await;
+    let response = app
+        .send_with(Arc::new(Hung), request_link("mario@example.it"))
+        .await;
+    assert_problem(response, StatusCode::SERVICE_UNAVAILABLE).await;
+
+    assert_eq!(
+        app.request_link("mario@example.it").await.status(),
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        app.outbox.sent().len(),
+        1,
+        "the abandoned attempt does not start a cooldown"
     );
 }
 

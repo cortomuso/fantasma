@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::pages::page;
+use crate::pages::{escape, page};
 use crate::{AppState, Problem};
 
 pub const MAGIC_LINK_TTL: Duration = Duration::from_mins(15);
@@ -24,7 +24,7 @@ pub const SESSION_COOKIE: &str = "__Host-session";
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 /// The only place sign-in may hand the browser back to: an authorization request it interrupted.
 const RETURN_PREFIX: &str = "/oauth/authorize?";
-const MAX_RETURN_LEN: usize = 4096;
+pub const MAX_RETURN_LEN: usize = 4096;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SignInRequest {
@@ -98,29 +98,71 @@ fn is_form(headers: &HeaderMap) -> bool {
     responses(
         (status = 200, description = "Form posts: a page saying the link is on its way", content_type = "text/html"),
         (status = 202, description = "If the address is valid, a sign-in link is on its way"),
+        (status = 429, description = "Form posts: a link went to this address within the last minute", content_type = "text/html"),
         (status = 422, description = "Not an email address, or not a place to return to", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "Email delivery is unavailable", body = Problem, content_type = "application/problem+json")
     )
 )]
-pub async fn send_magic_link(
-    State(state): State<AppState>,
+pub async fn send_magic_link(State(state): State<AppState>, request: Request) -> Response {
+    if !is_form(request.headers()) {
+        return match request_magic_link(&state, request, false).await {
+            Ok(Sent::Issued | Sent::CoolingDown) => StatusCode::ACCEPTED.into_response(),
+            Err(problem) => problem.into_response(),
+        };
+    }
+    match request_magic_link(&state, request, true).await {
+        Ok(Sent::Issued) => page(
+            StatusCode::OK,
+            "Check your inbox",
+            "<p>If the address is right, a sign-in link is on its way. Open it on any device to continue.</p>",
+        ),
+        // Saying so beats letting the user follow the earlier link, which resumes an earlier request.
+        Ok(Sent::CoolingDown) => {
+            let mut response = page(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Check your inbox",
+                "<p>A sign-in link went to this address less than a minute ago. \
+                 Wait a minute and start again from the application to get a fresh one.</p>",
+            );
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from(MAGIC_LINK_COOLDOWN.as_secs()),
+            );
+            response
+        }
+        Err(problem) => page(
+            StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            "Cannot send a sign-in link",
+            &format!(
+                "<p>{}</p>\n<p>Go back and try again.</p>",
+                escape(problem.detail.as_deref().unwrap_or(problem.title))
+            ),
+        ),
+    }
+}
+
+enum Sent {
+    Issued,
+    /// A link went to the address within the cooldown, so none was sent now.
+    CoolingDown,
+}
+
+async fn request_magic_link(
+    state: &AppState,
     request: Request,
-) -> Result<Response, Problem> {
-    let from_form = is_form(request.headers());
+    from_form: bool,
+) -> Result<Sent, Problem> {
+    let rejected = |status: StatusCode, body: String| Problem::new(status).with_detail(body);
     let request = if from_form {
-        Form::<SignInRequest>::from_request(request, &state)
+        Form::<SignInRequest>::from_request(request, state)
             .await
             .map(|Form(request)| request)
-            .map_err(|rejection| {
-                Problem::new(rejection.status()).with_detail(rejection.body_text())
-            })?
+            .map_err(|rejection| rejected(rejection.status(), rejection.body_text()))?
     } else {
-        Json::<SignInRequest>::from_request(request, &state)
+        Json::<SignInRequest>::from_request(request, state)
             .await
             .map(|Json(request)| request)
-            .map_err(|rejection| {
-                Problem::new(rejection.status()).with_detail(rejection.body_text())
-            })?
+            .map_err(|rejection| rejected(rejection.status(), rejection.body_text()))?
     };
     let email: Email = request
         .email
@@ -146,30 +188,30 @@ pub async fn send_magic_link(
         )
         .await
         .map_err(|error| unavailable(&error))?;
-    if issued {
-        let mut link = state
-            .public_url
-            .join("auth/email/verify")
-            .map_err(|error| unavailable(&error))?;
-        link.query_pairs_mut().append_pair("token", &token.encode());
-        if let Err(error) = state
+    if !issued {
+        return Ok(Sent::CoolingDown);
+    }
+    let mut link = state
+        .public_url
+        .join("auth/email/verify")
+        .map_err(|error| unavailable(&error))?;
+    link.query_pairs_mut().append_pair("token", &token.encode());
+    // Give up on the relay before the request timeout drops this future, so the revoke still runs.
+    let sent = tokio::time::timeout(
+        state.mail_timeout,
+        state
             .mailer
-            .send(Mail::magic_link(email, &link, MAGIC_LINK_TTL))
-            .await
-        {
-            // Free the address for an immediate retry; the link never reached anyone.
-            let _ = state.db.revoke_magic_link(&hash).await;
-            return Err(unavailable(&error));
-        }
-    }
-    if from_form {
-        return Ok(page(
-            StatusCode::OK,
-            "Check your inbox",
-            "<p>If the address is right, a sign-in link is on its way. Open it on any device to continue.</p>",
-        ));
-    }
-    Ok(StatusCode::ACCEPTED.into_response())
+            .send(Mail::magic_link(email, &link, MAGIC_LINK_TTL)),
+    )
+    .await;
+    let failure = match sent {
+        Ok(Ok(())) => return Ok(Sent::Issued),
+        Ok(Err(error)) => error.to_string(),
+        Err(elapsed) => format!("the SMTP relay did not answer: {elapsed}"),
+    };
+    // Free the address for an immediate retry; the link never reached anyone.
+    let _ = state.db.revoke_magic_link(&hash).await;
+    Err(unavailable(&failure))
 }
 
 /// Shows a sign-in button. Mail scanners fetch links to inspect them, so only the POST signs in.
@@ -291,9 +333,8 @@ pub async fn sign_out(
             .await
             .map_err(|error| unavailable(&error))?;
     }
-    let clear = HeaderValue::from_static(
-        "__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
-    );
+    let clear = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax");
+    let clear = HeaderValue::from_str(&clear).map_err(|error| unavailable(&error))?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
 }
 
