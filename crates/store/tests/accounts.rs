@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use fantasma_store::{Db, TokenHash};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 
 const TTL: Duration = Duration::from_mins(15);
 const COOLDOWN: Duration = Duration::from_mins(1);
@@ -211,6 +212,61 @@ async fn ended_sessions_stop_working(pool: PgPool) {
     db.end_session(&hash(10))
         .await
         .expect("ending twice is fine");
+}
+
+/// A replica that has not caught up: the same database, but its tables are empty copies.
+async fn lagging_replica(pool: &PgPool) -> PgPool {
+    sqlx::raw_sql(
+        "CREATE SCHEMA lagging;
+         CREATE TABLE lagging.accounts (LIKE public.accounts);
+         CREATE TABLE lagging.sessions (LIKE public.sessions);",
+    )
+    .execute(pool)
+    .await
+    .expect("schema");
+    let options = (*pool.connect_options())
+        .clone()
+        .options([("search_path", "lagging")]);
+    PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("replica")
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn sessions_read_the_replica_and_fall_back_to_the_primary(pool: PgPool) {
+    let replica = lagging_replica(&pool).await;
+    let db = Db::with_replica(pool, replica.clone());
+    db.ping().await.expect("both pools answer");
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    let signed_in = db
+        .sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
+        .await
+        .expect("sign in")
+        .expect("valid");
+    let session = db.session(&hash(10)).await.expect("session");
+    assert_eq!(
+        session.expect("found on the primary").account,
+        signed_in.account,
+        "right after sign-in"
+    );
+
+    sqlx::raw_sql(
+        "INSERT INTO lagging.accounts SELECT * FROM public.accounts;
+         INSERT INTO lagging.sessions SELECT * FROM public.sessions;",
+    )
+    .execute(&replica)
+    .await
+    .expect("replicate");
+    db.end_session(&hash(10)).await.expect("end");
+    assert!(
+        db.session(&hash(10)).await.expect("session").is_some(),
+        "the replica answers until it catches up"
+    );
+    assert_eq!(db.session(&hash(11)).await.expect("session"), None);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

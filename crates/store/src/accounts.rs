@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -125,27 +126,15 @@ impl Db {
         }))
     }
 
-    /// The unexpired session behind a token. Reads the primary so a session works right after sign-in.
+    /// The unexpired session behind a token. Reads the replica, which answers nearly every
+    /// authenticated request, and the primary only on a miss, so a session works right after
+    /// sign-in. An ended session may keep working on the replica for as long as it lags.
     pub async fn session(&self, session: &TokenHash) -> Result<Option<Session>, Error> {
-        let row = sqlx::query!(
-            "SELECT accounts.id, accounts.email, accounts.created_at,
-                    sessions.created_at AS authenticated_at,
-                    extract(epoch FROM now() - sessions.created_at)::float8 AS \"age!\"
-             FROM sessions JOIN accounts ON accounts.id = sessions.account_id
-             WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
-            &session[..],
-        )
-        .fetch_optional(self.write())
-        .await?;
-        Ok(row.map(|row| Session {
-            account: Account {
-                id: row.id,
-                email: row.email,
-                created_at: row.created_at,
-            },
-            authenticated_at: row.authenticated_at,
-            age: Duration::try_from_secs_f64(row.age).unwrap_or_default(),
-        }))
+        let found = session_on(self.read(), session).await?;
+        match &self.replica {
+            Some(_) if found.is_none() => session_on(self.write(), session).await,
+            _ => Ok(found),
+        }
     }
 
     pub async fn end_session(&self, session: &TokenHash) -> Result<(), Error> {
@@ -180,4 +169,26 @@ impl Db {
         }
         Ok(swept)
     }
+}
+
+async fn session_on(pool: &PgPool, session: &TokenHash) -> Result<Option<Session>, Error> {
+    let row = sqlx::query!(
+        "SELECT accounts.id, accounts.email, accounts.created_at,
+                sessions.created_at AS authenticated_at,
+                extract(epoch FROM now() - sessions.created_at)::float8 AS \"age!\"
+         FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+         WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
+        &session[..],
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| Session {
+        account: Account {
+            id: row.id,
+            email: row.email,
+            created_at: row.created_at,
+        },
+        authenticated_at: row.authenticated_at,
+        age: Duration::try_from_secs_f64(row.age).unwrap_or_default(),
+    }))
 }
