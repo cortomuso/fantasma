@@ -96,12 +96,9 @@ enum Command {
         request_timeout_ms: u64,
         #[arg(long, env = "FANTASMA_MIGRATE")]
         migrate: bool,
-        #[arg(
-            long,
-            env = "FANTASMA_PUBLIC_URL",
-            default_value = "http://localhost:8080"
-        )]
-        public_url: Url,
+        /// The origin browsers reach this server at, like `https://fantasma.example`; defaults to `http://localhost:8080`.
+        #[arg(long, env = "FANTASMA_PUBLIC_URL")]
+        public_url: Option<Url>,
         #[command(flatten)]
         mail: Mail,
         /// 32 random bytes in base64 (`openssl rand -base64 32`) sealing the token-signing keys at rest.
@@ -120,7 +117,7 @@ enum Command {
         name: String,
         /// Exact URIs the application may receive codes at; repeat for several.
         #[arg(long = "redirect-uri", required = true)]
-        redirect_uris: Vec<Url>,
+        redirect_uris: Vec<String>,
         /// A server-side application that can keep a secret; browser and mobile apps are public.
         #[arg(long)]
         confidential: bool,
@@ -143,10 +140,14 @@ async fn main() -> anyhow::Result<()> {
             redirect_uris,
             confidential,
         } => {
-            if let Some(uri) = redirect_uris.iter().find(|uri| uri.fragment().is_some()) {
-                anyhow::bail!("{uri}: redirect URIs cannot carry a fragment");
+            // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
+            // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
+            for uri in &redirect_uris {
+                let parsed = Url::parse(uri).with_context(|| format!("{uri}: not a URL"))?;
+                if parsed.fragment().is_some() {
+                    anyhow::bail!("{uri}: redirect URIs cannot carry a fragment");
+                }
             }
-            let redirect_uris: Vec<String> = redirect_uris.into_iter().map(String::from).collect();
             let secret = confidential.then(Token::generate);
             let client = cli
                 .database
@@ -173,6 +174,7 @@ async fn main() -> anyhow::Result<()> {
             kek,
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
+            let public_url = resolve_public_url(public_url)?;
             let db = cli.database.connect().await?;
             if migrate {
                 db.migrate().await?;
@@ -213,6 +215,20 @@ async fn refresh_keys(keys: Keys, db: Db, kek: Kek) {
             tracing::warn!(%error, "refreshing signing keys failed");
         }
     }
+}
+
+fn resolve_public_url(url: Option<Url>) -> anyhow::Result<Url> {
+    let url = if let Some(url) = url {
+        url
+    } else {
+        tracing::warn!(
+            "FANTASMA_PUBLIC_URL is unset: sign-in links point to http://localhost:8080"
+        );
+        Url::parse("http://localhost:8080")?
+    };
+    fantasma_api::Config::check_public_url(&url)
+        .with_context(|| format!("FANTASMA_PUBLIC_URL {url}"))?;
+    Ok(url)
 }
 
 /// Every instance sweeps; the deletes are idempotent, so overlapping sweeps are harmless.

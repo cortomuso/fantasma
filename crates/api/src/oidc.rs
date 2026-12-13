@@ -4,21 +4,22 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::{Token, pkce};
-use fantasma_store::{Client, CodeGrant};
+use fantasma_store::{Client, CodeGrant, Session};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{session, unavailable};
+use crate::auth::{MAX_RETURN_LEN, session, unavailable};
 use crate::pages::{escape, page};
 use crate::tokens::{AccessClaims, verify_access_token};
 use crate::{AppState, Problem, cached};
 
 pub const CODE_TTL: Duration = Duration::from_mins(1);
-/// `prompt=login` asks for a sign-in this recent.
-const FRESH_LOGIN: Duration = Duration::from_mins(5);
+/// Our marker on an authorization request resumed after a forced sign-in: only a session opened
+/// after this instant (unix microseconds, by the database clock) satisfies it.
+const SIGNED_IN_AFTER: &str = "fantasma_signed_in_after";
 
 /// `offline_access` asks for a refresh token alongside the access token.
 pub const SCOPES: &[&str] = &["openid", "email", "offline_access"];
@@ -117,6 +118,9 @@ pub struct AuthorizeParams {
     prompt: Option<String>,
     /// Seconds since sign-in past which the user must sign in again.
     max_age: Option<u64>,
+    #[serde(rename = "fantasma_signed_in_after")]
+    #[param(ignore)]
+    signed_in_after: Option<i64>,
 }
 
 /// Where errors go once the redirect URI is trusted (RFC 6749 §4.1.2.1), with RFC 9207's `iss`.
@@ -158,6 +162,26 @@ fn refuse(message: &str) -> Response {
         "Cannot sign in",
         &format!("<p>{}</p>", escape(message)),
     )
+}
+
+fn micros(at: OffsetDateTime) -> i64 {
+    i64::try_from(at.unix_timestamp_nanos() / 1000).unwrap_or(i64::MAX)
+}
+
+/// The request to come back to once signed in. `prompt` and `max_age` have done their job by then;
+/// in their place, a session already open now must not count as the new sign-in.
+fn resume_after_sign_in(raw: &str, current: Option<&Session>) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in url::form_urlencoded::parse(raw.as_bytes()) {
+        if !matches!(&*name, "prompt" | "max_age" | SIGNED_IN_AFTER) {
+            query.append_pair(&name, &value);
+        }
+    }
+    if let Some(current) = current {
+        let now = current.authenticated_at + current.age;
+        query.append_pair(SIGNED_IN_AFTER, &micros(now).to_string());
+    }
+    format!("/oauth/authorize?{}", query.finish())
 }
 
 fn login_page(client: &Client, return_to: &str) -> Response {
@@ -249,23 +273,30 @@ pub async fn authorize(
     if params.prompt.as_deref() == Some("none") {
         scopes.retain(|scope| *scope != "offline_access");
     }
-    let max_age = match params.prompt.as_deref() {
-        None | Some("none") => params.max_age.map(Duration::from_secs),
-        Some("login") => Some(params.max_age.map_or(FRESH_LOGIN, |secs| {
-            FRESH_LOGIN.min(Duration::from_secs(secs))
-        })),
+    let force_login = match params.prompt.as_deref() {
+        None | Some("none") => false,
+        Some("login") => true,
         Some(_) => return Ok(callback.error("invalid_request", "prompt must be none or login")),
     };
+    let max_age = params.max_age.map(Duration::from_secs);
 
-    let now = OffsetDateTime::now_utc();
-    let session = session(&state, &headers)
-        .await?
-        .filter(|session| max_age.is_none_or(|max_age| now - session.authenticated_at <= max_age));
-    let Some(session) = session else {
+    let current = session(&state, &headers).await?;
+    let usable = current.as_ref().filter(|session| {
+        !force_login
+            && max_age.is_none_or(|max_age| session.age <= max_age)
+            && params
+                .signed_in_after
+                .is_none_or(|after| micros(session.authenticated_at) > after)
+    });
+    let Some(session) = usable else {
         if params.prompt.as_deref() == Some("none") {
             return Ok(callback.error("login_required", "the user is not signed in"));
         }
-        return Ok(login_page(&client, &format!("/oauth/authorize?{raw}")));
+        let return_to = resume_after_sign_in(&raw, current.as_ref());
+        if return_to.len() > MAX_RETURN_LEN {
+            return Ok(callback.error("invalid_request", "the authorization request is too long"));
+        }
+        return Ok(login_page(&client, &return_to));
     };
 
     let code = Token::generate();
@@ -287,20 +318,22 @@ pub async fn authorize(
     Ok(callback.send(&[("code", &code.encode())]))
 }
 
+/// RFC 6750 §3: a bearer challenge, with the error code when a token was presented.
+fn challenge(error: Option<&'static str>) -> Response {
+    let value = error.map_or(HeaderValue::from_static("Bearer"), |error| {
+        HeaderValue::from_str(&format!("Bearer error=\"{error}\""))
+            .unwrap_or(HeaderValue::from_static("Bearer"))
+    });
+    let status = if error == Some("insufficient_scope") {
+        StatusCode::FORBIDDEN
+    } else {
+        StatusCode::UNAUTHORIZED
+    };
+    (status, [(header::WWW_AUTHENTICATE, value)]).into_response()
+}
+
 /// Verifies a bearer access token issued here and not yet expired.
 pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClaims, Response> {
-    let challenge = |error: Option<&'static str>| {
-        let value = error.map_or(HeaderValue::from_static("Bearer"), |error| {
-            HeaderValue::from_str(&format!("Bearer error=\"{error}\""))
-                .unwrap_or(HeaderValue::from_static("Bearer"))
-        });
-        let status = if error == Some("insufficient_scope") {
-            StatusCode::FORBIDDEN
-        } else {
-            StatusCode::UNAUTHORIZED
-        };
-        (status, [(header::WWW_AUTHENTICATE, value)]).into_response()
-    };
     let Some(token) = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -349,16 +382,7 @@ pub async fn userinfo(State(state): State<AppState>, headers: HeaderMap) -> Resp
     };
     let account = match account {
         Ok(Some(account)) => account,
-        Ok(None) => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                [(
-                    header::WWW_AUTHENTICATE,
-                    HeaderValue::from_static("Bearer error=\"invalid_token\""),
-                )],
-            )
-                .into_response();
-        }
+        Ok(None) => return challenge(Some("invalid_token")),
         Err(error) => return unavailable(&error).into_response(),
     };
     let email = claims.scope.split(' ').any(|scope| scope == "email");

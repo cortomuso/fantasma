@@ -22,6 +22,31 @@ fn assert_callback_error(response: &Response, error: &str) {
     assert_eq!(query(&callback, "iss").as_deref(), Some(ORIGIN));
 }
 
+/// Follows the login page the way a browser does: posts the form, opens the emailed link,
+/// and returns the session cookie with the request the sign-in resumes.
+async fn sign_in_from(app: &App, login: Response, email: &str) -> (String, String) {
+    assert_eq!(login.status(), StatusCode::OK);
+    let html = text(login).await;
+    assert!(html.contains("Email me a sign-in link"), "{html}");
+    let return_to = html
+        .split("name=\"return_to\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("return_to")
+        .replace("&amp;", "&");
+    let body = format!(
+        "email={}&return_to={}",
+        url::form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>(),
+        url::form_urlencoded::byte_serialize(return_to.as_bytes()).collect::<String>()
+    );
+    let sent = app.send(form("/auth/email", &body)).await;
+    assert_eq!(sent.status(), StatusCode::OK);
+    let signed_in = app.sign_in(&app.outbox.token()).await;
+    assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
+    assert_eq!(signed_in.headers()[header::LOCATION], return_to.as_str());
+    (session_cookie(&signed_in).expect("cookie"), return_to)
+}
+
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn publishes_discovery_and_keys(pool: PgPool) {
     let app = App::new(pool).await;
@@ -581,23 +606,16 @@ async fn prompt_and_max_age_control_reauthentication(pool: PgPool) {
         query(&location(&response), "code").is_some(),
         "a live session needs no prompt"
     );
-    let response = app
-        .get(&authorize_uri(&client, "&prompt=login"), Some(&cookie))
-        .await;
-    assert!(
-        query(&location(&response), "code").is_some(),
-        "a sign-in this recent counts as fresh"
-    );
 
     sqlx::query("UPDATE sessions SET created_at = created_at - interval '1 hour'")
         .execute(app.db.write())
         .await
         .expect("age");
-    for extra in ["&prompt=login", "&max_age=600"] {
-        let response = app.get(&authorize_uri(&client, extra), Some(&cookie)).await;
-        assert_eq!(response.status(), StatusCode::OK, "{extra}: sign in again");
-        assert!(text(response).await.contains("Email me a sign-in link"));
-    }
+    let response = app
+        .get(&authorize_uri(&client, "&max_age=600"), Some(&cookie))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK, "sign in again");
+    assert!(text(response).await.contains("Email me a sign-in link"));
     let response = app
         .get(&authorize_uri(&client, "&max_age=7200"), Some(&cookie))
         .await;
@@ -609,6 +627,57 @@ async fn prompt_and_max_age_control_reauthentication(pool: PgPool) {
         )
         .await;
     assert_callback_error(&response, "login_required");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_forced_sign_in_needs_a_new_session_and_then_completes(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let old = app.signed_in("mario@example.it").await;
+
+    for extra in ["&prompt=login", "&max_age=0"] {
+        let login = app.get(&authorize_uri(&client, extra), Some(&old)).await;
+        let (cookie, return_to) = sign_in_from(&app, login, "mario@example.it").await;
+        assert!(!return_to.contains("prompt="), "{return_to}");
+        assert!(!return_to.contains("max_age="), "{return_to}");
+
+        let replayed = app.get(&return_to, Some(&old)).await;
+        assert_eq!(
+            replayed.status(),
+            StatusCode::OK,
+            "{extra}: the session from before does not count"
+        );
+        let callback = app.get(&return_to, Some(&cookie)).await;
+        assert_eq!(callback.status(), StatusCode::SEE_OTHER, "{extra}");
+        let callback = location(&callback);
+        assert!(query(&callback, "code").is_some(), "{extra}");
+        assert_eq!(query(&callback, "state").as_deref(), Some("xyz"));
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_forced_sign_in_without_a_session_resumes_plainly(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let login = app
+        .get(&authorize_uri(&client, "&prompt=login"), None)
+        .await;
+    let (cookie, return_to) = sign_in_from(&app, login, "mario@example.it").await;
+    assert!(
+        !return_to.contains("fantasma_signed_in_after"),
+        "{return_to}"
+    );
+    let callback = app.get(&return_to, Some(&cookie)).await;
+    assert!(query(&location(&callback), "code").is_some());
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn requests_too_long_to_resume_go_back_to_the_client(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let long_state = format!("&state2={}", "x".repeat(5000));
+    let response = app.get(&authorize_uri(&client, &long_state), None).await;
+    assert_callback_error(&response, "invalid_request");
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
