@@ -1,0 +1,29 @@
+name: devshell
+description: Nix devshell with cached store and cargo build artifacts
+
+inputs:
+  cargo-key:
+    description: Cache key suffix for cargo artifacts
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+    - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      with:
+        primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-
+        gc-max-store-size-linux: 4G
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          target
+        key: cargo-${{ inputs.cargo-key }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'flake.lock') }}
+        restore-keys: cargo-${{ inputs.cargo-key }}-${{ runner.os }}-
+    - name: Load the devshell
+      shell: bash
+      run: nix develop --command cargo --version
