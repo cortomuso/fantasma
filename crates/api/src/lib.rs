@@ -4,6 +4,7 @@ mod oidc;
 mod pages;
 mod problem;
 mod telemetry;
+mod tokens;
 
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
@@ -30,8 +31,9 @@ use utoipa_axum::routes;
 
 pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, SESSION_COOKIE, SESSION_TTL};
 pub use keys::{Keys, KeysError, ROTATION};
-pub use oidc::{ACCESS_TOKEN_TTL, CODE_TTL, ID_TOKEN_TTL, SCOPES};
+pub use oidc::{CODE_TTL, SCOPES};
 pub use problem::Problem;
+pub use tokens::{ACCESS_TOKEN_TTL, ID_TOKEN_TTL, REFRESH_ABSOLUTE, REFRESH_IDLE};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -76,7 +78,9 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(oidc::authorize))
         .routes(routes!(oidc::configuration))
         .routes(routes!(oidc::jwks))
-        .routes(routes!(oidc::token))
+        .routes(routes!(tokens::token))
+        .routes(routes!(tokens::revoke))
+        .routes(routes!(tokens::introspect))
         .routes(routes!(oidc::userinfo))
 }
 
@@ -86,6 +90,7 @@ const CROSS_ORIGIN_PATHS: &[&str] = &[
     "/.well-known/openid-configuration",
     "/.well-known/jwks.json",
     "/oauth/token",
+    "/oauth/revoke",
     "/oauth/userinfo",
 ];
 

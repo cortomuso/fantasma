@@ -6,55 +6,12 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{
-    App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, challenge_for, claims, form, json, location,
-    query, session_cookie, text,
+    App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize_uri,
+    challenge_for, claims, code, form, json, location, query, session_cookie, text, token_request,
+    tokens,
 };
 use fantasma_auth::Token;
-use fantasma_store::Client;
 use sqlx::PgPool;
-
-fn authorize_uri(client: &Client, extra: &str) -> String {
-    format!(
-        "/oauth/authorize?response_type=code&client_id={}&redirect_uri={}&scope=openid%20email\
-         &state=xyz&nonce=n-0S6&code_challenge={CHALLENGE}&code_challenge_method=S256{extra}",
-        client.id,
-        url::form_urlencoded::byte_serialize(REDIRECT_URI.as_bytes()).collect::<String>(),
-    )
-}
-
-fn token_request(client: &Client, code: &str, verifier: &str) -> String {
-    format!(
-        "grant_type=authorization_code&code={code}&redirect_uri={}&client_id={}&code_verifier={verifier}",
-        url::form_urlencoded::byte_serialize(REDIRECT_URI.as_bytes()).collect::<String>(),
-        client.id
-    )
-}
-
-/// Signs in and runs the authorization request; returns the code from the callback.
-async fn code(app: &App, client: &Client, cookie: &str) -> String {
-    let response = app.get(&authorize_uri(client, ""), Some(cookie)).await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    query(&location(&response), "code").expect("code")
-}
-
-async fn tokens(app: &App, client: &Client) -> serde_json::Value {
-    let cookie = app.signed_in("mario@example.it").await;
-    let code = code(app, client, &cookie).await;
-    let response = app
-        .send(form(
-            "/oauth/token",
-            &token_request(client, &code, VERIFIER),
-        ))
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    json(response).await
-}
-
-async fn assert_oauth_error(response: Response, status: StatusCode, error: &str) {
-    assert_eq!(response.status(), status);
-    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    assert_eq!(json(response).await["error"], error);
-}
 
 fn assert_callback_error(response: &Response, error: &str) {
     assert_eq!(response.status(), StatusCode::SEE_OTHER);

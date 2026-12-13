@@ -1,12 +1,9 @@
 use std::time::Duration;
 
-use axum::extract::rejection::FormRejection;
-use axum::extract::{Form, RawQuery, State};
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use fantasma_auth::{Token, jwt, pkce};
+use fantasma_auth::{Token, pkce};
 use fantasma_store::{Client, CodeGrant};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -16,15 +13,15 @@ use uuid::Uuid;
 
 use crate::auth::{session, unavailable};
 use crate::pages::{escape, page};
+use crate::tokens::{AccessClaims, verify_access_token};
 use crate::{AppState, Problem, cached};
 
-pub const ACCESS_TOKEN_TTL: Duration = Duration::from_mins(15);
-pub const ID_TOKEN_TTL: Duration = Duration::from_mins(15);
 pub const CODE_TTL: Duration = Duration::from_mins(1);
 /// `prompt=login` asks for a sign-in this recent.
 const FRESH_LOGIN: Duration = Duration::from_mins(5);
 
-pub const SCOPES: &[&str] = &["openid", "email"];
+/// `offline_access` asks for a refresh token alongside the access token.
+pub const SCOPES: &[&str] = &["openid", "email", "offline_access"];
 
 /// Discovery and keys change rarely; caches may hold them briefly and revalidate by `ETag`.
 const METADATA_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
@@ -38,13 +35,17 @@ pub fn discovery(issuer: &str) -> serde_json::Value {
         "token_endpoint": format!("{issuer}/oauth/token"),
         "userinfo_endpoint": format!("{issuer}/oauth/userinfo"),
         "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
+        "revocation_endpoint": format!("{issuer}/oauth/revoke"),
+        "introspection_endpoint": format!("{issuer}/oauth/introspect"),
         "scopes_supported": SCOPES,
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["ES256"],
         "token_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
+        "revocation_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
+        "introspection_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
         "code_challenge_methods_supported": ["S256"],
         "prompt_values_supported": ["none", "login"],
         "claims_supported": ["iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified"],
@@ -85,7 +86,7 @@ pub async fn jwks(State(state): State<AppState>, headers: HeaderMap) -> Response
     )
 }
 
-fn scopes(requested: Option<&str>) -> Option<Vec<&'static str>> {
+pub(crate) fn scopes(requested: Option<&str>) -> Option<Vec<&'static str>> {
     let mut granted = Vec::new();
     for scope in requested.unwrap_or_default().split_ascii_whitespace() {
         let known = SCOPES.iter().find(|known| **known == scope)?;
@@ -282,323 +283,6 @@ pub async fn authorize(
     Ok(callback.send(&[("code", &code.encode())]))
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct TokenRequest {
-    /// Must be `authorization_code`.
-    grant_type: Option<String>,
-    code: Option<String>,
-    redirect_uri: Option<String>,
-    code_verifier: Option<String>,
-    /// For public clients and `client_secret_post`.
-    client_id: Option<String>,
-    /// For `client_secret_post`.
-    client_secret: Option<String>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct TokenResponse {
-    access_token: String,
-    token_type: &'static str,
-    expires_in: u64,
-    scope: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    id_token: Option<String>,
-}
-
-/// RFC 6749 §5.2 error responses.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct OAuthError {
-    #[serde(skip)]
-    status: StatusCode,
-    error: &'static str,
-    error_description: &'static str,
-}
-
-impl OAuthError {
-    fn new(status: StatusCode, error: &'static str, error_description: &'static str) -> Self {
-        Self {
-            status,
-            error,
-            error_description,
-        }
-    }
-
-    fn invalid_grant() -> Self {
-        Self::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_grant",
-            "the code is invalid, used, expired or not issued to this client",
-        )
-    }
-
-    fn invalid_client() -> Self {
-        Self::new(
-            StatusCode::UNAUTHORIZED,
-            "invalid_client",
-            "client authentication failed",
-        )
-    }
-
-    fn unavailable(error: &impl std::fmt::Display) -> Self {
-        tracing::error!(%error, "token endpoint unavailable");
-        Self::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "temporarily_unavailable",
-            "try again shortly",
-        )
-    }
-}
-
-impl IntoResponse for OAuthError {
-    fn into_response(self) -> Response {
-        let mut response = (
-            self.status,
-            [(header::CACHE_CONTROL, NO_STORE)],
-            axum::Json(&self),
-        )
-            .into_response();
-        if self.status == StatusCode::UNAUTHORIZED {
-            response.headers_mut().insert(
-                header::WWW_AUTHENTICATE,
-                HeaderValue::from_static("Basic realm=\"fantasma\""),
-            );
-        }
-        response
-    }
-}
-
-/// `client_secret_basic` credentials, form-decoded as RFC 6749 §2.3.1 requires.
-fn basic_credentials(headers: &HeaderMap) -> Option<Result<(String, String), OAuthError>> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let (scheme, encoded) = value.split_once(' ')?;
-    if !scheme.eq_ignore_ascii_case("basic") {
-        return None;
-    }
-    let decode = |part: &str| {
-        url::form_urlencoded::parse(part.as_bytes())
-            .next()
-            .map(|(decoded, _)| decoded.into_owned())
-            .unwrap_or_default()
-    };
-    Some(
-        STANDARD
-            .decode(encoded.trim())
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|pair| {
-                pair.split_once(':')
-                    .map(|(id, secret)| (decode(id), decode(secret)))
-            })
-            .ok_or_else(OAuthError::invalid_client),
-    )
-}
-
-async fn authenticate_client(
-    state: &AppState,
-    headers: &HeaderMap,
-    request: &TokenRequest,
-) -> Result<Client, OAuthError> {
-    let (client_id, secret) = match basic_credentials(headers) {
-        Some(credentials) => {
-            if request.client_secret.is_some() {
-                return Err(OAuthError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_request",
-                    "use one client authentication method",
-                ));
-            }
-            let (id, secret) = credentials?;
-            (Some(id), Some(secret))
-        }
-        None => (request.client_id.clone(), request.client_secret.clone()),
-    };
-    let client_id = client_id
-        .as_deref()
-        .and_then(|id| Uuid::parse_str(id).ok())
-        .ok_or_else(OAuthError::invalid_client)?;
-    let client = state
-        .db
-        .client(client_id)
-        .await
-        .map_err(|error| OAuthError::unavailable(&error))?
-        .ok_or_else(OAuthError::invalid_client)?;
-    let authenticated = match (&client.secret_hash, secret) {
-        (None, None) => true,
-        (Some(expected), Some(secret)) => Token::parse(&secret).is_some_and(|secret| {
-            // Both sides are hashes of 256-bit secrets, but compare without an early exit anyway.
-            let actual = secret.hash();
-            expected.len() == actual.len()
-                && expected
-                    .iter()
-                    .zip(actual)
-                    .fold(0, |diff, (a, b)| diff | (a ^ b))
-                    == 0
-        }),
-        _ => false,
-    };
-    if !authenticated {
-        return Err(OAuthError::invalid_client());
-    }
-    if request
-        .client_id
-        .as_deref()
-        .is_some_and(|id| id != client.id.to_string())
-    {
-        return Err(OAuthError::invalid_client());
-    }
-    Ok(client)
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AccessClaims {
-    pub iss: String,
-    pub sub: String,
-    pub aud: String,
-    pub client_id: String,
-    pub scope: String,
-    pub iat: i64,
-    pub exp: i64,
-    pub jti: String,
-    pub auth_time: i64,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct IdClaims {
-    iss: String,
-    sub: String,
-    aud: String,
-    iat: i64,
-    exp: i64,
-    auth_time: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    nonce: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    email: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    email_verified: Option<bool>,
-}
-
-fn seconds(duration: Duration) -> i64 {
-    i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
-}
-
-#[utoipa::path(
-    post,
-    path = "/oauth/token",
-    tag = "oidc",
-    request_body(content = TokenRequest, content_type = "application/x-www-form-urlencoded"),
-    responses(
-        (status = 200, description = "Tokens for the code", body = TokenResponse),
-        (status = 400, description = "The request or the code is invalid", body = OAuthError),
-        (status = 401, description = "Client authentication failed", body = OAuthError),
-        (status = 503, description = "No signing key is available yet", body = OAuthError)
-    )
-)]
-pub async fn token(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    form: Result<Form<TokenRequest>, FormRejection>,
-) -> Result<Response, OAuthError> {
-    let Ok(Form(request)) = form else {
-        return Err(OAuthError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "the request must be a form",
-        ));
-    };
-    let client = authenticate_client(&state, &headers, &request).await?;
-    if request.grant_type.as_deref() != Some("authorization_code") {
-        return Err(OAuthError::new(
-            StatusCode::BAD_REQUEST,
-            "unsupported_grant_type",
-            "only authorization_code is supported",
-        ));
-    }
-    let code = request
-        .code
-        .as_deref()
-        .and_then(Token::parse)
-        .ok_or_else(OAuthError::invalid_grant)?;
-    // Redeeming burns the code whether or not the checks below pass.
-    let redeemed = state
-        .db
-        .redeem_authorization_code(&code.hash())
-        .await
-        .map_err(|error| OAuthError::unavailable(&error))?
-        .ok_or_else(OAuthError::invalid_grant)?;
-    let grant = redeemed.grant;
-    let verified = grant.client_id == client.id
-        && request.redirect_uri.as_deref() == Some(grant.redirect_uri.as_str())
-        && request
-            .code_verifier
-            .as_deref()
-            .is_some_and(|verifier| pkce::verify_s256(verifier, &grant.code_challenge));
-    if !verified {
-        return Err(OAuthError::invalid_grant());
-    }
-
-    let keyring = state.keys.current();
-    let now = OffsetDateTime::now_utc();
-    let key = keyring
-        .signing(now)
-        .ok_or_else(|| OAuthError::unavailable(&"no active signing key"))?;
-    let iat = now.unix_timestamp();
-    let auth_time = grant.auth_time.unix_timestamp();
-    let sub = grant.account_id.to_string();
-    let scopes: Vec<&str> = grant
-        .scope
-        .split(' ')
-        .filter(|scope| !scope.is_empty())
-        .collect();
-    let access_token = jwt::sign(
-        key,
-        jwt::ACCESS_TOKEN,
-        &AccessClaims {
-            iss: state.issuer.to_string(),
-            sub: sub.clone(),
-            aud: state.issuer.to_string(),
-            client_id: client.id.to_string(),
-            scope: grant.scope.clone(),
-            iat,
-            exp: iat + seconds(ACCESS_TOKEN_TTL),
-            jti: Token::generate().encode(),
-            auth_time,
-        },
-    );
-    let id_token = scopes.contains(&"openid").then(|| {
-        let email = scopes.contains(&"email");
-        jwt::sign(
-            key,
-            jwt::ID_TOKEN,
-            &IdClaims {
-                iss: state.issuer.to_string(),
-                sub,
-                aud: client.id.to_string(),
-                iat,
-                exp: iat + seconds(ID_TOKEN_TTL),
-                auth_time,
-                nonce: grant.nonce.clone(),
-                email: email.then(|| redeemed.email.clone()),
-                email_verified: email.then_some(true),
-            },
-        )
-    });
-    Ok((
-        [
-            (header::CACHE_CONTROL, NO_STORE),
-            (header::PRAGMA, HeaderValue::from_static("no-cache")),
-        ],
-        axum::Json(TokenResponse {
-            access_token,
-            token_type: "Bearer",
-            expires_in: ACCESS_TOKEN_TTL.as_secs(),
-            scope: grant.scope,
-            id_token,
-        }),
-    )
-        .into_response())
-}
-
 /// Verifies a bearer access token issued here and not yet expired.
 pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClaims, Response> {
     let challenge = |error: Option<&'static str>| {
@@ -622,13 +306,8 @@ pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClai
     else {
         return Err(challenge(None));
     };
-    let keyring = state.keys.current();
-    let claims: AccessClaims = jwt::verify(token, jwt::ACCESS_TOKEN, |kid| keyring.verifying(kid))
-        .map_err(|_| challenge(Some("invalid_token")))?;
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    if *claims.iss != *state.issuer || *claims.aud != *state.issuer || claims.exp <= now {
-        return Err(challenge(Some("invalid_token")));
-    }
+    let claims =
+        verify_access_token(state, token).ok_or_else(|| challenge(Some("invalid_token")))?;
     if !claims.scope.split(' ').any(|scope| scope == "openid") {
         return Err(challenge(Some("insufficient_scope")));
     }
