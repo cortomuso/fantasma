@@ -97,9 +97,83 @@ async fn wrong_methods_are_problems(pool: PgPool) {
     assert_eq!(body(response).await["status"], 405);
 }
 
+#[tokio::test]
+async fn timeouts_are_problems() {
+    // Accepts connections but never answers the Postgres handshake.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let address = silent.local_addr().expect("address");
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_secs(30))
+        .connect_lazy(&format!("postgres://nobody@{address}/nothing"))
+        .expect("lazy pool");
+    let config = Config {
+        request_timeout: Duration::from_millis(50),
+    };
+    let response = router(Db::from_pool(pool), &config)
+        .oneshot(
+            Request::get("/readyz")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    assert!(response.headers().contains_key("x-request-id"));
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    assert_eq!(body(response).await["status"], 408);
+}
+
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn serves_its_openapi_spec(pool: PgPool) {
     let response = get(Db::from_pool(pool), "/openapi.json").await;
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    assert!(response.headers().contains_key("cache-control"));
+    let etag = response.headers()["etag"]
+        .to_str()
+        .expect("etag")
+        .to_owned();
+    assert!(etag.starts_with('"') && etag.ends_with('"'), "strong etag");
     assert_eq!(body(response).await["info"]["title"], "Fantasma");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn openapi_spec_revalidates_by_etag(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let etag = get(db.clone(), "/openapi.json").await.headers()["etag"].clone();
+    for if_none_match in [
+        etag.to_str().expect("etag").to_owned(),
+        "\"stale\", W/".to_owned() + etag.to_str().expect("etag"),
+    ] {
+        let response = router(db.clone(), &CONFIG)
+            .oneshot(
+                Request::get("/openapi.json")
+                    .header("if-none-match", &if_none_match)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_MODIFIED,
+            "{if_none_match}"
+        );
+        assert_eq!(response.headers()["etag"], etag);
+    }
+    let response = router(db, &CONFIG)
+        .oneshot(
+            Request::get("/openapi.json")
+                .header("if-none-match", "\"stale\"")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
 }

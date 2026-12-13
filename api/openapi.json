@@ -23,6 +23,25 @@
         }
       }
     },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "spec",
+        "responses": {
+          "200": {
+            "description": "This OpenAPI document",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {
+            "description": "The cached document is current"
+          }
+        }
+      }
+    },
     "/readyz": {
       "get": {
         "tags": [
