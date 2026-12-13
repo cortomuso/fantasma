@@ -96,12 +96,9 @@ enum Command {
         request_timeout_ms: u64,
         #[arg(long, env = "FANTASMA_MIGRATE")]
         migrate: bool,
-        #[arg(
-            long,
-            env = "FANTASMA_PUBLIC_URL",
-            default_value = "http://localhost:8080"
-        )]
-        public_url: Url,
+        /// The origin browsers reach this server at, like `https://fantasma.example`; defaults to `http://localhost:8080`.
+        #[arg(long, env = "FANTASMA_PUBLIC_URL")]
+        public_url: Option<Url>,
         #[command(flatten)]
         mail: Mail,
         /// 32 random bytes in base64 (`openssl rand -base64 32`) sealing the token-signing keys at rest.
@@ -173,6 +170,7 @@ async fn main() -> anyhow::Result<()> {
             kek,
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
+            let public_url = resolve_public_url(public_url)?;
             let db = cli.database.connect().await?;
             if migrate {
                 db.migrate().await?;
@@ -213,6 +211,20 @@ async fn refresh_keys(keys: Keys, db: Db, kek: Kek) {
             tracing::warn!(%error, "refreshing signing keys failed");
         }
     }
+}
+
+fn resolve_public_url(url: Option<Url>) -> anyhow::Result<Url> {
+    let url = if let Some(url) = url {
+        url
+    } else {
+        tracing::warn!(
+            "FANTASMA_PUBLIC_URL is unset: sign-in links point to http://localhost:8080"
+        );
+        Url::parse("http://localhost:8080")?
+    };
+    fantasma_api::Config::check_public_url(&url)
+        .with_context(|| format!("FANTASMA_PUBLIC_URL {url}"))?;
+    Ok(url)
 }
 
 /// Every instance sweeps; the deletes are idempotent, so overlapping sweeps are harmless.

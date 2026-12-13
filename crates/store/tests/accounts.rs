@@ -132,6 +132,26 @@ async fn links_to_one_address_are_throttled(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn concurrent_requests_for_one_address_issue_one_link(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let mut requests = tokio::task::JoinSet::new();
+    for seed in 1..=20 {
+        let db = db.clone();
+        requests.spawn(async move {
+            db.issue_magic_link(&hash(seed), "mario@example.it", None, TTL, COOLDOWN)
+                .await
+                .expect("issue")
+        });
+    }
+    let issued = requests
+        .join_all()
+        .await
+        .into_iter()
+        .filter(|&issued| issued);
+    assert_eq!(issued.count(), 1);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn revoking_a_link_lifts_the_cooldown(pool: PgPool) {
     let db = Db::from_pool(pool);
     db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)

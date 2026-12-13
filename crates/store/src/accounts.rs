@@ -39,6 +39,15 @@ impl Db {
         ttl: Duration,
         cooldown: Duration,
     ) -> Result<bool, Error> {
+        let mut tx = self.write().begin().await?;
+        // Serializes requests for one address so concurrent ones cannot all pass the cooldown check.
+        // The insert runs as its own statement, so its snapshot sees links committed while it waited.
+        sqlx::query!(
+            "SELECT FROM pg_advisory_xact_lock(hashtextextended($1, 0))",
+            email
+        )
+        .execute(&mut *tx)
+        .await?;
         let stored = sqlx::query!(
             "INSERT INTO magic_links (token_hash, email, return_to, expires_at)
              SELECT $1, $2, $3, now() + make_interval(secs => $4)
@@ -52,9 +61,10 @@ impl Db {
             ttl.as_secs_f64(),
             cooldown.as_secs_f64(),
         )
-        .execute(self.write())
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        tx.commit().await?;
         Ok(stored == 1)
     }
 

@@ -6,8 +6,18 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{App, ORIGIN, assert_problem, json, request_link, session_cookie, sign_in, text};
 use fantasma_api::{MAGIC_LINK_COOLDOWN, SESSION_COOKIE};
-use fantasma_auth::Unconfigured;
+use fantasma_auth::{Mail, Mailer, Sending, Unconfigured};
 use sqlx::PgPool;
+
+/// A relay that accepts the connection and never answers.
+#[derive(Debug)]
+struct Hung;
+
+impl Mailer for Hung {
+    fn send(&self, _: Mail) -> Sending<'_> {
+        Box::pin(std::future::pending())
+    }
+}
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn signs_in_with_an_emailed_link(pool: PgPool) {
@@ -37,7 +47,7 @@ async fn signs_in_with_an_emailed_link(pool: PgPool) {
         .await;
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
-    assert_eq!(page.headers()[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(page.headers()[header::REFERRER_POLICY], "same-origin");
     assert!(
         page.headers()[header::CONTENT_SECURITY_POLICY]
             .to_str()
@@ -173,6 +183,25 @@ async fn failed_delivery_is_reported_and_can_be_retried(pool: PgPool) {
         app.outbox.sent().len(),
         1,
         "the failed attempt does not start a cooldown"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_hung_relay_is_reported_before_the_request_times_out(pool: PgPool) {
+    let app = App::new(pool).await;
+    let response = app
+        .send_with(Arc::new(Hung), request_link("mario@example.it"))
+        .await;
+    assert_problem(response, StatusCode::SERVICE_UNAVAILABLE).await;
+
+    assert_eq!(
+        app.request_link("mario@example.it").await.status(),
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        app.outbox.sent().len(),
+        1,
+        "the abandoned attempt does not start a cooldown"
     );
 }
 

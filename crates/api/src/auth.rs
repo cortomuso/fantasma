@@ -152,14 +152,23 @@ pub async fn send_magic_link(
             .join("auth/email/verify")
             .map_err(|error| unavailable(&error))?;
         link.query_pairs_mut().append_pair("token", &token.encode());
-        if let Err(error) = state
-            .mailer
-            .send(Mail::magic_link(email, &link, MAGIC_LINK_TTL))
-            .await
-        {
+        // Give up on the relay before the request timeout drops this future, so the revoke still runs.
+        let sent = tokio::time::timeout(
+            state.mail_timeout,
+            state
+                .mailer
+                .send(Mail::magic_link(email, &link, MAGIC_LINK_TTL)),
+        )
+        .await;
+        let failure = match sent {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(error.to_string()),
+            Err(elapsed) => Some(format!("the SMTP relay did not answer: {elapsed}")),
+        };
+        if let Some(failure) = failure {
             // Free the address for an immediate retry; the link never reached anyone.
             let _ = state.db.revoke_magic_link(&hash).await;
-            return Err(unavailable(&error));
+            return Err(unavailable(&failure));
         }
     }
     if from_form {
@@ -291,9 +300,8 @@ pub async fn sign_out(
             .await
             .map_err(|error| unavailable(&error))?;
     }
-    let clear = HeaderValue::from_static(
-        "__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
-    );
+    let clear = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax");
+    let clear = HeaderValue::from_str(&clear).map_err(|error| unavailable(&error))?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
 }
 
