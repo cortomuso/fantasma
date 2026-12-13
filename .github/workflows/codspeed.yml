@@ -43,8 +43,11 @@ jobs:
       - uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
         with:
           inherit-toolchain: true
-          bins: cargo-codspeed, just
+          bins: cargo-codspeed
           cache: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
       - name: Build the benchmarks
         run: just bench-build "$MODE"
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
