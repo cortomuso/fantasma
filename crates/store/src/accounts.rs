@@ -1,5 +1,8 @@
 use std::time::Duration;
 
+use sqlx::Postgres;
+use sqlx::postgres::PgArguments;
+use sqlx::query::Query;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -7,6 +10,9 @@ use crate::{Db, Error};
 
 /// SHA-256 of a secret token. The tokens themselves are never stored.
 pub type TokenHash = [u8; 32];
+
+/// Most rows one sweep statement deletes.
+pub const SWEEP_BATCH: i64 = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -166,17 +172,60 @@ impl Db {
     }
 
     /// Deletes expired links, sessions, authorization codes and refresh tokens, and retired signing keys;
-    /// returns how many rows went.
+    /// returns how many rows went. Each statement deletes at most [`SWEEP_BATCH`] rows, so a backlog
+    /// never holds its locks or writes its WAL in one burst, and concurrent sweeps skip each other's rows.
     pub async fn sweep_expired(&self) -> Result<u64, Error> {
+        let statements: [fn() -> Query<'static, Postgres, PgArguments>; 5] = [
+            || {
+                sqlx::query!(
+                    "DELETE FROM magic_links WHERE token_hash IN (
+                         SELECT token_hash FROM magic_links WHERE expires_at <= now()
+                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+                    SWEEP_BATCH,
+                )
+            },
+            || {
+                sqlx::query!(
+                    "DELETE FROM sessions WHERE token_hash IN (
+                         SELECT token_hash FROM sessions WHERE expires_at <= now()
+                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+                    SWEEP_BATCH,
+                )
+            },
+            || {
+                sqlx::query!(
+                    "DELETE FROM authorization_codes WHERE code_hash IN (
+                         SELECT code_hash FROM authorization_codes WHERE expires_at <= now()
+                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+                    SWEEP_BATCH,
+                )
+            },
+            || {
+                sqlx::query!(
+                    "DELETE FROM signing_keys WHERE kid IN (
+                         SELECT kid FROM signing_keys WHERE retires_at <= now()
+                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+                    SWEEP_BATCH,
+                )
+            },
+            || {
+                sqlx::query!(
+                    "DELETE FROM refresh_tokens WHERE family_id IN (
+                         SELECT family_id FROM refresh_tokens WHERE expires_at <= now()
+                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+                    SWEEP_BATCH,
+                )
+            },
+        ];
         let mut swept = 0;
-        for delete in [
-            sqlx::query!("DELETE FROM magic_links WHERE expires_at <= now()"),
-            sqlx::query!("DELETE FROM sessions WHERE expires_at <= now()"),
-            sqlx::query!("DELETE FROM authorization_codes WHERE expires_at <= now()"),
-            sqlx::query!("DELETE FROM signing_keys WHERE retires_at <= now()"),
-            sqlx::query!("DELETE FROM refresh_tokens WHERE expires_at <= now()"),
-        ] {
-            swept += delete.execute(self.write()).await?.rows_affected();
+        for delete in statements {
+            loop {
+                let deleted = delete().execute(self.write()).await?.rows_affected();
+                swept += deleted;
+                if deleted < SWEEP_BATCH.unsigned_abs() {
+                    break;
+                }
+            }
         }
         Ok(swept)
     }

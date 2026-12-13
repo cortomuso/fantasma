@@ -9,7 +9,7 @@ use std::time::Duration;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
-pub use accounts::{Account, Session, SignIn, TokenHash};
+pub use accounts::{Account, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
 pub use grants::Grant;
 pub use oidc::{CodeGrant, RedeemedCode, RotationPolicy, StoredKey};
