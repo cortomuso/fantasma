@@ -51,7 +51,7 @@
         image = pkgs.dockerTools.buildLayeredImage {
           name = "fantasma";
           tag = "latest";
-          contents = [ fantasma ];
+          contents = [ fantasma pkgs.cacert ];
           config = {
             Entrypoint = [ "/bin/fantasma" ];
             Cmd = [ "serve" ];
