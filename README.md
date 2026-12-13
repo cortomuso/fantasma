@@ -1,13 +1,20 @@
-# fantasma
+<h1 align="center">👻 fantasma</h1>
 
-[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/cortomuso/fantasma?utm_source=badge)
+<p align="center"><strong>The ghost backend for fantacalcio: one Rust binary, one Postgres, any app on top.</strong></p>
 
-Your fantacalcio leagues, portable across every client. One account, any app.
+<p align="center">
+  <a href="https://github.com/cortomuso/fantasma/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cortomuso/fantasma/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://app.codspeed.io/cortomuso/fantasma?utm_source=badge"><img alt="CodSpeed" src="https://img.shields.io/endpoint?url=https://codspeed.io/badge.json"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg"></a>
+</p>
+
+Your fantacalcio league, portable across every client: one account, any app. Clients compute fantavoti with their own data licences; Fantasma scores them under the league's rules.
+
+> [!NOTE]
+> Early days. Follow the [roadmap](https://github.com/cortomuso/fantasma/milestones).
 
 ```sh
 nix develop
-just ci
 just run serve
+just ci
 ```
-
-Roadmap: [milestones](https://github.com/cortomuso/fantasma/milestones). Licence: AGPL-3.0.
