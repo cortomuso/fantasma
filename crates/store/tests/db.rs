@@ -34,3 +34,28 @@ async fn reports_an_unreachable_database() {
     config.acquire_timeout = Duration::from_millis(200);
     assert!(Db::connect(&config).await.is_err());
 }
+
+#[tokio::test]
+async fn verifies_the_server_certificate() {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let cert = std::env::var("DATABASE_CERT").expect("DATABASE_CERT");
+    let db = Db::connect(&config(Some(format!(
+        "{url}?sslmode=verify-full&sslrootcert={cert}"
+    ))))
+    .await
+    .expect("connect over verified TLS");
+    let encrypted: bool =
+        sqlx::query_scalar("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+            .fetch_one(db.read())
+            .await
+            .expect("ssl status");
+    assert!(encrypted);
+}
+
+#[tokio::test]
+async fn rejects_an_untrusted_server_certificate() {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let mut config = config(None);
+    config.write_url = format!("{url}?sslmode=verify-full");
+    assert!(Db::connect(&config).await.is_err());
+}
