@@ -19,15 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - mode: simulation
-            runner: ubuntu-latest
-          - mode: walltime
-            runner: codspeed-macro
         # Macro runners are self-hosted: pull requests, forks included, never reach them.
-        exclude:
-          - mode: ${{ github.event_name == 'pull_request' && 'walltime' || 'none' }}
-    runs-on: ${{ matrix.runner }}
+        mode: ${{ fromJSON(github.event_name == 'pull_request' && '["simulation"]' || '["simulation", "walltime"]') }}
+    runs-on: ${{ matrix.mode == 'walltime' && 'codspeed-macro' || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
       CODSPEED_RUNNER_MODE: ${{ matrix.mode }}
