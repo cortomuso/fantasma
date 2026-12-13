@@ -76,6 +76,7 @@
             cargo-codspeed
             sqlx-cli
             postgresql_18
+            openssl
             typos
             gitleaks
             actionlint

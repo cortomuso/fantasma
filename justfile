@@ -1,6 +1,7 @@
 set dotenv-load := false
 
 export DATABASE_URL := `scripts/dev-postgres.sh url`
+export DATABASE_CERT := `scripts/dev-postgres.sh cert`
 
 default: lint test
 
