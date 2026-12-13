@@ -9,11 +9,10 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use common::{App, ORIGIN, json};
-use fantasma_api::{Config, Limits, router};
+use common::{App, config, json};
+use fantasma_api::{Limits, router};
 use sqlx::PgPool;
 use tower::ServiceExt;
-use url::Url;
 
 /// One router for the whole test, so budgets carry over between requests.
 fn server(app: &App, limits: Limits) -> Router {
@@ -22,10 +21,7 @@ fn server(app: &App, limits: Limits) -> Router {
         Arc::new(app.outbox.clone()),
         app.keys.clone(),
         limits,
-        &Config {
-            request_timeout: Duration::from_secs(5),
-            public_url: Url::parse(ORIGIN).expect("url"),
-        },
+        &config(Duration::from_secs(5)),
     )
 }
 

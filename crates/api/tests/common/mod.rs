@@ -4,13 +4,14 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use fantasma_api::{Config, Keys, Limits, SESSION_COOKIE, router};
-use fantasma_auth::{Kek, Mail, Mailer, Sending};
+use fantasma_auth::{Kek, Mail, Mailer, Sending, Unconfigured};
 use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -26,6 +27,24 @@ pub const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 pub fn kek() -> Kek {
     Kek::parse(&URL_SAFE_NO_PAD.encode([42; 32])).expect("kek")
+}
+
+pub fn config(request_timeout: Duration) -> Config {
+    Config {
+        request_timeout,
+        public_url: Url::parse(ORIGIN).expect("url"),
+    }
+}
+
+/// A router that sends no mail and has no signing keys, for tests that never sign in.
+pub fn app(db: Db, config: &Config) -> Router {
+    router(
+        db,
+        Arc::new(Unconfigured),
+        Keys::default(),
+        Limits::default(),
+        config,
+    )
 }
 
 #[derive(Debug, Clone, Default)]
@@ -85,16 +104,12 @@ impl App {
     }
 
     pub async fn send_with(&self, mailer: Arc<dyn Mailer>, request: Request<Body>) -> Response {
-        let config = Config {
-            request_timeout: Duration::from_secs(5),
-            public_url: Url::parse(ORIGIN).expect("url"),
-        };
         router(
             self.db.clone(),
             mailer,
             self.keys.clone(),
             Limits::default(),
-            &config,
+            &config(Duration::from_secs(5)),
         )
         .oneshot(request)
         .await
