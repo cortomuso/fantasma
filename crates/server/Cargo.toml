@@ -12,10 +12,14 @@ anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
 mimalloc.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
 fantasma-api.workspace = true
 fantasma-store.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

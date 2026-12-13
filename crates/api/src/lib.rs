@@ -1,4 +1,5 @@
 mod problem;
+mod telemetry;
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -48,6 +49,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 }
 
 pub fn router(db: Db, config: &Config) -> Router {
+    let histogram = telemetry::duration_histogram();
     let (routes, _) = api().split_for_parts();
     routes
         .fallback(not_found)
@@ -60,7 +62,11 @@ pub fn router(db: Db, config: &Config) -> Router {
         ))
         .layer(middleware::map_response(problem_for_bare_errors))
         .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(TraceLayer::new_for_http())
+        // Outside the timeout so requests that time out are measured too.
+        .layer(middleware::from_fn(move |request, next| {
+            telemetry::record_duration(histogram.clone(), request, next)
+        }))
+        .layer(TraceLayer::new_for_http().make_span_with(telemetry::span))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
 }
 
