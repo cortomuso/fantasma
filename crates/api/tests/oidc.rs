@@ -6,7 +6,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{
-    App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize_uri,
+    App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize, authorize_uri,
     challenge_for, claims, code, form, json, location, query, session_cookie, text, token_request,
     tokens,
 };
@@ -137,7 +137,7 @@ async fn signs_a_new_user_in_through_the_authorization_code_flow(pool: PgPool) {
     assert_eq!(signed_in.headers()[header::LOCATION], return_to.as_str());
     let cookie = session_cookie(&signed_in).expect("cookie");
 
-    let callback = app.get(&return_to, Some(&cookie)).await;
+    let callback = authorize(&app, &return_to, &cookie).await;
     assert_eq!(callback.status(), StatusCode::SEE_OTHER);
     let callback = location(&callback);
     assert_eq!(query(&callback, "state").as_deref(), Some("xyz"));
@@ -281,7 +281,7 @@ async fn plain_oauth_gets_no_id_token_and_no_userinfo(pool: PgPool) {
     let client = app.public_client().await;
     let cookie = app.signed_in("mario@example.it").await;
     let uri = authorize_uri(&client, "").replace("scope=openid%20email", "scope=email");
-    let response = app.get(&uri, Some(&cookie)).await;
+    let response = authorize(&app, &uri, &cookie).await;
     let code = query(&location(&response), "code").expect("code");
     let tokens = json(
         app.send(form(
@@ -558,7 +558,7 @@ async fn invalid_requests_go_back_to_the_client(pool: PgPool) {
             good.replace("openid%20email", "openid%20admin"),
             "invalid_scope",
         ),
-        (format!("{good}&prompt=consent"), "invalid_request"),
+        (format!("{good}&prompt=select_account"), "invalid_request"),
     ] {
         let response = app.get(&uri, Some(&cookie)).await;
         assert_callback_error(&response, error);
@@ -577,9 +577,14 @@ async fn prompt_and_max_age_control_reauthentication(pool: PgPool) {
     let response = app
         .get(&authorize_uri(&client, "&prompt=none"), Some(&cookie))
         .await;
+    assert_callback_error(&response, "consent_required");
+    code(&app, &client, &cookie).await;
+    let response = app
+        .get(&authorize_uri(&client, "&prompt=none"), Some(&cookie))
+        .await;
     assert!(
         query(&location(&response), "code").is_some(),
-        "a live session needs no prompt"
+        "a live session and a standing grant need no prompt"
     );
     let response = app
         .get(&authorize_uri(&client, "&prompt=login"), Some(&cookie))

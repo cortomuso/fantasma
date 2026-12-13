@@ -3,8 +3,8 @@ mod common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{
-    App, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize_uri, claims, form, json, location,
-    query, token_request, tokens,
+    App, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize, authorize_uri, claims, form, json,
+    location, query, token_request, tokens,
 };
 use fantasma_auth::Token;
 use fantasma_store::Client;
@@ -16,7 +16,7 @@ const OFFLINE: &str = "scope=openid%20email%20offline_access";
 async fn offline_tokens(app: &App, client: &Client, secret: Option<&Token>) -> serde_json::Value {
     let cookie = app.signed_in("mario@example.it").await;
     let uri = authorize_uri(client, "").replace("scope=openid%20email", OFFLINE);
-    let response = app.get(&uri, Some(&cookie)).await;
+    let response = authorize(app, &uri, &cookie).await;
     let code = query(&location(&response), "code").expect("code");
     let mut body = token_request(client, &code, VERIFIER);
     if let Some(secret) = secret {
@@ -208,7 +208,7 @@ async fn refresh_cannot_add_a_scope_the_user_never_granted(pool: PgPool) {
     let cookie = app.signed_in("mario@example.it").await;
     let uri =
         authorize_uri(&client, "").replace("scope=openid%20email", "scope=openid%20offline_access");
-    let code = query(&location(&app.get(&uri, Some(&cookie)).await), "code").expect("code");
+    let code = query(&location(&authorize(&app, &uri, &cookie).await), "code").expect("code");
     let first = json(
         app.send(form(
             "/oauth/token",

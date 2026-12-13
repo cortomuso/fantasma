@@ -1,27 +1,30 @@
+use std::fmt::Write as _;
+use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{RawQuery, State};
+use axum::extract::rejection::FormRejection;
+use axum::extract::{Form, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fantasma_auth::{Token, pkce};
-use fantasma_store::{Client, CodeGrant};
+use fantasma_store::{Client, CodeGrant, Session};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{session, unavailable};
+use crate::auth::{session, session_token, unavailable};
 use crate::pages::{escape, page};
 use crate::tokens::{AccessClaims, verify_access_token};
-use crate::{AppState, Problem, cached};
+use crate::{AppState, Problem, cached, scopes};
 
 pub const CODE_TTL: Duration = Duration::from_mins(1);
 /// `prompt=login` asks for a sign-in this recent.
 const FRESH_LOGIN: Duration = Duration::from_mins(5);
-
-/// `offline_access` asks for a refresh token alongside the access token.
-pub const SCOPES: &[&str] = &["openid", "email", "offline_access"];
 
 /// Discovery and keys change rarely; caches may hold them briefly and revalidate by `ETag`.
 const METADATA_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
@@ -37,7 +40,7 @@ pub fn discovery(issuer: &str) -> serde_json::Value {
         "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
         "revocation_endpoint": format!("{issuer}/oauth/revoke"),
         "introspection_endpoint": format!("{issuer}/oauth/introspect"),
-        "scopes_supported": SCOPES,
+        "scopes_supported": scopes::names().collect::<Vec<_>>(),
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -47,7 +50,7 @@ pub fn discovery(issuer: &str) -> serde_json::Value {
         "revocation_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
         "introspection_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
         "code_challenge_methods_supported": ["S256"],
-        "prompt_values_supported": ["none", "login"],
+        "prompt_values_supported": ["none", "login", "consent"],
         "claims_supported": ["iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified"],
         "authorization_response_iss_parameter_supported": true,
     })
@@ -86,17 +89,6 @@ pub async fn jwks(State(state): State<AppState>, headers: HeaderMap) -> Response
     )
 }
 
-pub(crate) fn scopes(requested: Option<&str>) -> Option<Vec<&'static str>> {
-    let mut granted = Vec::new();
-    for scope in requested.unwrap_or_default().split_ascii_whitespace() {
-        let known = SCOPES.iter().find(|known| **known == scope)?;
-        if !granted.contains(known) {
-            granted.push(*known);
-        }
-    }
-    Some(granted)
-}
-
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AuthorizeParams {
@@ -105,7 +97,7 @@ pub struct AuthorizeParams {
     client_id: Option<String>,
     /// Must match one of the client's registered URIs exactly.
     redirect_uri: Option<String>,
-    /// Space-separated, from `openid` and `email`.
+    /// Space-separated names from the scope catalog in discovery's `scopes_supported`.
     scope: Option<String>,
     state: Option<String>,
     /// The S256 PKCE challenge; required for every client.
@@ -113,20 +105,21 @@ pub struct AuthorizeParams {
     /// Must be `S256`.
     code_challenge_method: Option<String>,
     nonce: Option<String>,
-    /// `none` fails rather than asking the user to sign in; `login` asks for a fresh sign-in.
+    /// `none` fails rather than asking the user anything; `login` asks for a fresh sign-in;
+    /// `consent` asks for consent even when it was given before.
     prompt: Option<String>,
     /// Seconds since sign-in past which the user must sign in again.
     max_age: Option<u64>,
 }
 
 /// Where errors go once the redirect URI is trusted (RFC 6749 §4.1.2.1), with RFC 9207's `iss`.
-struct Callback<'a> {
+struct Callback {
     redirect_uri: Url,
-    state: Option<&'a str>,
-    issuer: &'a str,
+    state: Option<String>,
+    issuer: Arc<str>,
 }
 
-impl Callback<'_> {
+impl Callback {
     fn send(&self, params: &[(&str, &str)]) -> Response {
         let mut url = self.redirect_uri.clone();
         {
@@ -134,10 +127,10 @@ impl Callback<'_> {
             for (key, value) in params {
                 query.append_pair(key, value);
             }
-            if let Some(state) = self.state {
+            if let Some(state) = &self.state {
                 query.append_pair("state", state);
             }
-            query.append_pair("iss", self.issuer);
+            query.append_pair("iss", &self.issuer);
         }
         (
             [(header::CACHE_CONTROL, NO_STORE)],
@@ -173,13 +166,170 @@ fn login_page(client: &Client, return_to: &str) -> Response {
     page(StatusCode::OK, "Sign in to Fantasma", &body)
 }
 
+/// An authorization request that passed every check that does not depend on the user.
+struct AuthorizeRequest {
+    params: AuthorizeParams,
+    client: Client,
+    callback: Callback,
+    code_challenge: String,
+    scopes: Vec<&'static str>,
+}
+
+impl AuthorizeRequest {
+    /// Checks `raw` the same way wherever it arrives, so the consent form cannot smuggle in
+    /// anything the authorize endpoint would refuse. The error is the response to send.
+    async fn parse(state: &AppState, raw: &str) -> Result<Self, Response> {
+        // Repeated parameters are an error (RFC 6749 §3.1); the deserializer refuses duplicate fields.
+        let Ok(params) = serde_urlencoded::from_str::<AuthorizeParams>(raw) else {
+            return Err(refuse("The authorization request is malformed."));
+        };
+        let Some(client_id) = params
+            .client_id
+            .as_deref()
+            .and_then(|id| Uuid::parse_str(id).ok())
+        else {
+            return Err(refuse("The application is not registered."));
+        };
+        let Some(client) = state
+            .db
+            .client(client_id)
+            .await
+            .map_err(|error| unavailable(&error).into_response())?
+        else {
+            return Err(refuse("The application is not registered."));
+        };
+        let Some(redirect_uri) = params
+            .redirect_uri
+            .as_deref()
+            .filter(|uri| {
+                client
+                    .redirect_uris
+                    .iter()
+                    .any(|registered| registered == uri)
+            })
+            .and_then(|uri| Url::parse(uri).ok())
+        else {
+            return Err(refuse(
+                "The application asked to return somewhere it did not register.",
+            ));
+        };
+        let callback = Callback {
+            redirect_uri,
+            state: params.state.clone(),
+            issuer: state.issuer.clone(),
+        };
+        if params.response_type.as_deref() != Some("code") {
+            return Err(callback.error(
+                "unsupported_response_type",
+                "only the code flow is supported",
+            ));
+        }
+        let Some(code_challenge) = params.code_challenge.clone().filter(|challenge| {
+            params.code_challenge_method.as_deref() == Some("S256")
+                && pkce::is_s256_challenge(challenge)
+        }) else {
+            return Err(callback.error("invalid_request", "PKCE with S256 is required"));
+        };
+        let Some(scopes) = scopes::parse(params.scope.as_deref()) else {
+            return Err(callback.error("invalid_scope", "a requested scope is not supported"));
+        };
+        if !matches!(
+            params.prompt.as_deref(),
+            None | Some("none" | "login" | "consent")
+        ) {
+            return Err(callback.error("invalid_request", "prompt must be none, login or consent"));
+        }
+        Ok(Self {
+            params,
+            client,
+            callback,
+            code_challenge,
+            scopes,
+        })
+    }
+
+    fn prompt(&self, value: &str) -> bool {
+        self.params.prompt.as_deref() == Some(value)
+    }
+
+    /// The longest a sign-in may date back for this request.
+    fn max_age(&self) -> Option<Duration> {
+        let max_age = self.params.max_age.map(Duration::from_secs);
+        if self.prompt("login") {
+            return Some(max_age.map_or(FRESH_LOGIN, |max_age| FRESH_LOGIN.min(max_age)));
+        }
+        max_age
+    }
+
+    async fn issue_code(&self, state: &AppState, session: &Session) -> Result<Response, Problem> {
+        let code = Token::generate();
+        let grant = CodeGrant {
+            client_id: self.client.id,
+            account_id: session.account.id,
+            // Kept exactly as registered, for the token request to repeat byte for byte.
+            redirect_uri: self.params.redirect_uri.clone().unwrap_or_default(),
+            scope: self.scopes.join(" "),
+            code_challenge: self.code_challenge.clone(),
+            nonce: self.params.nonce.clone(),
+            auth_time: session.authenticated_at,
+        };
+        state
+            .db
+            .create_authorization_code(&code.hash(), &grant, CODE_TTL)
+            .await
+            .map_err(|error| unavailable(&error))?;
+        Ok(self.callback.send(&[("code", &code.encode())]))
+    }
+}
+
+/// Ties a consent form to the browser's session and to the one request it answers, so another
+/// site can neither forge it nor replay it for a different request. The session token is secret.
+fn consent_token(session: &Token, raw: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"fantasma consent\0");
+    digest.update(session.encode());
+    digest.update(b"\0");
+    digest.update(raw);
+    URL_SAFE_NO_PAD.encode(digest.finalize())
+}
+
+fn consent_page(request: &AuthorizeRequest, raw: &str, token: &str) -> Response {
+    let mut wants = String::new();
+    for name in &request.scopes {
+        if let Some(scope) = scopes::find(name) {
+            let _ = writeln!(wants, "<li>{}</li>", escape(scope.description));
+        }
+    }
+    let body = format!(
+        "<h1>{client} wants to use your Fantasma account</h1>\n\
+         <p>It will be able to:</p>\n<ul>\n{wants}</ul>\n\
+         <p>You will be sent back to {host}. You can withdraw this at any time.</p>\n\
+         <form method=\"post\" action=\"/oauth/consent\">\n\
+         <input type=\"hidden\" name=\"request\" value=\"{raw}\">\n\
+         <input type=\"hidden\" name=\"token\" value=\"{token}\">\n\
+         <button type=\"submit\" name=\"decision\" value=\"allow\">Allow</button>\n\
+         <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button>\n</form>",
+        client = escape(&request.client.name),
+        host = escape(
+            request
+                .callback
+                .redirect_uri
+                .host_str()
+                .unwrap_or("the application")
+        ),
+        raw = escape(raw),
+        token = escape(token),
+    );
+    page(StatusCode::OK, "Allow access", &body)
+}
+
 #[utoipa::path(
     get,
     path = "/oauth/authorize",
     tag = "oidc",
     params(AuthorizeParams),
     responses(
-        (status = 200, description = "No usable session: a page to sign in, which resumes this request afterwards", content_type = "text/html"),
+        (status = 200, description = "A page to sign in, which resumes this request afterwards, or to consent to the requested scopes", content_type = "text/html"),
         (status = 303, description = "Back to the client with `code`, `state` and `iss`, or with `error`"),
         (status = 400, description = "Unknown client or unregistered redirect URI; nothing is sent to the client", content_type = "text/html")
     )
@@ -190,97 +340,125 @@ pub async fn authorize(
     RawQuery(raw): RawQuery,
 ) -> Result<Response, Problem> {
     let raw = raw.unwrap_or_default();
-    // Repeated parameters are an error (RFC 6749 §3.1); the deserializer refuses duplicate fields.
-    let Ok(params) = serde_urlencoded::from_str::<AuthorizeParams>(&raw) else {
-        return Ok(refuse("The authorization request is malformed."));
-    };
-    let Some(client_id) = params
-        .client_id
-        .as_deref()
-        .and_then(|id| Uuid::parse_str(id).ok())
-    else {
-        return Ok(refuse("The application is not registered."));
-    };
-    let Some(client) = state
-        .db
-        .client(client_id)
-        .await
-        .map_err(|error| unavailable(&error))?
-    else {
-        return Ok(refuse("The application is not registered."));
-    };
-    let Some(redirect_uri) = params
-        .redirect_uri
-        .as_deref()
-        .filter(|uri| {
-            client
-                .redirect_uris
-                .iter()
-                .any(|registered| registered == uri)
-        })
-        .and_then(|uri| Url::parse(uri).ok())
-    else {
-        return Ok(refuse(
-            "The application asked to return somewhere it did not register.",
-        ));
-    };
-    let callback = Callback {
-        redirect_uri,
-        state: params.state.as_deref(),
-        issuer: &state.issuer,
-    };
-
-    if params.response_type.as_deref() != Some("code") {
-        return Ok(callback.error(
-            "unsupported_response_type",
-            "only the code flow is supported",
-        ));
-    }
-    let Some(code_challenge) = params.code_challenge.as_deref().filter(|challenge| {
-        params.code_challenge_method.as_deref() == Some("S256")
-            && pkce::is_s256_challenge(challenge)
-    }) else {
-        return Ok(callback.error("invalid_request", "PKCE with S256 is required"));
-    };
-    let Some(scopes) = scopes(params.scope.as_deref()) else {
-        return Ok(callback.error("invalid_scope", "a requested scope is not supported"));
-    };
-    let max_age = match params.prompt.as_deref() {
-        None | Some("none") => params.max_age.map(Duration::from_secs),
-        Some("login") => Some(params.max_age.map_or(FRESH_LOGIN, |secs| {
-            FRESH_LOGIN.min(Duration::from_secs(secs))
-        })),
-        Some(_) => return Ok(callback.error("invalid_request", "prompt must be none or login")),
+    let request = match AuthorizeRequest::parse(&state, &raw).await {
+        Ok(request) => request,
+        Err(response) => return Ok(response),
     };
 
     let now = OffsetDateTime::now_utc();
+    let max_age = request.max_age();
     let session = session(&state, &headers)
         .await?
         .filter(|session| max_age.is_none_or(|max_age| now - session.authenticated_at <= max_age));
     let Some(session) = session else {
-        if params.prompt.as_deref() == Some("none") {
-            return Ok(callback.error("login_required", "the user is not signed in"));
+        if request.prompt("none") {
+            return Ok(request
+                .callback
+                .error("login_required", "the user is not signed in"));
         }
-        return Ok(login_page(&client, &format!("/oauth/authorize?{raw}")));
+        return Ok(login_page(
+            &request.client,
+            &format!("/oauth/authorize?{raw}"),
+        ));
     };
 
-    let code = Token::generate();
-    let grant = CodeGrant {
-        client_id: client.id,
-        account_id: session.account.id,
-        // Kept exactly as registered, for the token request to repeat byte for byte.
-        redirect_uri: params.redirect_uri.unwrap_or_default(),
-        scope: scopes.join(" "),
-        code_challenge: code_challenge.to_owned(),
-        nonce: params.nonce,
-        auth_time: session.authenticated_at,
-    };
-    state
+    let granted = state
         .db
-        .create_authorization_code(&code.hash(), &grant, CODE_TTL)
+        .granted_scopes(session.account.id, request.client.id)
         .await
-        .map_err(|error| unavailable(&error))?;
-    Ok(callback.send(&[("code", &code.encode())]))
+        .map_err(|error| unavailable(&error))?
+        .unwrap_or_default();
+    let covered = request
+        .scopes
+        .iter()
+        .all(|scope| granted.iter().any(|granted| granted == scope));
+    if !covered || request.prompt("consent") {
+        if request.prompt("none") {
+            return Ok(request
+                .callback
+                .error("consent_required", "the user has not allowed this yet"));
+        }
+        let token = session_token(&headers)
+            .map(|session| consent_token(&session, &raw))
+            .unwrap_or_default();
+        return Ok(consent_page(&request, &raw, &token));
+    }
+    request.issue_code(&state, &session).await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ConsentForm {
+    /// The authorization request's query string, as the consent page carried it.
+    request: String,
+    /// `allow` or `deny`.
+    decision: String,
+    /// The anti-forgery token the consent page carried.
+    token: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/oauth/consent",
+    tag = "oidc",
+    request_body(content = ConsentForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 303, description = "Back to the client with a code if allowed, `access_denied` if not"),
+        (status = 400, description = "The authorization request is invalid", content_type = "text/html"),
+        (status = 403, description = "Posted from another site or without this browser's session", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn consent(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    form: Result<Form<ConsentForm>, FormRejection>,
+) -> Result<Response, Problem> {
+    let forbidden = || {
+        Problem::new(StatusCode::FORBIDDEN)
+            .with_detail("consent must come from this browser's consent page")
+    };
+    if let Some(origin) = headers.get(header::ORIGIN)
+        && origin.as_bytes() != state.public_url.origin().ascii_serialization().as_bytes()
+    {
+        return Err(forbidden());
+    }
+    let Ok(Form(form)) = form else {
+        return Ok(refuse("The consent form is malformed."));
+    };
+    let request = match AuthorizeRequest::parse(&state, &form.request).await {
+        Ok(request) => request,
+        Err(response) => return Ok(response),
+    };
+    let token = session_token(&headers).ok_or_else(forbidden)?;
+    let expected = consent_token(&token, &form.request);
+    let matches = expected.len() == form.token.len()
+        && expected
+            .bytes()
+            .zip(form.token.bytes())
+            .fold(0, |diff, (a, b)| diff | (a ^ b))
+            == 0;
+    if !matches {
+        return Err(forbidden());
+    }
+    let session = session(&state, &headers).await?.ok_or_else(forbidden)?;
+    match form.decision.as_str() {
+        "allow" => {
+            let scopes: Vec<String> = request
+                .scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect();
+            state
+                .db
+                .save_grant(session.account.id, request.client.id, &scopes)
+                .await
+                .map_err(|error| unavailable(&error))?;
+            request.issue_code(&state, &session).await
+        }
+        "deny" => Ok(request
+            .callback
+            .error("access_denied", "the user did not allow access")),
+        _ => Ok(refuse("The consent form is malformed.")),
+    }
 }
 
 /// Verifies a bearer access token issued here and not yet expired.
@@ -372,16 +550,6 @@ pub async fn userinfo(State(state): State<AppState>, headers: HeaderMap) -> Resp
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn grants_only_known_scopes_once() {
-        assert_eq!(scopes(None), Some(vec![]));
-        assert_eq!(
-            scopes(Some("openid  email openid")),
-            Some(vec!["openid", "email"])
-        );
-        assert_eq!(scopes(Some("openid admin")), None);
-    }
 
     #[test]
     fn discovery_points_at_the_issuer() {

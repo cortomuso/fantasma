@@ -131,6 +131,20 @@ impl App {
         self.get("/account", cookie).await
     }
 
+    pub async fn account_grants(&self, cookie: &str) -> Response {
+        self.get("/account/grants", Some(cookie)).await
+    }
+
+    pub async fn revoke_grant(&self, cookie: &str, client_id: &str) -> Response {
+        self.send(
+            Request::delete(format!("/account/grants/{client_id}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+    }
+
     pub async fn public_client(&self) -> Client {
         self.db
             .create_client("Fanta App", &[REDIRECT_URI.to_owned()], None)
@@ -245,9 +259,47 @@ pub fn token_request(client: &Client, code: &str, verifier: &str) -> String {
 
 /// Signs in and runs the authorization request; returns the code from the callback.
 pub async fn code(app: &App, client: &Client, cookie: &str) -> String {
-    let response = app.get(&authorize_uri(client, ""), Some(cookie)).await;
+    let response = authorize(app, &authorize_uri(client, ""), cookie).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     query(&location(&response), "code").expect("code")
+}
+
+/// The value of a form field on a page, unescaped.
+pub fn field(html: &str, name: &str) -> String {
+    html.split(&format!("name=\"{name}\" value=\""))
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| panic!("no {name} field in {html}"))
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// Answers a consent page the way the user would, with `decision`.
+pub async fn decide(app: &App, consent_page: Response, cookie: &str, decision: &str) -> Response {
+    let html = text(consent_page).await;
+    let body = format!(
+        "request={}&token={}&decision={decision}",
+        url::form_urlencoded::byte_serialize(field(&html, "request").as_bytes())
+            .collect::<String>(),
+        field(&html, "token"),
+    );
+    let mut request = form("/oauth/consent", &body);
+    request
+        .headers_mut()
+        .insert(header::COOKIE, cookie.parse().expect("cookie"));
+    app.send(request).await
+}
+
+/// Runs an authorization request in the browser, allowing access if the consent page asks.
+pub async fn authorize(app: &App, uri: &str, cookie: &str) -> Response {
+    let response = app.get(uri, Some(cookie)).await;
+    if response.status() == StatusCode::OK {
+        return decide(app, response, cookie, "allow").await;
+    }
+    response
 }
 
 pub async fn tokens(app: &App, client: &Client) -> serde_json::Value {

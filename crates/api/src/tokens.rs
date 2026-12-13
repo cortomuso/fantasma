@@ -13,8 +13,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::AppState;
-use crate::oidc::scopes;
+use crate::{AppState, scopes};
 
 pub const ACCESS_TOKEN_TTL: Duration = Duration::from_mins(15);
 pub const ID_TOKEN_TTL: Duration = Duration::from_mins(15);
@@ -438,7 +437,7 @@ async fn refresh(
         Some(requested) => {
             let invalid_scope =
                 || OAuthError::bad_request("invalid_scope", "scopes can only narrow on refresh");
-            let requested = scopes(Some(requested)).ok_or_else(invalid_scope)?;
+            let requested = scopes::parse(Some(requested)).ok_or_else(invalid_scope)?;
             // Check against the grant before rotating, so a bad request does not cost the token.
             let current = state
                 .db

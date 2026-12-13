@@ -1,8 +1,10 @@
 mod auth;
+mod grants;
 mod keys;
 mod oidc;
 mod pages;
 mod problem;
+mod scopes;
 mod telemetry;
 mod tokens;
 
@@ -31,8 +33,9 @@ use utoipa_axum::routes;
 
 pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, SESSION_COOKIE, SESSION_TTL};
 pub use keys::{Keys, KeysError, ROTATION};
-pub use oidc::{CODE_TTL, SCOPES};
+pub use oidc::CODE_TTL;
 pub use problem::Problem;
+pub use scopes::{CATALOG, Scope};
 pub use tokens::{ACCESS_TOKEN_TTL, ID_TOKEN_TTL, REFRESH_ABSOLUTE, REFRESH_IDLE};
 
 #[derive(Debug, Clone)]
@@ -75,7 +78,10 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
         .routes(routes!(auth::account))
+        .routes(routes!(grants::list))
+        .routes(routes!(grants::revoke))
         .routes(routes!(oidc::authorize))
+        .routes(routes!(oidc::consent))
         .routes(routes!(oidc::configuration))
         .routes(routes!(oidc::jwks))
         .routes(routes!(tokens::token))
