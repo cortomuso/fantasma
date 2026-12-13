@@ -41,3 +41,6 @@ ci: lint test coverage audit secrets workflows
 
 openapi:
     cargo run -q -p fantasma -- openapi > api/openapi.json
+
+smoke:
+    scripts/smoke.sh

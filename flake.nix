@@ -8,18 +8,62 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    crane.url = "github:ipetkov/crane";
   };
 
-  outputs = { nixpkgs, flake-utils, rust-overlay, ... }:
+  outputs = { nixpkgs, flake-utils, rust-overlay, crane, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs {
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
         };
+        lib = pkgs.lib;
         rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+
+        musl = pkgs.pkgsStatic;
+        target = musl.stdenv.hostPlatform.rust.rustcTarget;
+        craneLib = (crane.mkLib pkgs).overrideToolchain
+          (p: rust.override { targets = [ target ]; });
+        src = lib.cleanSourceWith {
+          src = ./.;
+          filter = path: type:
+            craneLib.filterCargoSources path type
+            || lib.hasSuffix ".sql" path
+            || lib.hasSuffix ".json" path;
+        };
+        common = {
+          inherit src;
+          strictDeps = true;
+          doCheck = false;
+          CARGO_BUILD_TARGET = target;
+          CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static";
+          "CC_${builtins.replaceStrings [ "-" ] [ "_" ] target}" = "${musl.stdenv.cc}/bin/${musl.stdenv.cc.targetPrefix}cc";
+          "CARGO_TARGET_${lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] target)}_LINKER" = "${musl.stdenv.cc}/bin/${musl.stdenv.cc.targetPrefix}cc";
+        };
+        fantasma = craneLib.buildPackage (common // {
+          pname = "fantasma";
+          cargoExtraArgs = "--locked -p fantasma";
+          cargoArtifacts = craneLib.buildDepsOnly common;
+        });
+        image = pkgs.dockerTools.buildLayeredImage {
+          name = "fantasma";
+          tag = "latest";
+          contents = [ fantasma ];
+          config = {
+            Entrypoint = [ "/bin/fantasma" ];
+            Cmd = [ "serve" ];
+            User = "65534:65534";
+            ExposedPorts."8080/tcp" = { };
+          };
+        };
       in
       {
+        packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          inherit fantasma image;
+          default = fantasma;
+        };
+
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             rust
