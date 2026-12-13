@@ -2,10 +2,12 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Context;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand};
 use fantasma_store::Db;
+use telemetry::LogFormat;
 use tokio::net::TcpListener;
-use tracing_subscriber::EnvFilter;
+
+mod telemetry;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -72,19 +74,13 @@ enum Command {
     Openapi,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum LogFormat {
-    Text,
-    Json,
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Openapi => println!("{}", fantasma_api::openapi().to_pretty_json()?),
         Command::Migrate => {
-            init_tracing(cli.log_format);
+            let _telemetry = telemetry::init(cli.log_format)?;
             cli.database.connect().await?.migrate().await?;
         }
         Command::Serve {
@@ -92,7 +88,7 @@ async fn main() -> anyhow::Result<()> {
             request_timeout_ms,
             migrate,
         } => {
-            init_tracing(cli.log_format);
+            let _telemetry = telemetry::init(cli.log_format)?;
             let db = cli.database.connect().await?;
             if migrate {
                 db.migrate().await?;
@@ -111,15 +107,6 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
-}
-
-fn init_tracing(format: LogFormat) {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
-    match format {
-        LogFormat::Text => builder.init(),
-        LogFormat::Json => builder.json().init(),
-    }
 }
 
 async fn shutdown() {
