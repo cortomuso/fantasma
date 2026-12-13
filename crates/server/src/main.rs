@@ -76,6 +76,8 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    #[expect(deprecated, reason = "ring has no post-quantum key exchange, #67")]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
     match cli.command {
         Command::Openapi => println!("{}", fantasma_api::openapi().to_pretty_json()?),
