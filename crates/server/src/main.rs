@@ -117,7 +117,7 @@ enum Command {
         name: String,
         /// Exact URIs the application may receive codes at; repeat for several.
         #[arg(long = "redirect-uri", required = true)]
-        redirect_uris: Vec<Url>,
+        redirect_uris: Vec<String>,
         /// A server-side application that can keep a secret; browser and mobile apps are public.
         #[arg(long)]
         confidential: bool,
@@ -140,10 +140,14 @@ async fn main() -> anyhow::Result<()> {
             redirect_uris,
             confidential,
         } => {
-            if let Some(uri) = redirect_uris.iter().find(|uri| uri.fragment().is_some()) {
-                anyhow::bail!("{uri}: redirect URIs cannot carry a fragment");
+            // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
+            // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
+            for uri in &redirect_uris {
+                let parsed = Url::parse(uri).with_context(|| format!("{uri}: not a URL"))?;
+                if parsed.fragment().is_some() {
+                    anyhow::bail!("{uri}: redirect URIs cannot carry a fragment");
+                }
             }
-            let redirect_uris: Vec<String> = redirect_uris.into_iter().map(String::from).collect();
             let secret = confidential.then(Token::generate);
             let client = cli
                 .database

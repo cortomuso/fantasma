@@ -167,6 +167,7 @@ async fn the_first_key_signs_at_once_and_successors_wait(pool: PgPool) {
     assert_eq!(keys[0].kid, "k1");
     assert_eq!(keys[0].sealed_pkcs8, b"sealed-1");
     assert!(keys[0].activates_at <= OffsetDateTime::now_utc());
+    assert!(keys[0].activates_in_ms <= 0, "active now");
 
     shift(
         &db,
@@ -188,6 +189,11 @@ async fn the_first_key_signs_at_once_and_successors_wait(pool: PgPool) {
     assert!(
         lead > time::Duration::minutes(59),
         "published an hour ahead: {lead}"
+    );
+    assert!(
+        (3_500_000..=3_600_000).contains(&keys[1].activates_in_ms),
+        "{}",
+        keys[1].activates_in_ms
     );
 
     let retires_at: Option<OffsetDateTime> =

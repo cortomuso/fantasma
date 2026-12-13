@@ -46,6 +46,7 @@ async fn a_link_signs_in_once(pool: PgPool) {
     let session = db.session(&hash(10)).await.expect("session").expect("open");
     assert_eq!(session.account, sign_in.account);
     assert!(session.authenticated_at >= sign_in.account.created_at);
+    assert!(session.age < Duration::from_secs(5), "{:?}", session.age);
     assert_eq!(
         db.account(sign_in.account.id).await.expect("account"),
         Some(sign_in.account)

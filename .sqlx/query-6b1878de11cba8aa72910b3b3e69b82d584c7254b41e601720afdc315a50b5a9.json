@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT accounts.id, accounts.email, accounts.created_at,\n                    sessions.created_at AS authenticated_at\n             FROM sessions JOIN accounts ON accounts.id = sessions.account_id\n             WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
+  "query": "SELECT accounts.id, accounts.email, accounts.created_at,\n                    sessions.created_at AS authenticated_at,\n                    extract(epoch FROM now() - sessions.created_at)::float8 AS \"age!\"\n             FROM sessions JOIN accounts ON accounts.id = sessions.account_id\n             WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,12 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "age!",
+        "type_info": "Float8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -57,8 +63,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "ee224bfb6af3a79035ec7478efeb3e7a47a9db3e07b0e8ad9f5c4278b0385c43"
+  "hash": "6b1878de11cba8aa72910b3b3e69b82d584c7254b41e601720afdc315a50b5a9"
 }

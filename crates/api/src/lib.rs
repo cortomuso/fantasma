@@ -187,8 +187,13 @@ async fn problem_for_bare_errors(response: Response) -> Response {
     if is_error && !response.headers().contains_key(header::CONTENT_TYPE) {
         let (parts, _) = response.into_parts();
         let mut problem = Problem::new(status).into_response();
-        for (name, value) in &parts.headers {
-            problem.headers_mut().entry(name).or_insert(value.clone());
+        for name in parts.headers.keys() {
+            if problem.headers().contains_key(name) {
+                continue;
+            }
+            for value in parts.headers.get_all(name) {
+                problem.headers_mut().append(name, value.clone());
+            }
         }
         return problem;
     }
@@ -299,6 +304,28 @@ mod tests {
 
     fn check(url: &str) -> Result<(), InvalidPublicUrl> {
         Config::check_public_url(&Url::parse(url).expect("url"))
+    }
+
+    #[tokio::test]
+    async fn bare_errors_keep_every_value_of_their_headers() {
+        let mut bare = StatusCode::UNAUTHORIZED.into_response();
+        for challenge in ["Bearer", "DPoP"] {
+            bare.headers_mut().append(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_static(challenge),
+            );
+        }
+        let problem = problem_for_bare_errors(bare).await;
+        assert_eq!(
+            problem.headers()[header::CONTENT_TYPE],
+            problem::CONTENT_TYPE
+        );
+        let challenges: Vec<_> = problem
+            .headers()
+            .get_all(header::WWW_AUTHENTICATE)
+            .iter()
+            .collect();
+        assert_eq!(challenges, ["Bearer", "DPoP"]);
     }
 
     #[test]
