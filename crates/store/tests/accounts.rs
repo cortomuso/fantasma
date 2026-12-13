@@ -70,6 +70,9 @@ async fn later_sign_ins_reuse_the_account(pool: PgPool) {
         .sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
         .await
         .expect("sign in");
+    let tuple =
+        || sqlx::query_scalar::<_, String>("SELECT xmin::text FROM accounts").fetch_one(db.write());
+    let written = tuple().await.expect("xmin");
     age(&db, COOLDOWN).await;
     db.issue_magic_link(&hash(2), "mario@example.it", None, TTL, COOLDOWN)
         .await
@@ -81,6 +84,11 @@ async fn later_sign_ins_reuse_the_account(pool: PgPool) {
     assert_eq!(
         first.expect("first").account,
         second.expect("second").account
+    );
+    assert_eq!(
+        tuple().await.expect("xmin"),
+        written,
+        "signing in again leaves the account row alone"
     );
 }
 

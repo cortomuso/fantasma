@@ -100,15 +100,29 @@ impl Db {
         else {
             return Ok(None);
         };
-        let account = sqlx::query_as!(
+        // A separate SELECT, not a CTE: its fresh snapshot sees an account a concurrent sign-in
+        // just committed, and returning accounts are only read, never rewritten.
+        let created = sqlx::query_as!(
             Account,
             "INSERT INTO accounts (email) VALUES ($1)
-             ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+             ON CONFLICT (email) DO NOTHING
              RETURNING id, email, created_at",
             link.email,
         )
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
+        let account = match created {
+            Some(account) => account,
+            None => {
+                sqlx::query_as!(
+                    Account,
+                    "SELECT id, email, created_at FROM accounts WHERE email = $1",
+                    link.email,
+                )
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
         sqlx::query!(
             "INSERT INTO sessions (token_hash, account_id, expires_at)
              VALUES ($1, $2, now() + make_interval(secs => $3))",
