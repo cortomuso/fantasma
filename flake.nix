@@ -73,6 +73,7 @@
             cargo-llvm-cov
             cargo-deny
             cargo-machete
+            cargo-codspeed
             sqlx-cli
             postgresql_18
             openssl

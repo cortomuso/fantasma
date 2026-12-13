@@ -40,6 +40,9 @@ run *args: pg
 
 ci: lint test coverage audit secrets workflows
 
+bench:
+    cargo bench --workspace
+
 openapi:
     cargo run -q -p fantasma -- openapi > api/openapi.json
 

@@ -21,13 +21,19 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 
 [dev-dependencies]
-opentelemetry_sdk = { workspace = true, features = ["testing"] }
+divan.workspace = true
 http-body-util.workspace = true
+mimalloc.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tower.workspace = true
 tracing-subscriber.workspace = true
+
+[[bench]]
+name = "router"
+harness = false
 
 [lints]
 workspace = true
