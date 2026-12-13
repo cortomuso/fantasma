@@ -158,7 +158,10 @@ async fn main() -> anyhow::Result<()> {
                     secret.as_ref().map(Token::hash).as_ref(),
                 )
                 .await?;
-            let mut created = serde_json::json!({ "client_id": client.id });
+            let mut created = serde_json::json!({
+                "client_id": client.id,
+                "token_endpoint_auth_method": client.token_endpoint_auth_method,
+            });
             if let Some(secret) = secret {
                 created["client_secret"] = secret.encode().into();
             }

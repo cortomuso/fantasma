@@ -453,7 +453,7 @@ async fn confidential_clients_must_authenticate(pool: PgPool) {
             ),
         ))
         .await;
-    assert_eq!(response.status(), StatusCode::OK, "client_secret_post");
+    assert_oauth_error(response, StatusCode::UNAUTHORIZED, "invalid_client").await;
 
     let code_b = code(&app, &client, &cookie).await;
     let basic = STANDARD.encode(format!("{}:{}", client.id, secret.encode()));
