@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use fantasma_store::Db;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -15,29 +15,47 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    #[command(flatten)]
+    database: Database,
+    #[arg(long, global = true, env = "FANTASMA_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
+    log_format: LogFormat,
+}
+
+#[derive(Debug, Args)]
+struct Database {
     #[arg(
-        long,
+        long = "database-url",
         global = true,
         env = "FANTASMA_DATABASE_URL",
         hide_env_values = true
     )]
-    database_url: Option<String>,
+    url: Option<String>,
     #[arg(
-        long,
+        long = "database-read-url",
         global = true,
         env = "FANTASMA_DATABASE_READ_URL",
         hide_env_values = true
     )]
-    database_read_url: Option<String>,
+    read_url: Option<String>,
     #[arg(
-        long,
+        long = "database-max-connections",
         global = true,
         env = "FANTASMA_DATABASE_MAX_CONNECTIONS",
         default_value_t = 20
     )]
-    database_max_connections: u32,
-    #[arg(long, global = true, env = "FANTASMA_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
-    log_format: LogFormat,
+    max_connections: u32,
+}
+
+impl Database {
+    async fn connect(self) -> anyhow::Result<Db> {
+        Ok(Db::connect(&fantasma_store::Config {
+            write_url: self.url.context("FANTASMA_DATABASE_URL is required")?,
+            read_url: self.read_url,
+            max_connections: self.max_connections,
+            acquire_timeout: Duration::from_secs(3),
+        })
+        .await?)
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -51,6 +69,7 @@ enum Command {
         migrate: bool,
     },
     Migrate,
+    Openapi,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -62,24 +81,19 @@ enum LogFormat {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    init_tracing(cli.log_format);
-    let db = Db::connect(&fantasma_store::Config {
-        write_url: cli
-            .database_url
-            .context("FANTASMA_DATABASE_URL is required")?,
-        read_url: cli.database_read_url,
-        max_connections: cli.database_max_connections,
-        acquire_timeout: Duration::from_secs(3),
-    })
-    .await?;
-
     match cli.command {
-        Command::Migrate => db.migrate().await?,
+        Command::Openapi => println!("{}", fantasma_api::openapi().to_pretty_json()?),
+        Command::Migrate => {
+            init_tracing(cli.log_format);
+            cli.database.connect().await?.migrate().await?;
+        }
         Command::Serve {
             listen,
             request_timeout_ms,
             migrate,
         } => {
+            init_tracing(cli.log_format);
+            let db = cli.database.connect().await?;
             if migrate {
                 db.migrate().await?;
             }
