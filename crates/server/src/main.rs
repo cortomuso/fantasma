@@ -51,6 +51,7 @@ enum Command {
         migrate: bool,
     },
     Migrate,
+    Openapi,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -62,6 +63,10 @@ enum LogFormat {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Openapi) {
+        println!("{}", fantasma_api::openapi().to_pretty_json()?);
+        return Ok(());
+    }
     init_tracing(cli.log_format);
     let db = Db::connect(&fantasma_store::Config {
         write_url: cli
@@ -74,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
     .await?;
 
     match cli.command {
+        Command::Openapi => unreachable!(),
         Command::Migrate => db.migrate().await?,
         Command::Serve {
             listen,

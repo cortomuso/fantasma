@@ -38,3 +38,6 @@ run *args: pg
     FANTASMA_DATABASE_URL=$DATABASE_URL cargo run -p fantasma -- {{args}}
 
 ci: lint test coverage audit secrets workflows
+
+openapi:
+    cargo run -q -p fantasma -- openapi > api/openapi.json
