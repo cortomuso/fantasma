@@ -764,6 +764,35 @@ async fn without_keys_tokens_are_temporarily_unavailable(pool: PgPool) {
     );
 }
 
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn refresh_rebuilds_the_keyring_only_when_keys_change(pool: PgPool) {
+    let app = App::new(pool).await;
+    let first = app.keys.current();
+    app.keys
+        .refresh(&app.db, &common::kek())
+        .await
+        .expect("keys");
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &app.keys.current()),
+        "nothing due, nothing changed"
+    );
+
+    sqlx::query("UPDATE signing_keys SET created_at = created_at - interval '31 days'")
+        .execute(app.db.write())
+        .await
+        .expect("age");
+    app.keys
+        .refresh(&app.db, &common::kek())
+        .await
+        .expect("keys");
+    let jwks = json(app.get("/.well-known/jwks.json", None).await).await;
+    assert_eq!(
+        jwks["keys"].as_array().expect("keys").len(),
+        2,
+        "the successor is published ahead"
+    );
+}
+
 #[tokio::test]
 async fn reports_an_unreachable_database() {
     let app = App::unreachable();
