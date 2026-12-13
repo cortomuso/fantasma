@@ -13,7 +13,7 @@ just audit      # cargo deny (advisories, licences, bans, sources) + cargo mache
 just secrets    # gitleaks over the full history
 just workflows  # actionlint + zizmor
 just run serve  # the server against the devshell Postgres
-just smoke      # static musl image via crane: size budget, container must become ready
+just smoke      # static musl image via crane: size budget, readiness, /readyz p99 under load
 just ci         # all of the above
 ```
 

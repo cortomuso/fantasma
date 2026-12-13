@@ -79,6 +79,7 @@
             actionlint
             zizmor
             oha
+            jq
           ];
           env.RUST_BACKTRACE = "1";
         };
