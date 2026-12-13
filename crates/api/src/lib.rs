@@ -1,31 +1,50 @@
+mod auth;
 mod problem;
 mod telemetry;
 
 use std::fmt::Write as _;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{FromRef, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
+use fantasma_auth::Mailer;
 use fantasma_store::Db;
 use sha2::{Digest, Sha256};
 use tower_http::compression::CompressionLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
+use url::Url;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, SESSION_COOKIE, SESSION_TTL};
 pub use problem::Problem;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub request_timeout: Duration,
+    /// Where browsers reach this server; sign-in links and origin checks derive from it.
+    pub public_url: Url,
+}
+
+#[derive(Debug, Clone)]
+struct AppState {
+    db: Db,
+    mailer: Arc<dyn Mailer>,
+    public_url: Arc<Url>,
+}
+
+impl FromRef<AppState> for Db {
+    fn from_ref(state: &AppState) -> Self {
+        state.db.clone()
+    }
 }
 
 #[derive(OpenApi)]
@@ -36,11 +55,15 @@ pub struct Config {
 struct ApiDoc;
 
 /// Every documented route; the served router and the spec are both split from it.
-fn api() -> OpenApiRouter<Db> {
+fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(healthz))
         .routes(routes!(readyz))
         .routes(routes!(spec))
+        .routes(routes!(auth::send_magic_link))
+        .routes(routes!(auth::confirm_magic_link, auth::sign_in))
+        .routes(routes!(auth::sign_out))
+        .routes(routes!(auth::account))
 }
 
 #[must_use]
@@ -48,13 +71,18 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     api().into_openapi()
 }
 
-pub fn router(db: Db, config: &Config) -> Router {
+pub fn router(db: Db, mailer: Arc<dyn Mailer>, config: &Config) -> Router {
+    let state = AppState {
+        db,
+        mailer,
+        public_url: Arc::new(config.public_url.clone()),
+    };
     let histogram = telemetry::duration_histogram();
     let (routes, _) = api().split_for_parts();
     routes
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
-        .with_state(db)
+        .with_state(state)
         .layer(CompressionLayer::new())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

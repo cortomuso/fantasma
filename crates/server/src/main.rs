@@ -1,11 +1,14 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
+use fantasma_auth::{Mailer, SmtpMailer, Unconfigured};
 use fantasma_store::Db;
 use telemetry::LogFormat;
 use tokio::net::TcpListener;
+use url::Url;
 
 mod telemetry;
 
@@ -60,6 +63,29 @@ impl Database {
     }
 }
 
+#[derive(Debug, Args)]
+struct Mail {
+    /// `smtps://user:pass@host`, `smtp://host?tls=required` or plain `smtp://localhost:1025`; without it sign-in is unavailable.
+    #[arg(long = "smtp-url", env = "FANTASMA_SMTP_URL", hide_env_values = true)]
+    smtp_url: Option<String>,
+    #[arg(
+        long = "mail-from",
+        env = "FANTASMA_MAIL_FROM",
+        default_value = "Fantasma <noreply@localhost>"
+    )]
+    from: String,
+}
+
+impl Mail {
+    fn mailer(self) -> anyhow::Result<Arc<dyn Mailer>> {
+        if let Some(url) = self.smtp_url {
+            return Ok(Arc::new(SmtpMailer::new(&url, &self.from)?));
+        }
+        tracing::warn!("FANTASMA_SMTP_URL is unset: sign-in links cannot be sent");
+        Ok(Arc::new(Unconfigured))
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     Serve {
@@ -69,6 +95,14 @@ enum Command {
         request_timeout_ms: u64,
         #[arg(long, env = "FANTASMA_MIGRATE")]
         migrate: bool,
+        #[arg(
+            long,
+            env = "FANTASMA_PUBLIC_URL",
+            default_value = "http://localhost:8080"
+        )]
+        public_url: Url,
+        #[command(flatten)]
+        mail: Mail,
     },
     Migrate,
     Openapi,
@@ -87,16 +121,21 @@ async fn main() -> anyhow::Result<()> {
             listen,
             request_timeout_ms,
             migrate,
+            public_url,
+            mail,
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
             let db = cli.database.connect().await?;
             if migrate {
                 db.migrate().await?;
             }
+            tokio::spawn(sweep_expired(db.clone()));
             let app = fantasma_api::router(
                 db,
+                mail.mailer()?,
                 &fantasma_api::Config {
                     request_timeout: Duration::from_millis(request_timeout_ms),
+                    public_url,
                 },
             );
             let listener = TcpListener::bind(listen).await?;
@@ -107,6 +146,20 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Every instance sweeps; the deletes are idempotent, so overlapping sweeps are harmless.
+async fn sweep_expired(db: Db) {
+    let mut interval = tokio::time::interval(Duration::from_mins(10));
+    loop {
+        interval.tick().await;
+        match db.sweep_expired().await {
+            Ok(swept) => tracing::debug!(swept, "swept expired sign-in links and sessions"),
+            Err(error) => {
+                tracing::warn!(%error, "sweeping expired sign-in links and sessions failed");
+            }
+        }
+    }
 }
 
 async fn shutdown() {

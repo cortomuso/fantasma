@@ -7,13 +7,15 @@ default: lint test
 
 pg:
     @scripts/dev-postgres.sh start >/dev/null
+    @sqlx migrate run --source crates/store/migrations >/dev/null
 
 pg-stop:
     scripts/dev-postgres.sh stop
 
-lint:
+lint: pg
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo sqlx prepare --workspace --check -- --all-targets --locked
     typos
     ! git grep -nIE '\b(TODO|FIXME|XXX)\b' -- ':!justfile' ':!.github'
 
@@ -42,6 +44,10 @@ ci: lint test coverage audit secrets workflows
 
 bench:
     cargo bench --workspace
+
+# Refresh .sqlx/ after changing a query! so offline builds (image, benches) keep compiling.
+prepare: pg
+    cargo sqlx prepare --workspace -- --all-targets --locked
 
 openapi:
     cargo run -q -p fantasma -- openapi > api/openapi.json

@@ -1,7 +1,11 @@
+mod accounts;
+
 use std::time::Duration;
 
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgPool, PgPoolOptions};
+
+pub use accounts::{Account, TokenHash};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -5,10 +6,12 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use divan::Bencher;
 use fantasma_api::{Config, router};
+use fantasma_auth::Unconfigured;
 use fantasma_store::Db;
 use sqlx::postgres::PgPoolOptions;
 use tokio::runtime::Runtime;
 use tower::ServiceExt;
+use url::Url;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -36,8 +39,10 @@ impl App {
         };
         let router = router(
             Db::from_pool(pool),
+            Arc::new(Unconfigured),
             &Config {
                 request_timeout: Duration::from_secs(10),
+                public_url: Url::parse("http://localhost:8080").expect("url"),
             },
         );
         Self { runtime, router }

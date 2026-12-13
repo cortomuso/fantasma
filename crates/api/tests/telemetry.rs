@@ -1,8 +1,11 @@
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
 use fantasma_api::{Config, router};
+use fantasma_auth::Unconfigured;
 use fantasma_store::Db;
 use opentelemetry::trace::TraceId;
 use opentelemetry::trace::TracerProvider as _;
@@ -16,10 +19,18 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 use tracing_subscriber::layer::SubscriberExt;
+use url::Url;
 
-const CONFIG: Config = Config {
-    request_timeout: Duration::from_secs(5),
-};
+fn config(request_timeout: Duration) -> Config {
+    Config {
+        request_timeout,
+        public_url: Url::parse("http://localhost:8080").expect("url"),
+    }
+}
+
+fn app(db: Db, config: &Config) -> Router {
+    router(db, Arc::new(Unconfigured), config)
+}
 
 struct Telemetry {
     spans: InMemorySpanExporter,
@@ -88,7 +99,7 @@ impl Telemetry {
 async fn continues_the_callers_trace_and_records_request_duration(pool: PgPool) {
     let telemetry = Telemetry::install();
 
-    let response = router(Db::from_pool(pool), &CONFIG)
+    let response = app(Db::from_pool(pool), &config(Duration::from_secs(5)))
         .oneshot(
             Request::get("/healthz")
                 .header(
@@ -123,11 +134,9 @@ async fn records_requests_that_time_out() {
         .acquire_timeout(Duration::from_secs(30))
         .connect_lazy(&format!("postgres://nobody@{address}/nothing"))
         .expect("lazy pool");
-    let config = Config {
-        request_timeout: Duration::from_millis(50),
-    };
+    let config = config(Duration::from_millis(50));
 
-    let response = router(Db::from_pool(pool), &config)
+    let response = app(Db::from_pool(pool), &config)
         .oneshot(
             Request::get("/readyz")
                 .body(Body::empty())
@@ -157,7 +166,7 @@ async fn unknown_methods_share_one_metric_series(pool: PgPool) {
         .with_reader(PeriodicReader::builder(metrics.clone()).build())
         .build();
     opentelemetry::global::set_meter_provider(meter.clone());
-    let app = router(Db::from_pool(pool), &CONFIG);
+    let app = app(Db::from_pool(pool), &config(Duration::from_secs(5)));
     for name in ["FOO1", "FOO2"] {
         let response = app
             .clone()

@@ -1,19 +1,30 @@
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use fantasma_api::{Config, router};
+use fantasma_auth::Unconfigured;
 use fantasma_store::Db;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
+use url::Url;
 
-const CONFIG: Config = Config {
-    request_timeout: Duration::from_secs(5),
-};
+fn config(request_timeout: Duration) -> Config {
+    Config {
+        request_timeout,
+        public_url: Url::parse("http://localhost:8080").expect("url"),
+    }
+}
+
+fn app(db: Db, config: &Config) -> Router {
+    router(db, Arc::new(Unconfigured), config)
+}
 
 async fn get(db: Db, path: &str) -> axum::response::Response {
-    router(db, &CONFIG)
+    app(db, &config(Duration::from_secs(5)))
         .oneshot(Request::get(path).body(Body::empty()).expect("request"))
         .await
         .expect("response")
@@ -85,7 +96,7 @@ async fn unknown_routes_are_problems(pool: PgPool) {
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn wrong_methods_are_problems(pool: PgPool) {
-    let response = router(Db::from_pool(pool), &CONFIG)
+    let response = app(Db::from_pool(pool), &config(Duration::from_secs(5)))
         .oneshot(
             Request::post("/healthz")
                 .body(Body::empty())
@@ -108,10 +119,8 @@ async fn timeouts_are_problems() {
         .acquire_timeout(Duration::from_secs(30))
         .connect_lazy(&format!("postgres://nobody@{address}/nothing"))
         .expect("lazy pool");
-    let config = Config {
-        request_timeout: Duration::from_millis(50),
-    };
-    let response = router(Db::from_pool(pool), &config)
+    let config = config(Duration::from_millis(50));
+    let response = app(Db::from_pool(pool), &config)
         .oneshot(
             Request::get("/readyz")
                 .body(Body::empty())
@@ -150,7 +159,7 @@ async fn openapi_spec_revalidates_by_etag(pool: PgPool) {
         etag.to_str().expect("etag").to_owned(),
         "\"stale\", W/".to_owned() + etag.to_str().expect("etag"),
     ] {
-        let response = router(db.clone(), &CONFIG)
+        let response = app(db.clone(), &config(Duration::from_secs(5)))
             .oneshot(
                 Request::get("/openapi.json")
                     .header("if-none-match", &if_none_match)
@@ -166,7 +175,7 @@ async fn openapi_spec_revalidates_by_etag(pool: PgPool) {
         );
         assert_eq!(response.headers()["etag"], etag);
     }
-    let response = router(db, &CONFIG)
+    let response = app(db, &config(Duration::from_secs(5)))
         .oneshot(
             Request::get("/openapi.json")
                 .header("if-none-match", "\"stale\"")
