@@ -13,7 +13,7 @@ just audit      # cargo deny (advisories, licences, bans, sources) + cargo mache
 just secrets    # gitleaks over the full history
 just workflows  # actionlint + zizmor
 just run serve  # the server against the devshell Postgres
-just smoke      # static musl image via crane: size budget, container must become ready
+just smoke      # static musl image via crane: size budget, readiness, /readyz p99 under load
 just ci         # all of the above
 ```
 
@@ -34,6 +34,8 @@ Before calling work done: `just lint`, `just test` and `just coverage` pass. CI 
 - League rules are versioned data, not code.
 
 ## Lean and fast
+
+Design for 1M users and 100k leagues: 20k reads/s on live matchdays, 5k writes/s at lineup deadlines, every league scored within 15 minutes of a matchday closing. `just smoke` enforces per-instance budgets (image, memory, `/readyz` p99 and throughput).
 
 One binary and Postgres. No new infrastructure (cache, queue, broker) without an issue carrying benchmark numbers. Immutable reads carry strong ETags and `Cache-Control`. Keyset pagination only. Release builds use fat LTO, one codegen unit, `panic = "abort"` and mimalloc.
 
