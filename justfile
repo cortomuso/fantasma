@@ -34,6 +34,13 @@ workflows:
     actionlint
     zizmor .github/workflows
 
+# Build the CodSpeed benchmarks; measure them with `codspeed run -m <mode> -- just bench <mode>`.
+bench-build mode="simulation":
+    cargo codspeed build -m {{mode}} --workspace --locked
+
+bench mode="simulation":
+    cargo codspeed run -m {{mode}} --workspace
+
 run *args: pg
     FANTASMA_DATABASE_URL=$DATABASE_URL cargo run -p fantasma -- {{args}}
 

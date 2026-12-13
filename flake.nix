@@ -25,6 +25,7 @@
             rust
             just
             cargo-nextest
+            cargo-codspeed
             cargo-llvm-cov
             cargo-deny
             cargo-machete

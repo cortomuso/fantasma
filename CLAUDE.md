@@ -13,10 +13,11 @@ just audit      # cargo deny (advisories, licences, bans, sources) + cargo mache
 just secrets    # gitleaks over the full history
 just workflows  # actionlint + zizmor
 just run serve  # the server against the devshell Postgres
+just bench-build && codspeed run -m simulation -- just bench  # CodSpeed benchmarks
 just ci         # all of the above
 ```
 
-Before calling work done: `just lint`, `just test` and `just coverage` pass. CI (`.github/workflows/ci.yml`) runs the same recipes in the same devshell; `ci-ok` is the required check.
+Before calling work done: `just lint`, `just test` and `just coverage` pass. CI (`.github/workflows/ci.yml`) runs the same recipes in the same devshell; `ci-ok` is the required check. `.github/workflows/codspeed.yml` runs the benchmarks in `crates/*/benches/` (divan through `codspeed-divan-compat`) in CPU simulation and walltime on every PR, and CodSpeed reports regressions on the PR.
 
 ## Architecture
 
