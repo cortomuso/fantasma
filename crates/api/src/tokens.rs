@@ -433,27 +433,13 @@ async fn refresh(
         .and_then(RefreshToken::parse)
         .ok_or_else(OAuthError::invalid_grant)?;
     let family = Uuid::from_bytes(presented.family());
-    let narrowed = match request.scope.as_deref() {
-        None => None,
-        Some(requested) => {
-            let invalid_scope =
-                || OAuthError::bad_request("invalid_scope", "scopes can only narrow on refresh");
-            let requested = scopes(Some(requested)).ok_or_else(invalid_scope)?;
-            // Check against the grant before rotating, so a bad request does not cost the token.
-            let current = state
-                .db
-                .active_refresh_token(family, &presented.hash())
-                .await
-                .map_err(|error| OAuthError::unavailable(&error))?;
-            if let Some(current) = current {
-                let granted: Vec<&str> = current.grant.scope.split(' ').collect();
-                if !requested.iter().all(|scope| granted.contains(scope)) {
-                    return Err(invalid_scope());
-                }
-            }
-            Some(requested.join(" "))
-        }
-    };
+    let invalid_scope =
+        || OAuthError::bad_request("invalid_scope", "scopes can only narrow on refresh");
+    // An empty scope is the same as none: the token keeps the family's grant (RFC 6749 §6).
+    let narrowed = scopes(request.scope.as_deref())
+        .ok_or_else(invalid_scope)?
+        .join(" ");
+    let narrowed = Some(narrowed).filter(|narrowed| !narrowed.is_empty());
     let next = RefreshToken::next(presented.family());
     let rotation = state
         .db
@@ -462,6 +448,7 @@ async fn refresh(
             &presented.hash(),
             &next.hash(),
             client.id,
+            narrowed.as_deref(),
             REFRESH_IDLE,
         )
         .await
@@ -473,6 +460,7 @@ async fn refresh(
             return Err(OAuthError::invalid_grant());
         }
         Rotation::Invalid => return Err(OAuthError::invalid_grant()),
+        Rotation::Widened => return Err(invalid_scope()),
     };
     let scope = narrowed.unwrap_or(grant.scope);
     issue(

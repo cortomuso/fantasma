@@ -242,9 +242,13 @@ pub async fn authorize(
     }) else {
         return Ok(callback.error("invalid_request", "PKCE with S256 is required"));
     };
-    let Some(scopes) = scopes(params.scope.as_deref()) else {
+    let Some(mut scopes) = scopes(params.scope.as_deref()) else {
         return Ok(callback.error("invalid_scope", "a requested scope is not supported"));
     };
+    // A long-lived grant needs the user in front of the screen (OIDC Core §11).
+    if params.prompt.as_deref() == Some("none") {
+        scopes.retain(|scope| *scope != "offline_access");
+    }
     let max_age = match params.prompt.as_deref() {
         None | Some("none") => params.max_age.map(Duration::from_secs),
         Some("login") => Some(params.max_age.map_or(FRESH_LOGIN, |secs| {
