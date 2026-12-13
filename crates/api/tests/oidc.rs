@@ -6,7 +6,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{
-    App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize_uri,
+    App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize, authorize_uri,
     challenge_for, claims, code, form, json, location, query, session_cookie, text, token_request,
     tokens,
 };
@@ -162,7 +162,7 @@ async fn signs_a_new_user_in_through_the_authorization_code_flow(pool: PgPool) {
     assert_eq!(signed_in.headers()[header::LOCATION], return_to.as_str());
     let cookie = session_cookie(&signed_in).expect("cookie");
 
-    let callback = app.get(&return_to, Some(&cookie)).await;
+    let callback = authorize(&app, &return_to, &cookie).await;
     assert_eq!(callback.status(), StatusCode::SEE_OTHER);
     let callback = location(&callback);
     assert_eq!(query(&callback, "state").as_deref(), Some("xyz"));
@@ -306,7 +306,7 @@ async fn plain_oauth_gets_no_id_token_and_no_userinfo(pool: PgPool) {
     let client = app.public_client().await;
     let cookie = app.signed_in("mario@example.it").await;
     let uri = authorize_uri(&client, "").replace("scope=openid%20email", "scope=email");
-    let response = app.get(&uri, Some(&cookie)).await;
+    let response = authorize(&app, &uri, &cookie).await;
     let code = query(&location(&response), "code").expect("code");
     let tokens = json(
         app.send(form(
@@ -583,7 +583,7 @@ async fn invalid_requests_go_back_to_the_client(pool: PgPool) {
             good.replace("openid%20email", "openid%20admin"),
             "invalid_scope",
         ),
-        (format!("{good}&prompt=consent"), "invalid_request"),
+        (format!("{good}&prompt=select_account"), "invalid_request"),
     ] {
         let response = app.get(&uri, Some(&cookie)).await;
         assert_callback_error(&response, error);
@@ -602,9 +602,14 @@ async fn prompt_and_max_age_control_reauthentication(pool: PgPool) {
     let response = app
         .get(&authorize_uri(&client, "&prompt=none"), Some(&cookie))
         .await;
+    assert_callback_error(&response, "consent_required");
+    code(&app, &client, &cookie).await;
+    let response = app
+        .get(&authorize_uri(&client, "&prompt=none"), Some(&cookie))
+        .await;
     assert!(
         query(&location(&response), "code").is_some(),
-        "a live session needs no prompt"
+        "a live session and a standing grant need no prompt"
     );
 
     sqlx::query("UPDATE sessions SET created_at = created_at - interval '1 hour'")
@@ -642,17 +647,37 @@ async fn a_forced_sign_in_needs_a_new_session_and_then_completes(pool: PgPool) {
         assert!(!return_to.contains("max_age="), "{return_to}");
 
         let replayed = app.get(&return_to, Some(&old)).await;
-        assert_eq!(
-            replayed.status(),
-            StatusCode::OK,
+        assert_eq!(replayed.status(), StatusCode::OK);
+        assert!(
+            text(replayed).await.contains("Email me a sign-in link"),
             "{extra}: the session from before does not count"
         );
-        let callback = app.get(&return_to, Some(&cookie)).await;
+        let callback = authorize(&app, &return_to, &cookie).await;
         assert_eq!(callback.status(), StatusCode::SEE_OTHER, "{extra}");
         let callback = location(&callback);
         assert!(query(&callback, "code").is_some(), "{extra}");
         assert_eq!(query(&callback, "state").as_deref(), Some("xyz"));
     }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_forced_sign_in_still_asks_for_consent(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let old = app.signed_in("mario@example.it").await;
+    authorize(&app, &authorize_uri(&client, ""), &old).await;
+
+    let login = app
+        .get(
+            &authorize_uri(&client, "&prompt=consent&max_age=0"),
+            Some(&old),
+        )
+        .await;
+    let (cookie, return_to) = sign_in_from(&app, login, "mario@example.it").await;
+    assert!(return_to.contains("prompt=consent"), "{return_to}");
+    let consent = app.get(&return_to, Some(&cookie)).await;
+    assert_eq!(consent.status(), StatusCode::OK);
+    assert!(text(consent).await.contains("name=\"decision\""));
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -667,7 +692,7 @@ async fn a_forced_sign_in_without_a_session_resumes_plainly(pool: PgPool) {
         !return_to.contains("fantasma_signed_in_after"),
         "{return_to}"
     );
-    let callback = app.get(&return_to, Some(&cookie)).await;
+    let callback = authorize(&app, &return_to, &cookie).await;
     assert!(query(&location(&callback), "code").is_some());
 }
 

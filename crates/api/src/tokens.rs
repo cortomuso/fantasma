@@ -13,9 +13,8 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::AppState;
 use crate::keys::Keyring;
-use crate::oidc::scopes;
+use crate::{AppState, scopes};
 
 pub const ACCESS_TOKEN_TTL: Duration = Duration::from_mins(15);
 pub const ID_TOKEN_TTL: Duration = Duration::from_mins(15);
@@ -448,7 +447,7 @@ async fn refresh(
     let invalid_scope =
         || OAuthError::bad_request("invalid_scope", "scopes can only narrow on refresh");
     // An empty scope is the same as none: the token keeps the family's grant (RFC 6749 §6).
-    let narrowed = scopes(request.scope.as_deref())
+    let narrowed = scopes::parse(request.scope.as_deref())
         .ok_or_else(invalid_scope)?
         .join(" ");
     let narrowed = Some(narrowed).filter(|narrowed| !narrowed.is_empty());

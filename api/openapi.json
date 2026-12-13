@@ -78,6 +78,105 @@
         }
       }
     },
+    "/account/grants": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The applications the signed-in user has allowed, and what each may do.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of grants, ordered by client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a client id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/grants/{client_id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Withdraws an application's access: its grant, refresh tokens and pending codes. Access tokens\nit already holds lapse within 15 minutes. The next sign-in through it asks for consent again.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "description": "The application to cut off",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Access withdrawn"
+          },
+          "401": {
+            "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The user has not allowed this application",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/email": {
       "post": {
         "tags": [
@@ -288,7 +387,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "Space-separated, from `openid` and `email`.",
+            "description": "Space-separated names from the scope catalog in discovery's `scopes_supported`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -331,7 +430,7 @@
           {
             "name": "prompt",
             "in": "query",
-            "description": "`none` fails rather than asking the user to sign in; `login` asks for a fresh sign-in.",
+            "description": "`none` fails rather than asking the user anything; `login` asks for a fresh sign-in;\n`consent` asks for consent even when it was given before.",
             "required": false,
             "schema": {
               "type": "string"
@@ -351,7 +450,7 @@
         ],
         "responses": {
           "200": {
-            "description": "No usable session: a page to sign in, which resumes this request afterwards",
+            "description": "A page to sign in, which resumes this request afterwards, or to consent to the requested scopes",
             "content": {
               "text/html": {}
             }
@@ -363,6 +462,45 @@
             "description": "Unknown client or unregistered redirect URI; nothing is sent to the client",
             "content": {
               "text/html": {}
+            }
+          }
+        }
+      }
+    },
+    "/oauth/consent": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "consent",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "303": {
+            "description": "Back to the client with a code if allowed, `access_denied` if not"
+          },
+          "400": {
+            "description": "The authorization request is invalid",
+            "content": {
+              "text/html": {}
+            }
+          },
+          "403": {
+            "description": "Posted from another site or without this browser's session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
             }
           }
         }
@@ -636,6 +774,83 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "ConsentForm": {
+        "type": "object",
+        "required": [
+          "request",
+          "decision",
+          "token"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "`allow` or `deny`."
+          },
+          "request": {
+            "type": "string",
+            "description": "The authorization request's query string, as the consent page carried it."
+          },
+          "token": {
+            "type": "string",
+            "description": "The anti-forgery token the consent page carried."
+          }
+        }
+      },
+      "GrantView": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "client_name",
+          "scopes",
+          "granted_at",
+          "updated_at"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GrantsPage": {
+        "type": "object",
+        "required": [
+          "grants"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantView"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after` for the next page; absent on the last one."
           }
         }
       },

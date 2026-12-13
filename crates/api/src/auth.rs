@@ -350,7 +350,7 @@ pub async fn session(state: &AppState, headers: &HeaderMap) -> Result<Option<Ses
         .map_err(|error| unavailable(&error))
 }
 
-fn session_token(headers: &HeaderMap) -> Option<Token> {
+pub fn session_token(headers: &HeaderMap) -> Option<Token> {
     headers
         .get_all(header::COOKIE)
         .iter()
