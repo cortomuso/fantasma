@@ -587,6 +587,7 @@ dependencies = [
  "codspeed-divan-compat",
  "fantasma-store",
  "http-body-util",
+ "mimalloc",
  "serde_json",
  "sqlx",
  "tokio",

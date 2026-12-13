@@ -44,3 +44,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.bench]
+strip = false
+debug = "line-tables-only"
