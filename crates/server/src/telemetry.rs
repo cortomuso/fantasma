@@ -1,3 +1,4 @@
+use anyhow::bail;
 use clap::ValueEnum;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_sdk::Resource;
@@ -16,16 +17,40 @@ pub enum LogFormat {
 
 #[derive(Debug, Default)]
 pub struct Guard {
-    providers: Option<(SdkTracerProvider, SdkMeterProvider)>,
+    tracer: Option<SdkTracerProvider>,
+    meter: Option<SdkMeterProvider>,
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Some((tracer, meter)) = self.providers.take() {
+        if let Some(tracer) = self.tracer.take() {
             let _ = tracer.shutdown();
+        }
+        if let Some(meter) = self.meter.take() {
             let _ = meter.shutdown();
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Export {
+    traces: bool,
+    metrics: bool,
+    service_name: Option<&'static str>,
+}
+
+fn export(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Export> {
+    if let Some(protocol) = env("OTEL_EXPORTER_OTLP_PROTOCOL")
+        && protocol != "http/protobuf"
+    {
+        bail!("OTEL_EXPORTER_OTLP_PROTOCOL={protocol} is not supported, use http/protobuf");
+    }
+    let endpoint = env("OTEL_EXPORTER_OTLP_ENDPOINT").is_some();
+    Ok(Export {
+        traces: endpoint || env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").is_some(),
+        metrics: endpoint || env("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT").is_some(),
+        service_name: env("OTEL_SERVICE_NAME").is_none().then_some("fantasma"),
+    })
 }
 
 pub fn init(format: LogFormat) -> anyhow::Result<Guard> {
@@ -34,15 +59,47 @@ pub fn init(format: LogFormat) -> anyhow::Result<Guard> {
         LogFormat::Text => tracing_subscriber::fmt::layer().boxed(),
         LogFormat::Json => tracing_subscriber::fmt::layer().json().boxed(),
     };
+    let export = export(|key| std::env::var(key).ok())?;
+    let mut resource = Resource::builder().with_attribute(opentelemetry::KeyValue::new(
+        "service.version",
+        env!("CARGO_PKG_VERSION"),
+    ));
+    if let Some(name) = export.service_name {
+        resource = resource.with_service_name(name);
+    }
+    let resource = resource.build();
+
     let mut guard = Guard::default();
-    let otel = if std::env::var_os("OTEL_EXPORTER_OTLP_ENDPOINT").is_some() {
-        let (tracer, meter) = providers()?;
-        let layer = tracing_opentelemetry::layer().with_tracer(tracer.tracer("fantasma"));
-        guard.providers = Some((tracer, meter));
-        Some(layer)
-    } else {
-        None
-    };
+    if export.traces {
+        let tracer = SdkTracerProvider::builder()
+            .with_resource(resource.clone())
+            .with_batch_exporter(
+                opentelemetry_otlp::SpanExporter::builder()
+                    .with_http()
+                    .build()?,
+            )
+            .build();
+        opentelemetry::global::set_text_map_propagator(TraceContextPropagator::new());
+        opentelemetry::global::set_tracer_provider(tracer.clone());
+        guard.tracer = Some(tracer);
+    }
+    if export.metrics {
+        let meter = SdkMeterProvider::builder()
+            .with_resource(resource)
+            .with_periodic_exporter(
+                opentelemetry_otlp::MetricExporter::builder()
+                    .with_http()
+                    .build()?,
+            )
+            .build();
+        opentelemetry::global::set_meter_provider(meter.clone());
+        guard.meter = Some(meter);
+    }
+
+    let otel = guard
+        .tracer
+        .as_ref()
+        .map(|tracer| tracing_opentelemetry::layer().with_tracer(tracer.tracer("fantasma")));
     tracing_subscriber::registry()
         .with(filter)
         .with(logs)
@@ -51,32 +108,65 @@ pub fn init(format: LogFormat) -> anyhow::Result<Guard> {
     Ok(guard)
 }
 
-fn providers() -> anyhow::Result<(SdkTracerProvider, SdkMeterProvider)> {
-    let resource = Resource::builder()
-        .with_service_name("fantasma")
-        .with_attribute(opentelemetry::KeyValue::new(
-            "service.version",
-            env!("CARGO_PKG_VERSION"),
-        ))
-        .build();
-    let tracer = SdkTracerProvider::builder()
-        .with_resource(resource.clone())
-        .with_batch_exporter(
-            opentelemetry_otlp::SpanExporter::builder()
-                .with_http()
-                .build()?,
-        )
-        .build();
-    let meter = SdkMeterProvider::builder()
-        .with_resource(resource)
-        .with_periodic_exporter(
-            opentelemetry_otlp::MetricExporter::builder()
-                .with_http()
-                .build()?,
-        )
-        .build();
-    opentelemetry::global::set_text_map_propagator(TraceContextPropagator::new());
-    opentelemetry::global::set_tracer_provider(tracer.clone());
-    opentelemetry::global::set_meter_provider(meter.clone());
-    Ok((tracer, meter))
+#[cfg(test)]
+mod tests {
+    use super::{Export, export};
+
+    fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        move |key| vars.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn exports_nothing_without_an_endpoint() {
+        assert_eq!(
+            export(env(&[])).expect("export"),
+            Export {
+                traces: false,
+                metrics: false,
+                service_name: Some("fantasma"),
+            }
+        );
+    }
+
+    #[test]
+    fn the_shared_endpoint_enables_both_signals() {
+        let export = export(env(&[(
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "http://collector:4318",
+        )]))
+        .expect("export");
+        assert!(export.traces && export.metrics);
+    }
+
+    #[test]
+    fn signal_endpoints_enable_one_signal_each() {
+        let traces = export(env(&[(
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "http://c/v1/traces",
+        )]))
+        .expect("export");
+        assert!(traces.traces && !traces.metrics);
+        let metrics = export(env(&[(
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+            "http://c/v1/metrics",
+        )]))
+        .expect("export");
+        assert!(!metrics.traces && metrics.metrics);
+    }
+
+    #[test]
+    fn otel_service_name_wins_over_the_default() {
+        let export = export(env(&[("OTEL_SERVICE_NAME", "fantasma-eu")])).expect("export");
+        assert_eq!(export.service_name, None);
+    }
+
+    #[test]
+    fn rejects_unsupported_protocols() {
+        assert!(export(env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")])).is_err());
+        assert!(export(env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")])).is_ok());
+    }
 }
