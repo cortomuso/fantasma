@@ -38,3 +38,6 @@ run *args: pg
     FANTASMA_DATABASE_URL=$DATABASE_URL cargo run -p fantasma -- {{args}}
 
 ci: lint test coverage audit secrets workflows
+
+bench:
+    cargo bench --workspace
