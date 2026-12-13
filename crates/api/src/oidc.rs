@@ -17,14 +17,15 @@ use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{session, session_token, unavailable};
+use crate::auth::{MAX_RETURN_LEN, session, session_token, unavailable};
 use crate::pages::{escape, page};
 use crate::tokens::{AccessClaims, verify_access_token};
 use crate::{AppState, Problem, cached, scopes};
 
 pub const CODE_TTL: Duration = Duration::from_mins(1);
-/// `prompt=login` asks for a sign-in this recent.
-const FRESH_LOGIN: Duration = Duration::from_mins(5);
+/// Our marker on an authorization request resumed after a forced sign-in: only a session opened
+/// after this instant (unix microseconds, by the database clock) satisfies it.
+const SIGNED_IN_AFTER: &str = "fantasma_signed_in_after";
 
 /// Discovery and keys change rarely; caches may hold them briefly and revalidate by `ETag`.
 const METADATA_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
@@ -110,6 +111,9 @@ pub struct AuthorizeParams {
     prompt: Option<String>,
     /// Seconds since sign-in past which the user must sign in again.
     max_age: Option<u64>,
+    #[serde(rename = "fantasma_signed_in_after")]
+    #[param(ignore)]
+    signed_in_after: Option<i64>,
 }
 
 /// Where errors go once the redirect URI is trusted (RFC 6749 §4.1.2.1), with RFC 9207's `iss`.
@@ -151,6 +155,28 @@ fn refuse(message: &str) -> Response {
         "Cannot sign in",
         &format!("<p>{}</p>", escape(message)),
     )
+}
+
+fn micros(at: OffsetDateTime) -> i64 {
+    i64::try_from(at.unix_timestamp_nanos() / 1000).unwrap_or(i64::MAX)
+}
+
+/// The request to come back to once signed in. `prompt=login` and `max_age` have done their job by
+/// then; in their place, a session already open now must not count as the new sign-in.
+fn resume_after_sign_in(raw: &str, current: Option<&Session>) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in url::form_urlencoded::parse(raw.as_bytes()) {
+        let spent =
+            matches!(&*name, "max_age" | SIGNED_IN_AFTER) || (name == "prompt" && value == "login");
+        if !spent {
+            query.append_pair(&name, &value);
+        }
+    }
+    if let Some(current) = current {
+        let now = current.authenticated_at + current.age;
+        query.append_pair(SIGNED_IN_AFTER, &micros(now).to_string());
+    }
+    format!("/oauth/authorize?{}", query.finish())
 }
 
 fn login_page(client: &Client, return_to: &str) -> Response {
@@ -230,9 +256,13 @@ impl AuthorizeRequest {
         }) else {
             return Err(callback.error("invalid_request", "PKCE with S256 is required"));
         };
-        let Some(scopes) = scopes::parse(params.scope.as_deref()) else {
+        let Some(mut scopes) = scopes::parse(params.scope.as_deref()) else {
             return Err(callback.error("invalid_scope", "a requested scope is not supported"));
         };
+        // A long-lived grant needs the user in front of the screen (OIDC Core §11).
+        if params.prompt.as_deref() == Some("none") {
+            scopes.retain(|scope| *scope != "offline_access");
+        }
         if !matches!(
             params.prompt.as_deref(),
             None | Some("none" | "login" | "consent")
@@ -250,15 +280,6 @@ impl AuthorizeRequest {
 
     fn prompt(&self, value: &str) -> bool {
         self.params.prompt.as_deref() == Some(value)
-    }
-
-    /// The longest a sign-in may date back for this request.
-    fn max_age(&self) -> Option<Duration> {
-        let max_age = self.params.max_age.map(Duration::from_secs);
-        if self.prompt("login") {
-            return Some(max_age.map_or(FRESH_LOGIN, |max_age| FRESH_LOGIN.min(max_age)));
-        }
-        max_age
     }
 
     async fn issue_code(&self, state: &AppState, session: &Session) -> Result<Response, Problem> {
@@ -344,22 +365,30 @@ pub async fn authorize(
         Ok(request) => request,
         Err(response) => return Ok(response),
     };
+    let max_age = request.params.max_age.map(Duration::from_secs);
 
-    let now = OffsetDateTime::now_utc();
-    let max_age = request.max_age();
-    let session = session(&state, &headers)
-        .await?
-        .filter(|session| max_age.is_none_or(|max_age| now - session.authenticated_at <= max_age));
-    let Some(session) = session else {
+    let current = session(&state, &headers).await?;
+    let usable = current.as_ref().filter(|session| {
+        !request.prompt("login")
+            && max_age.is_none_or(|max_age| session.age <= max_age)
+            && request
+                .params
+                .signed_in_after
+                .is_none_or(|after| micros(session.authenticated_at) > after)
+    });
+    let Some(session) = usable else {
         if request.prompt("none") {
             return Ok(request
                 .callback
                 .error("login_required", "the user is not signed in"));
         }
-        return Ok(login_page(
-            &request.client,
-            &format!("/oauth/authorize?{raw}"),
-        ));
+        let return_to = resume_after_sign_in(&raw, current.as_ref());
+        if return_to.len() > MAX_RETURN_LEN {
+            return Ok(request
+                .callback
+                .error("invalid_request", "the authorization request is too long"));
+        }
+        return Ok(login_page(&request.client, &return_to));
     };
 
     let granted = state
@@ -383,7 +412,7 @@ pub async fn authorize(
             .unwrap_or_default();
         return Ok(consent_page(&request, &raw, &token));
     }
-    request.issue_code(&state, &session).await
+    request.issue_code(&state, session).await
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -461,20 +490,22 @@ pub async fn consent(
     }
 }
 
+/// RFC 6750 §3: a bearer challenge, with the error code when a token was presented.
+fn challenge(error: Option<&'static str>) -> Response {
+    let value = error.map_or(HeaderValue::from_static("Bearer"), |error| {
+        HeaderValue::from_str(&format!("Bearer error=\"{error}\""))
+            .unwrap_or(HeaderValue::from_static("Bearer"))
+    });
+    let status = if error == Some("insufficient_scope") {
+        StatusCode::FORBIDDEN
+    } else {
+        StatusCode::UNAUTHORIZED
+    };
+    (status, [(header::WWW_AUTHENTICATE, value)]).into_response()
+}
+
 /// Verifies a bearer access token issued here and not yet expired.
 pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClaims, Response> {
-    let challenge = |error: Option<&'static str>| {
-        let value = error.map_or(HeaderValue::from_static("Bearer"), |error| {
-            HeaderValue::from_str(&format!("Bearer error=\"{error}\""))
-                .unwrap_or(HeaderValue::from_static("Bearer"))
-        });
-        let status = if error == Some("insufficient_scope") {
-            StatusCode::FORBIDDEN
-        } else {
-            StatusCode::UNAUTHORIZED
-        };
-        (status, [(header::WWW_AUTHENTICATE, value)]).into_response()
-    };
     let Some(token) = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -523,16 +554,7 @@ pub async fn userinfo(State(state): State<AppState>, headers: HeaderMap) -> Resp
     };
     let account = match account {
         Ok(Some(account)) => account,
-        Ok(None) => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                [(
-                    header::WWW_AUTHENTICATE,
-                    HeaderValue::from_static("Bearer error=\"invalid_token\""),
-                )],
-            )
-                .into_response();
-        }
+        Ok(None) => return challenge(Some("invalid_token")),
         Err(error) => return unavailable(&error).into_response(),
     };
     let email = claims.scope.split(' ').any(|scope| scope == "email");

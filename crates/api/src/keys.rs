@@ -26,7 +26,7 @@ pub enum KeysError {
 
 #[derive(Debug)]
 pub struct Keyring {
-    /// Oldest activation first.
+    /// Oldest activation first, each activation by this instance's clock.
     keys: Vec<(OffsetDateTime, SigningKey)>,
     pub jwks: Bytes,
     pub etag: HeaderValue,
@@ -85,9 +85,12 @@ impl Keys {
             tracing::info!(kid = candidate.kid(), "minted a signing key");
         }
         let mut keys = Vec::new();
-        for stored in db.signing_keys().await? {
+        let stored_keys = db.signing_keys().await?;
+        let now = OffsetDateTime::now_utc();
+        for stored in stored_keys {
             let key = SigningKey::from_pkcs8(&kek.open(&stored.kid, &stored.sealed_pkcs8)?)?;
-            keys.push((stored.activates_at, key));
+            let activates_at = now + time::Duration::milliseconds(stored.activates_in_ms);
+            keys.push((activates_at, key));
         }
         let jwks = serde_json::json!({
             "keys": keys.iter().map(|(_, key)| key.verifying_key().jwk()).collect::<Vec<_>>()

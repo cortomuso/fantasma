@@ -20,7 +20,8 @@ pub fn escape(text: &str) -> String {
 }
 
 /// A bare page: no scripts, no third-party anything, never cached, never framed,
-/// and no `Referer` so tokens in its URL stay put.
+/// and no `Referer` to other sites so tokens in its URL stay put. Not `no-referrer`:
+/// under it browsers send `Origin: null` with the page's own form posts.
 pub fn page(status: StatusCode, title: &str, body: &str) -> Response {
     let mut html = String::from(
         "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
@@ -33,7 +34,7 @@ pub fn page(status: StatusCode, title: &str, body: &str) -> Response {
             (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
             (
                 header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
+                HeaderValue::from_static("same-origin"),
             ),
             (
                 header::CONTENT_SECURITY_POLICY,

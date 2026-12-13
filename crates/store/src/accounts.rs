@@ -26,6 +26,8 @@ pub struct Session {
     pub account: Account,
     /// When the holder proved control of the address: the `auth_time` claim.
     pub authenticated_at: OffsetDateTime,
+    /// Time since `authenticated_at` by the database clock, so freshness checks agree across instances.
+    pub age: Duration,
 }
 
 impl Db {
@@ -39,6 +41,15 @@ impl Db {
         ttl: Duration,
         cooldown: Duration,
     ) -> Result<bool, Error> {
+        let mut tx = self.write().begin().await?;
+        // Serializes requests for one address so concurrent ones cannot all pass the cooldown check.
+        // The insert runs as its own statement, so its snapshot sees links committed while it waited.
+        sqlx::query!(
+            "SELECT FROM pg_advisory_xact_lock(hashtextextended($1, 0))",
+            email
+        )
+        .execute(&mut *tx)
+        .await?;
         let stored = sqlx::query!(
             "INSERT INTO magic_links (token_hash, email, return_to, expires_at)
              SELECT $1, $2, $3, now() + make_interval(secs => $4)
@@ -52,9 +63,10 @@ impl Db {
             ttl.as_secs_f64(),
             cooldown.as_secs_f64(),
         )
-        .execute(self.write())
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        tx.commit().await?;
         Ok(stored == 1)
     }
 
@@ -117,7 +129,8 @@ impl Db {
     pub async fn session(&self, session: &TokenHash) -> Result<Option<Session>, Error> {
         let row = sqlx::query!(
             "SELECT accounts.id, accounts.email, accounts.created_at,
-                    sessions.created_at AS authenticated_at
+                    sessions.created_at AS authenticated_at,
+                    extract(epoch FROM now() - sessions.created_at)::float8 AS \"age!\"
              FROM sessions JOIN accounts ON accounts.id = sessions.account_id
              WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
             &session[..],
@@ -131,6 +144,7 @@ impl Db {
                 created_at: row.created_at,
             },
             authenticated_at: row.authenticated_at,
+            age: Duration::try_from_secs_f64(row.age).unwrap_or_default(),
         }))
     }
 

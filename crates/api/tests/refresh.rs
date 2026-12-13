@@ -272,6 +272,149 @@ async fn a_refresh_token_works_only_for_its_client(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn another_client_cannot_end_a_family_with_a_stale_token(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let other = app.public_client().await;
+    let first = offline_tokens(&app, &client, None).await;
+    let second = json(
+        app.send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&first)),
+        ))
+        .await,
+    )
+    .await;
+
+    let replayed = app
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&other, &refresh_token(&first)),
+        ))
+        .await;
+    assert_oauth_error(replayed, StatusCode::BAD_REQUEST, "invalid_grant").await;
+    let owner = app
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&second)),
+        ))
+        .await;
+    assert_eq!(owner.status(), StatusCode::OK, "the family survives");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn another_client_learns_nothing_about_the_grant(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let other = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let uri =
+        authorize_uri(&client, "").replace("scope=openid%20email", "scope=openid%20offline_access");
+    let code = query(&location(&authorize(&app, &uri, &cookie).await), "code").expect("code");
+    let first = json(
+        app.send(form(
+            "/oauth/token",
+            &token_request(&client, &code, VERIFIER),
+        ))
+        .await,
+    )
+    .await;
+
+    for scope in ["openid", "email"] {
+        let response = app
+            .send(form(
+                "/oauth/token",
+                &format!(
+                    "{}&scope={scope}",
+                    refresh_body(&other, &refresh_token(&first))
+                ),
+            ))
+            .await;
+        assert_oauth_error(response, StatusCode::BAD_REQUEST, "invalid_grant").await;
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_empty_scope_keeps_the_grant(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let first = offline_tokens(&app, &client, None).await;
+
+    let mut current = first;
+    for scope in ["", "%20%20"] {
+        current = json(
+            app.send(form(
+                "/oauth/token",
+                &format!(
+                    "{}&scope={scope}",
+                    refresh_body(&client, &refresh_token(&current))
+                ),
+            ))
+            .await,
+        )
+        .await;
+        assert_eq!(current["scope"], "openid email offline_access", "{scope:?}");
+        assert!(current["id_token"].is_string());
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn silent_authorization_brings_no_refresh_token(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let allowed = authorize_uri(&client, "").replace("scope=openid%20email", OFFLINE);
+    authorize(&app, &allowed, &cookie).await;
+    let uri = authorize_uri(&client, "&prompt=none").replace("scope=openid%20email", OFFLINE);
+    let code = query(&location(&app.get(&uri, Some(&cookie)).await), "code").expect("code");
+    let silent = json(
+        app.send(form(
+            "/oauth/token",
+            &token_request(&client, &code, VERIFIER),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(silent["scope"], "openid email");
+    assert!(silent.get("refresh_token").is_none());
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn without_keys_a_refresh_keeps_its_token(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let first = offline_tokens(&app, &client, None).await;
+    let keyless = App {
+        db: app.db.clone(),
+        outbox: app.outbox.clone(),
+        keys: fantasma_api::Keys::default(),
+    };
+    let response = keyless
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&first)),
+        ))
+        .await;
+    assert_oauth_error(
+        response,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "temporarily_unavailable",
+    )
+    .await;
+    let response = app
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&first)),
+        ))
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "the refused refresh neither rotated nor revoked"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn confidential_clients_authenticate_to_refresh(pool: PgPool) {
     let app = App::new(pool).await;
     let (client, secret) = confidential(&app).await;
