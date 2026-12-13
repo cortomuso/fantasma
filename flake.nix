@@ -34,6 +34,8 @@
         };
         common = {
           inherit src;
+          pname = "fantasma";
+          version = "0.0.0";
           strictDeps = true;
           doCheck = false;
           CARGO_BUILD_TARGET = target;
@@ -42,7 +44,6 @@
           "CARGO_TARGET_${lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] target)}_LINKER" = "${musl.stdenv.cc}/bin/${musl.stdenv.cc.targetPrefix}cc";
         };
         fantasma = craneLib.buildPackage (common // {
-          pname = "fantasma";
           cargoExtraArgs = "--locked -p fantasma";
           cargoArtifacts = craneLib.buildDepsOnly common;
         });

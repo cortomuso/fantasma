@@ -35,6 +35,8 @@ Before calling work done: `just lint`, `just test` and `just coverage` pass. CI 
 
 ## Lean and fast
 
+Design for 1M users and 100k leagues: 20k reads/s on live matchdays, 5k writes/s at lineup deadlines, every league scored within 15 minutes of a matchday closing. `just smoke` enforces per-instance budgets (image, memory, `/readyz` p99 and throughput).
+
 One binary and Postgres. No new infrastructure (cache, queue, broker) without an issue carrying benchmark numbers. Immutable reads carry strong ETags and `Cache-Control`. Keyset pagination only. Release builds use fat LTO, one codegen unit, `panic = "abort"` and mimalloc.
 
 ## Workflow

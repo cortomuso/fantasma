@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-IMAGE_BUDGET_BYTES="${IMAGE_BUDGET_BYTES:-31457280}"
-P99_BUDGET_MS="${P99_BUDGET_MS:-50}"
+IMAGE_BUDGET_BYTES="${IMAGE_BUDGET_BYTES:-15728640}"
+P99_BUDGET_MS="${P99_BUDGET_MS:-25}"
+MIN_RPS="${MIN_RPS:-3000}"
+MEMORY_BUDGET_MIB="${MEMORY_BUDGET_MIB:-64}"
 PORT="${SMOKE_PORT:-18081}"
 BASE="http://127.0.0.1:$PORT"
 
@@ -29,11 +31,20 @@ for _ in $(seq 50); do
 done
 $ready
 
-report=$(oha -z 10s -c 50 --no-tui --output-format json "$BASE/readyz")
+out=$(mktemp)
+oha -z 10s -c 50 --no-tui --output-format json "$BASE/readyz" > "$out" &
+sleep 8
+memory=$(docker stats --no-stream --format '{{.MemUsage}}' fantasma-smoke | awk '{print $1}')
+wait
+report=$(cat "$out")
+memory_mib=$(numfmt --from=iec-i --to-unit=Mi "${memory%B}")
+echo "memory under load: ${memory_mib} MiB, budget ${MEMORY_BUDGET_MIB} MiB"
+[ "$memory_mib" -le "$MEMORY_BUDGET_MIB" ]
 jq -c '{rps: (.summary.requestsPerSec | floor), success: .summary.successRate, p50_ms: (.latencyPercentiles.p50 * 1000), p99_ms: (.latencyPercentiles.p99 * 1000), codes: .statusCodeDistribution}' <<<"$report"
-jq -e --argjson budget "$P99_BUDGET_MS" '
+jq -e --argjson budget "$P99_BUDGET_MS" --argjson rps "$MIN_RPS" '
   .summary.successRate == 1
   and (.statusCodeDistribution | keys == ["204"])
   and .latencyPercentiles.p99 * 1000 <= $budget
-' <<<"$report" >/dev/null || { echo "readyz under load misses the budget: p99 <= ${P99_BUDGET_MS} ms, only 204s"; exit 1; }
+  and .summary.requestsPerSec >= $rps
+' <<<"$report" >/dev/null || { echo "readyz under load misses the budget: p99 <= ${P99_BUDGET_MS} ms, >= ${MIN_RPS} req/s, only 204s"; exit 1; }
 echo "ready and within budget"
