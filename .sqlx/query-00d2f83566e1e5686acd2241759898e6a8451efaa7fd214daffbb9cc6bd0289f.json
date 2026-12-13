@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM clients WHERE id = $1 AND registration_token_hash = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "00d2f83566e1e5686acd2241759898e6a8451efaa7fd214daffbb9cc6bd0289f"
+}

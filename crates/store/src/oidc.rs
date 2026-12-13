@@ -5,14 +5,6 @@ use uuid::Uuid;
 
 use crate::{Db, Error, TokenHash};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Client {
-    pub id: Uuid,
-    pub name: String,
-    pub redirect_uris: Vec<String>,
-    pub secret_hash: Option<Vec<u8>>,
-}
-
 /// What an authorization code stands for, fixed when the user approves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeGrant {
@@ -55,34 +47,6 @@ pub struct RotationPolicy {
 const ROTATION_LOCK: i64 = 0x6b65_7973;
 
 impl Db {
-    pub async fn create_client(
-        &self,
-        name: &str,
-        redirect_uris: &[String],
-        secret_hash: Option<&TokenHash>,
-    ) -> Result<Client, Error> {
-        Ok(sqlx::query_as!(
-            Client,
-            "INSERT INTO clients (name, redirect_uris, secret_hash) VALUES ($1, $2, $3)
-             RETURNING id, name, redirect_uris, secret_hash",
-            name,
-            redirect_uris,
-            secret_hash.map(|hash| &hash[..]),
-        )
-        .fetch_one(self.write())
-        .await?)
-    }
-
-    pub async fn client(&self, id: Uuid) -> Result<Option<Client>, Error> {
-        Ok(sqlx::query_as!(
-            Client,
-            "SELECT id, name, redirect_uris, secret_hash FROM clients WHERE id = $1",
-            id
-        )
-        .fetch_optional(self.read())
-        .await?)
-    }
-
     pub async fn create_authorization_code(
         &self,
         code_hash: &TokenHash,

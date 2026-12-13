@@ -156,7 +156,7 @@ async fn authenticate_client(
     form_id: Option<&str>,
     form_secret: Option<&str>,
 ) -> Result<Client, OAuthError> {
-    let (client_id, secret) = match basic_credentials(headers) {
+    let (client_id, secret, method) = match basic_credentials(headers) {
         Some(credentials) => {
             if form_secret.is_some() {
                 return Err(OAuthError::bad_request(
@@ -165,9 +165,17 @@ async fn authenticate_client(
                 ));
             }
             let (id, secret) = credentials?;
-            (Some(id), Some(secret))
+            (Some(id), Some(secret), "client_secret_basic")
         }
-        None => (form_id.map(str::to_owned), form_secret.map(str::to_owned)),
+        None => (
+            form_id.map(str::to_owned),
+            form_secret.map(str::to_owned),
+            if form_secret.is_some() {
+                "client_secret_post"
+            } else {
+                "none"
+            },
+        ),
     };
     let client_id = client_id
         .as_deref()
@@ -179,20 +187,22 @@ async fn authenticate_client(
         .await
         .map_err(|error| OAuthError::unavailable(&error))?
         .ok_or_else(OAuthError::invalid_client)?;
-    let authenticated = match (&client.secret_hash, secret) {
-        (None, None) => true,
-        (Some(expected), Some(secret)) => Token::parse(&secret).is_some_and(|secret| {
-            // Both sides are hashes of 256-bit secrets, but compare without an early exit anyway.
-            let actual = secret.hash();
-            expected.len() == actual.len()
-                && expected
-                    .iter()
-                    .zip(actual)
-                    .fold(0, |diff, (a, b)| diff | (a ^ b))
-                    == 0
-        }),
-        _ => false,
-    };
+    // A client authenticates only the way it registered (RFC 7591 §2).
+    let authenticated = method == client.token_endpoint_auth_method
+        && match (&client.secret_hash, secret) {
+            (None, None) => true,
+            (Some(expected), Some(secret)) => Token::parse(&secret).is_some_and(|secret| {
+                // Both sides are hashes of 256-bit secrets, but compare without an early exit anyway.
+                let actual = secret.hash();
+                expected.len() == actual.len()
+                    && expected
+                        .iter()
+                        .zip(actual)
+                        .fold(0, |diff, (a, b)| diff | (a ^ b))
+                        == 0
+            }),
+            _ => false,
+        };
     if !authenticated || form_id.is_some_and(|id| id != client.id.to_string()) {
         return Err(OAuthError::invalid_client());
     }
@@ -353,12 +363,23 @@ pub async fn token(
     .await?;
     match request.grant_type.as_deref() {
         Some("authorization_code") => exchange_code(&state, &client, request).await,
-        Some("refresh_token") => refresh(&state, &client, request).await,
+        Some("refresh_token") if allows_refresh(&client) => refresh(&state, &client, request).await,
+        Some("refresh_token") => Err(OAuthError::bad_request(
+            "unauthorized_client",
+            "the client did not register the refresh_token grant",
+        )),
         _ => Err(OAuthError::bad_request(
             "unsupported_grant_type",
             "use authorization_code or refresh_token",
         )),
     }
+}
+
+fn allows_refresh(client: &Client) -> bool {
+    client
+        .grant_types
+        .iter()
+        .any(|grant| grant == "refresh_token")
 }
 
 async fn exchange_code(
@@ -395,6 +416,7 @@ async fn exchange_code(
         .scope
         .split(' ')
         .any(|scope| scope == "offline_access")
+        && allows_refresh(client)
     {
         let token = RefreshToken::first();
         let family = RefreshGrant {

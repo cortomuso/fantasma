@@ -547,6 +547,196 @@
         }
       }
     },
+    "/oauth/register": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Registers an application (RFC 7591). Open to anyone: users still consent to every client.",
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Registered; the secret and registration access token appear only here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid metadata or redirect URI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/register/{client_id}": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The client's current metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown client or wrong registration access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "registration_access_token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Replaces the client's metadata (RFC 7592 §2.2). A public client stays public and a\nconfidential one keeps its secret.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid metadata, or a switch between public and confidential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown client or wrong registration access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "registration_access_token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Deletes the client and with it every grant, code and refresh token it holds.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Unknown client or wrong registration access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "registration_access_token": []
+          }
+        ]
+      }
+    },
     "/oauth/revoke": {
       "post": {
         "tags": [
@@ -980,6 +1170,163 @@
             "type": "string"
           },
           "type": {
+            "type": "string"
+          }
+        }
+      },
+      "RegistrationError": {
+        "type": "object",
+        "description": "RFC 7591 §3.2.2 error responses.",
+        "required": [
+          "error",
+          "error_description"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "error_description": {
+            "type": "string"
+          }
+        }
+      },
+      "RegistrationRequest": {
+        "type": "object",
+        "description": "RFC 7591 §2 client metadata. Fields Fantasma does not use are ignored.",
+        "properties": {
+          "application_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`web` (the default) or `native`."
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On update, must name the client being updated."
+          },
+          "client_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown to users on the consent screen.",
+            "example": "Fanta App"
+          },
+          "grant_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`authorization_code` (required, the default) and optionally `refresh_token`."
+          },
+          "redirect_uris": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 10 exact URIs. Web apps use https or a loopback IP literal; native apps may also use\na reverse-domain private-use scheme such as `com.example.app:/oauth`."
+          },
+          "response_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Only `code`."
+          },
+          "token_endpoint_auth_method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`none` for public clients; `client_secret_basic` (the default for web apps) or\n`client_secret_post` for confidential ones. Native apps are always public."
+          }
+        }
+      },
+      "RegistrationResponse": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "client_id_issued_at",
+          "client_name",
+          "redirect_uris",
+          "application_type",
+          "token_endpoint_auth_method",
+          "grant_types",
+          "response_types",
+          "registration_client_uri"
+        ],
+        "properties": {
+          "application_type": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id_issued_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issued once, at registration; only its hash is kept."
+          },
+          "client_secret_expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Secrets do not expire."
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "registration_access_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 7592: the bearer token that reads, updates and deletes this registration. Issued once."
+          },
+          "registration_client_uri": {
+            "type": "string"
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_method": {
             "type": "string"
           }
         }

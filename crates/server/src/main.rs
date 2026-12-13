@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use fantasma_api::Keys;
+use fantasma_auth::redirect::{self, ApplicationType};
 use fantasma_auth::{Kek, Mailer, SmtpMailer, Token, Unconfigured};
 use fantasma_store::Db;
 use telemetry::LogFormat;
@@ -143,10 +144,8 @@ async fn main() -> anyhow::Result<()> {
             // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
             // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
             for uri in &redirect_uris {
-                let parsed = Url::parse(uri).with_context(|| format!("{uri}: not a URL"))?;
-                if parsed.fragment().is_some() {
-                    anyhow::bail!("{uri}: redirect URIs cannot carry a fragment");
-                }
+                redirect::validate(uri, ApplicationType::Web)
+                    .map_err(|reason| anyhow::anyhow!("{uri}: {reason}"))?;
             }
             let secret = confidential.then(Token::generate);
             let client = cli
@@ -159,7 +158,10 @@ async fn main() -> anyhow::Result<()> {
                     secret.as_ref().map(Token::hash).as_ref(),
                 )
                 .await?;
-            let mut created = serde_json::json!({ "client_id": client.id });
+            let mut created = serde_json::json!({
+                "client_id": client.id,
+                "token_endpoint_auth_method": client.token_endpoint_auth_method,
+            });
             if let Some(secret) = secret {
                 created["client_secret"] = secret.encode().into();
             }

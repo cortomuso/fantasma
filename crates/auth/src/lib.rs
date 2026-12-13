@@ -3,6 +3,7 @@ pub mod jwt;
 mod keys;
 mod mail;
 pub mod pkce;
+pub mod redirect;
 mod refresh;
 mod token;
 
