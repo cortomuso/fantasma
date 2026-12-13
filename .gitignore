@@ -3,3 +3,4 @@
 /.direnv
 .env
 .claude/
+/graphify-out
