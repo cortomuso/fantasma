@@ -346,12 +346,23 @@ pub async fn token(
     .await?;
     match request.grant_type.as_deref() {
         Some("authorization_code") => exchange_code(&state, &client, request).await,
-        Some("refresh_token") => refresh(&state, &client, request).await,
+        Some("refresh_token") if allows_refresh(&client) => refresh(&state, &client, request).await,
+        Some("refresh_token") => Err(OAuthError::bad_request(
+            "unauthorized_client",
+            "the client did not register the refresh_token grant",
+        )),
         _ => Err(OAuthError::bad_request(
             "unsupported_grant_type",
             "use authorization_code or refresh_token",
         )),
     }
+}
+
+fn allows_refresh(client: &Client) -> bool {
+    client
+        .grant_types
+        .iter()
+        .any(|grant| grant == "refresh_token")
 }
 
 async fn exchange_code(
@@ -385,6 +396,7 @@ async fn exchange_code(
         .scope
         .split(' ')
         .any(|scope| scope == "offline_access")
+        && allows_refresh(client)
     {
         let token = RefreshToken::first();
         let family = RefreshGrant {

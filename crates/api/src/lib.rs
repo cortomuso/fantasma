@@ -4,6 +4,7 @@ mod keys;
 mod oidc;
 mod pages;
 mod problem;
+mod registration;
 mod scopes;
 mod telemetry;
 mod tokens;
@@ -87,6 +88,12 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(tokens::token))
         .routes(routes!(tokens::revoke))
         .routes(routes!(tokens::introspect))
+        .routes(routes!(registration::register))
+        .routes(routes!(
+            registration::read,
+            registration::update,
+            registration::delete
+        ))
         .routes(routes!(oidc::userinfo))
 }
 

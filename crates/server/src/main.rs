@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use fantasma_api::Keys;
+use fantasma_auth::redirect::{self, ApplicationType};
 use fantasma_auth::{Kek, Mailer, SmtpMailer, Token, Unconfigured};
 use fantasma_store::Db;
 use telemetry::LogFormat;
@@ -120,7 +121,7 @@ enum Command {
         name: String,
         /// Exact URIs the application may receive codes at; repeat for several.
         #[arg(long = "redirect-uri", required = true)]
-        redirect_uris: Vec<Url>,
+        redirect_uris: Vec<String>,
         /// A server-side application that can keep a secret; browser and mobile apps are public.
         #[arg(long)]
         confidential: bool,
@@ -143,10 +144,10 @@ async fn main() -> anyhow::Result<()> {
             redirect_uris,
             confidential,
         } => {
-            if let Some(uri) = redirect_uris.iter().find(|uri| uri.fragment().is_some()) {
-                anyhow::bail!("{uri}: redirect URIs cannot carry a fragment");
+            for uri in &redirect_uris {
+                redirect::validate(uri, ApplicationType::Web)
+                    .map_err(|reason| anyhow::anyhow!("{uri}: {reason}"))?;
             }
-            let redirect_uris: Vec<String> = redirect_uris.into_iter().map(String::from).collect();
             let secret = confidential.then(Token::generate);
             let client = cli
                 .database

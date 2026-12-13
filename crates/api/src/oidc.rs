@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use fantasma_auth::{Token, pkce};
+use fantasma_auth::{Token, pkce, redirect};
 use fantasma_store::{Client, CodeGrant, Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -40,6 +40,7 @@ pub fn discovery(issuer: &str) -> serde_json::Value {
         "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
         "revocation_endpoint": format!("{issuer}/oauth/revoke"),
         "introspection_endpoint": format!("{issuer}/oauth/introspect"),
+        "registration_endpoint": format!("{issuer}/oauth/register"),
         "scopes_supported": scopes::names().collect::<Vec<_>>(),
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
@@ -205,7 +206,7 @@ impl AuthorizeRequest {
                 client
                     .redirect_uris
                     .iter()
-                    .any(|registered| registered == uri)
+                    .any(|registered| redirect::matches(registered, uri))
             })
             .and_then(|uri| Url::parse(uri).ok())
         else {

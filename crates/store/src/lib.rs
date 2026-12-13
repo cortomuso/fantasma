@@ -1,4 +1,5 @@
 mod accounts;
+mod clients;
 mod grants;
 mod oidc;
 mod refresh;
@@ -9,8 +10,9 @@ use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
 pub use accounts::{Account, Session, SignIn, TokenHash};
+pub use clients::{Client, ClientMetadata};
 pub use grants::Grant;
-pub use oidc::{Client, CodeGrant, RedeemedCode, RotationPolicy, StoredKey};
+pub use oidc::{CodeGrant, RedeemedCode, RotationPolicy, StoredKey};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
