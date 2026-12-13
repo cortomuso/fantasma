@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT accounts.id, accounts.email, accounts.created_at\n             FROM sessions JOIN accounts ON accounts.id = sessions.account_id\n             WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
+  "query": "SELECT id, email, created_at FROM accounts WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -39,7 +39,7 @@
     ],
     "parameters": {
       "Left": [
-        "Bytea"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -48,5 +48,5 @@
       false
     ]
   },
-  "hash": "d80ea758dca2a40dcb5a58732bcca3ca03cd4f32999647d957dcc80c1880f268"
+  "hash": "8d6ba05aead237da55c55095e4a35661723f0f8d5c9cc6f68b241fde0fce09e0"
 }

@@ -1,0 +1,57 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kid, sealed_pkcs8, activates_at,\n                    (extract(epoch FROM activates_at - now()) * 1000)::int8 AS \"activates_in_ms!\"\n             FROM signing_keys\n             WHERE retires_at IS NULL OR retires_at > now()\n             ORDER BY activates_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kid",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "signing_keys",
+            "name": "kid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sealed_pkcs8",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "signing_keys",
+            "name": "sealed_pkcs8"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "activates_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "signing_keys",
+            "name": "activates_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "activates_in_ms!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "9d6c70b8033249890d60000d8424349d75adbc35a08b9c13e0561671e4035bd2"
+}

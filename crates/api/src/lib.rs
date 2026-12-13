@@ -1,4 +1,7 @@
 mod auth;
+mod keys;
+mod oidc;
+mod pages;
 mod problem;
 mod telemetry;
 
@@ -9,13 +12,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{FromRef, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use fantasma_auth::Mailer;
 use fantasma_store::Db;
 use sha2::{Digest, Sha256};
 use tower_http::compression::CompressionLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
@@ -25,12 +29,14 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, SESSION_COOKIE, SESSION_TTL};
+pub use keys::{Keys, KeysError, ROTATION};
+pub use oidc::{ACCESS_TOKEN_TTL, CODE_TTL, ID_TOKEN_TTL, SCOPES};
 pub use problem::Problem;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub request_timeout: Duration,
-    /// Where browsers reach this server; sign-in links and origin checks derive from it.
+    /// Where browsers reach this server; sign-in links, origin checks and the token issuer derive from it.
     pub public_url: Url,
 }
 
@@ -77,7 +83,10 @@ impl Config {
 struct AppState {
     db: Db,
     mailer: Arc<dyn Mailer>,
+    keys: Keys,
     public_url: Arc<Url>,
+    issuer: Arc<str>,
+    discovery: Arc<(Bytes, HeaderValue)>,
     mail_timeout: Duration,
 }
 
@@ -104,6 +113,30 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
         .routes(routes!(auth::account))
+        .routes(routes!(oidc::authorize))
+        .routes(routes!(oidc::configuration))
+        .routes(routes!(oidc::jwks))
+        .routes(routes!(oidc::token))
+        .routes(routes!(oidc::userinfo))
+}
+
+/// Browser apps are public clients: they read metadata and trade codes for tokens cross-origin,
+/// never with cookies. Everything else, the cookie endpoints above all, stays same-origin.
+const CROSS_ORIGIN_PATHS: &[&str] = &[
+    "/.well-known/openid-configuration",
+    "/.well-known/jwks.json",
+    "/oauth/token",
+    "/oauth/userinfo",
+];
+
+fn cors() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|_, request| {
+            CROSS_ORIGIN_PATHS.contains(&request.uri.path())
+        }))
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .max_age(Duration::from_hours(24))
 }
 
 #[must_use]
@@ -111,11 +144,16 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     api().into_openapi()
 }
 
-pub fn router(db: Db, mailer: Arc<dyn Mailer>, config: &Config) -> Router {
+pub fn router(db: Db, mailer: Arc<dyn Mailer>, keys: Keys, config: &Config) -> Router {
+    let issuer: Arc<str> = config.public_url.as_str().trim_end_matches('/').into();
+    let discovery = Bytes::from(oidc::discovery(&issuer).to_string());
     let state = AppState {
         db,
         mailer,
+        keys,
         public_url: Arc::new(config.public_url.clone()),
+        discovery: Arc::new((discovery.clone(), etag(&discovery))),
+        issuer,
         mail_timeout: config.request_timeout / 2,
     };
     let histogram = telemetry::duration_histogram();
@@ -135,16 +173,29 @@ pub fn router(db: Db, mailer: Arc<dyn Mailer>, config: &Config) -> Router {
         .layer(middleware::from_fn(move |request, next| {
             telemetry::record_duration(histogram.clone(), request, next)
         }))
+        // Outside routing, so preflights are answered before any route sees an OPTIONS.
+        .layer(cors())
         .layer(TraceLayer::new_for_http().make_span_with(telemetry::span))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
 }
 
-/// Middleware errors (timeouts, body limits) carry no body; give them one.
+/// Middleware errors (timeouts, body limits) and bare challenges carry no body; give them one,
+/// keeping their headers (`WWW-Authenticate` above all).
 async fn problem_for_bare_errors(response: Response) -> Response {
     let status = response.status();
     let is_error = status.is_client_error() || status.is_server_error();
     if is_error && !response.headers().contains_key(header::CONTENT_TYPE) {
-        return Problem::new(status).into_response();
+        let (parts, _) = response.into_parts();
+        let mut problem = Problem::new(status).into_response();
+        for name in parts.headers.keys() {
+            if problem.headers().contains_key(name) {
+                continue;
+            }
+            for value in parts.headers.get_all(name) {
+                problem.headers_mut().append(name, value.clone());
+            }
+        }
+        return problem;
     }
     response
 }
@@ -171,22 +222,41 @@ async fn readyz(State(db): State<Db>) -> Result<StatusCode, Problem> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-struct Spec {
-    body: Bytes,
-    etag: HeaderValue,
-}
-
-static SPEC: LazyLock<Spec> = LazyLock::new(|| {
-    let body = Bytes::from(openapi().to_json().unwrap_or_default());
+/// A strong `ETag` from the first 128 bits of the body's SHA-256.
+fn etag(body: &[u8]) -> HeaderValue {
     let mut etag = String::from("\"");
-    for byte in &Sha256::digest(&body)[..16] {
+    for byte in &Sha256::digest(body)[..16] {
         let _ = write!(etag, "{byte:02x}");
     }
     etag.push('"');
-    Spec {
-        body,
-        etag: HeaderValue::from_str(&etag).unwrap_or(HeaderValue::from_static("\"\"")),
+    HeaderValue::from_str(&etag).unwrap_or(HeaderValue::from_static("\"\""))
+}
+
+/// A JSON document served with its `ETag`, or 304 when the client's copy is current.
+fn cached(
+    headers: &HeaderMap,
+    body: Bytes,
+    etag: &HeaderValue,
+    cache_control: HeaderValue,
+) -> Response {
+    let cache_headers = [
+        (header::ETAG, etag.clone()),
+        (header::CACHE_CONTROL, cache_control),
+    ];
+    if matches_etag(headers, etag) {
+        return (StatusCode::NOT_MODIFIED, cache_headers).into_response();
     }
+    let content_type = [(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    )];
+    (cache_headers, content_type, body).into_response()
+}
+
+static SPEC: LazyLock<(Bytes, HeaderValue)> = LazyLock::new(|| {
+    let body = Bytes::from(openapi().to_json().unwrap_or_default());
+    let etag = etag(&body);
+    (body, etag)
 });
 
 /// The spec only changes with the binary, so caches may keep it briefly and revalidate by `ETag`.
@@ -202,19 +272,8 @@ const SPEC_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-ag
     )
 )]
 async fn spec(headers: HeaderMap) -> Response {
-    let spec = &*SPEC;
-    let cache_headers = [
-        (header::ETAG, spec.etag.clone()),
-        (header::CACHE_CONTROL, SPEC_CACHE_CONTROL),
-    ];
-    if matches_etag(&headers, &spec.etag) {
-        return (StatusCode::NOT_MODIFIED, cache_headers).into_response();
-    }
-    let content_type = [(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    )];
-    (cache_headers, content_type, spec.body.clone()).into_response()
+    let (body, etag) = &*SPEC;
+    cached(&headers, body.clone(), etag, SPEC_CACHE_CONTROL)
 }
 
 /// `If-None-Match` uses weak comparison (RFC 9110 §13.1.2).
@@ -245,6 +304,28 @@ mod tests {
 
     fn check(url: &str) -> Result<(), InvalidPublicUrl> {
         Config::check_public_url(&Url::parse(url).expect("url"))
+    }
+
+    #[tokio::test]
+    async fn bare_errors_keep_every_value_of_their_headers() {
+        let mut bare = StatusCode::UNAUTHORIZED.into_response();
+        for challenge in ["Bearer", "DPoP"] {
+            bare.headers_mut().append(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_static(challenge),
+            );
+        }
+        let problem = problem_for_bare_errors(bare).await;
+        assert_eq!(
+            problem.headers()[header::CONTENT_TYPE],
+            problem::CONTENT_TYPE
+        );
+        let challenges: Vec<_> = problem
+            .headers()
+            .get_all(header::WWW_AUTHENTICATE)
+            .iter()
+            .collect();
+        assert_eq!(challenges, ["Bearer", "DPoP"]);
     }
 
     #[test]

@@ -10,6 +10,44 @@
     "version": "0.0.0"
   },
   "paths": {
+    "/.well-known/jwks.json": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "jwks",
+        "responses": {
+          "200": {
+            "description": "The public keys that verify tokens, including the next key before it signs",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {
+            "description": "The cached document is current"
+          }
+        }
+      }
+    },
+    "/.well-known/openid-configuration": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "configuration",
+        "responses": {
+          "200": {
+            "description": "OpenID Connect discovery",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {
+            "description": "The cached document is current"
+          }
+        }
+      }
+    },
     "/account": {
       "get": {
         "tags": [
@@ -45,10 +83,16 @@
         "tags": [
           "auth"
         ],
+        "summary": "JSON clients get 202; the login page's form gets a page to read while the mail travels.",
         "operationId": "send_magic_link",
         "requestBody": {
           "content": {
             "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
               "schema": {
                 "$ref": "#/components/schemas/SignInRequest"
               }
@@ -57,17 +101,29 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Form posts: a page saying the link is on its way",
+            "content": {
+              "text/html": {}
+            }
+          },
           "202": {
             "description": "If the address is valid, a sign-in link is on its way"
           },
           "422": {
-            "description": "Not an email address",
+            "description": "Not an email address, or not a place to return to",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
+            }
+          },
+          "429": {
+            "description": "Form posts: a link went to this address within the last minute",
+            "content": {
+              "text/html": {}
             }
           },
           "503": {
@@ -137,7 +193,7 @@
         },
         "responses": {
           "303": {
-            "description": "Signed in; the session cookie is set",
+            "description": "Signed in; the session cookie is set and the browser resumes the authorization request, or goes to /account",
             "headers": {
               "set-cookie": {
                 "schema": {
@@ -194,6 +250,242 @@
             "description": "The process is up"
           }
         }
+      }
+    },
+    "/oauth/authorize": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "authorize",
+        "parameters": [
+          {
+            "name": "response_type",
+            "in": "query",
+            "description": "Must be `code`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "description": "Must match one of the client's registered URIs exactly.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Space-separated, from `openid` and `email`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "description": "The S256 PKCE challenge; required for every client.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "description": "Must be `S256`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prompt",
+            "in": "query",
+            "description": "`none` fails rather than asking the user to sign in; `login` asks for a fresh sign-in.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "max_age",
+            "in": "query",
+            "description": "Seconds since sign-in past which the user must sign in again.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No usable session: a page to sign in, which resumes this request afterwards",
+            "content": {
+              "text/html": {}
+            }
+          },
+          "303": {
+            "description": "Back to the client with `code`, `state` and `iss`, or with `error`"
+          },
+          "400": {
+            "description": "Unknown client or unregistered redirect URI; nothing is sent to the client",
+            "content": {
+              "text/html": {}
+            }
+          }
+        }
+      }
+    },
+    "/oauth/token": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tokens for the code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request or the code is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Client authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No signing key is available yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/userinfo": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "userinfo",
+        "responses": {
+          "200": {
+            "description": "Claims about the signed-in user, as the token's scopes allow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token"
+          },
+          "403": {
+            "description": "The token lacks the openid scope"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "operationId": "userinfo",
+        "responses": {
+          "200": {
+            "description": "Claims about the signed-in user, as the token's scopes allow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token"
+          },
+          "403": {
+            "description": "The token lacks the openid scope"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/openapi.json": {
@@ -274,6 +566,22 @@
           }
         }
       },
+      "OAuthError": {
+        "type": "object",
+        "description": "RFC 6749 §5.2 error responses.",
+        "required": [
+          "error",
+          "error_description"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "error_description": {
+            "type": "string"
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "RFC 9457 problem details.",
@@ -312,6 +620,111 @@
             "type": "string",
             "description": "Where to send the sign-in link. The account is created on first sign-in.",
             "example": "mario.rossi@example.it"
+          },
+          "return_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The authorization request to resume after signing in; must start with `/oauth/authorize?`."
+          }
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For public clients and `client_secret_post`."
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `client_secret_post`."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_verifier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Must be `authorization_code`."
+          },
+          "redirect_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "id_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string"
+          }
+        }
+      },
+      "UserInfo": {
+        "type": "object",
+        "required": [
+          "sub"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "sub": {
+            "type": "string"
           }
         }
       }

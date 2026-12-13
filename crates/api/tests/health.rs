@@ -4,7 +4,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use fantasma_api::{Config, router};
+use fantasma_api::{Config, Keys, router};
 use fantasma_auth::Unconfigured;
 use fantasma_store::Db;
 use sqlx::PgPool;
@@ -20,7 +20,7 @@ fn config(request_timeout: Duration) -> Config {
 }
 
 fn app(db: Db, config: &Config) -> Router {
-    router(db, Arc::new(Unconfigured), config)
+    router(db, Arc::new(Unconfigured), Keys::default(), config)
 }
 
 async fn get(db: Db, path: &str) -> axum::response::Response {

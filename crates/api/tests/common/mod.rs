@@ -1,0 +1,227 @@
+//! The harness shared by the identity tests; each test binary uses a different part of it.
+#![allow(dead_code)]
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use fantasma_api::{Config, Keys, SESSION_COOKIE, router};
+use fantasma_auth::{Kek, Mail, Mailer, Sending};
+use fantasma_store::{Client, Db};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use tower::ServiceExt;
+use url::Url;
+
+pub const ORIGIN: &str = "http://localhost:8080";
+pub const REDIRECT_URI: &str = "https://app.example/callback";
+/// RFC 7636 appendix B.
+pub const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+pub const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+pub fn kek() -> Kek {
+    Kek::parse(&URL_SAFE_NO_PAD.encode([42; 32])).expect("kek")
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Outbox(Arc<Mutex<Vec<Mail>>>);
+
+impl Outbox {
+    pub fn sent(&self) -> Vec<Mail> {
+        self.0.lock().expect("outbox").clone()
+    }
+
+    /// The token from the most recent link, as the recipient would read it.
+    pub fn token(&self) -> String {
+        let mail = self.sent().pop().expect("a mail was sent");
+        let (_, rest) = mail.body.split_once("?token=").expect("a link");
+        rest.chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect()
+    }
+}
+
+impl Mailer for Outbox {
+    fn send(&self, mail: Mail) -> Sending<'_> {
+        self.0.lock().expect("outbox").push(mail);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+pub struct App {
+    pub db: Db,
+    pub outbox: Outbox,
+    pub keys: Keys,
+}
+
+impl App {
+    pub async fn new(pool: PgPool) -> Self {
+        let db = Db::from_pool(pool);
+        let keys = Keys::default();
+        keys.refresh(&db, &kek()).await.expect("keys");
+        Self {
+            db,
+            outbox: Outbox::default(),
+            keys,
+        }
+    }
+
+    pub fn unreachable() -> Self {
+        Self {
+            db: Db::from_pool(
+                PgPoolOptions::new()
+                    .acquire_timeout(Duration::from_millis(200))
+                    .connect_lazy("postgres://nobody@127.0.0.1:1/nothing")
+                    .expect("lazy pool"),
+            ),
+            outbox: Outbox::default(),
+            keys: Keys::default(),
+        }
+    }
+
+    pub async fn send_with(&self, mailer: Arc<dyn Mailer>, request: Request<Body>) -> Response {
+        let config = Config {
+            request_timeout: Duration::from_secs(5),
+            public_url: Url::parse(ORIGIN).expect("url"),
+        };
+        router(self.db.clone(), mailer, self.keys.clone(), &config)
+            .oneshot(request)
+            .await
+            .expect("response")
+    }
+
+    pub async fn send(&self, request: Request<Body>) -> Response {
+        self.send_with(Arc::new(self.outbox.clone()), request).await
+    }
+
+    pub async fn get(&self, uri: &str, cookie: Option<&str>) -> Response {
+        let mut request = Request::get(uri);
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        self.send(request.body(Body::empty()).expect("request"))
+            .await
+    }
+
+    pub async fn request_link(&self, email: &str) -> Response {
+        self.send(request_link(email)).await
+    }
+
+    pub async fn sign_in(&self, token: &str) -> Response {
+        self.send(sign_in(token, Some(ORIGIN))).await
+    }
+
+    /// Requests and follows a link; returns the session cookie pair.
+    pub async fn signed_in(&self, email: &str) -> String {
+        assert_eq!(
+            self.request_link(email).await.status(),
+            StatusCode::ACCEPTED
+        );
+        let response = self.sign_in(&self.outbox.token()).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        session_cookie(&response).expect("session cookie")
+    }
+
+    pub async fn account(&self, cookie: Option<&str>) -> Response {
+        self.get("/account", cookie).await
+    }
+
+    pub async fn public_client(&self) -> Client {
+        self.db
+            .create_client("Fanta App", &[REDIRECT_URI.to_owned()], None)
+            .await
+            .expect("client")
+    }
+}
+
+pub fn request_link(email: &str) -> Request<Body> {
+    Request::post("/auth/email")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "email": email }).to_string(),
+        ))
+        .expect("request")
+}
+
+pub fn sign_in(token: &str, origin: Option<&str>) -> Request<Body> {
+    let mut request = Request::post("/auth/email/verify")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    request
+        .body(Body::from(format!("token={token}")))
+        .expect("request")
+}
+
+pub fn form(uri: &str, body: &str) -> Request<Body> {
+    Request::post(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body.to_owned()))
+        .expect("request")
+}
+
+pub fn session_cookie(response: &Response) -> Option<String> {
+    let set_cookie = response.headers().get(header::SET_COOKIE)?.to_str().ok()?;
+    let pair = set_cookie.split(';').next()?;
+    pair.starts_with(&format!("{SESSION_COOKIE}="))
+        .then(|| pair.to_owned())
+}
+
+pub fn location(response: &Response) -> Url {
+    let location = response.headers()[header::LOCATION]
+        .to_str()
+        .expect("location");
+    Url::parse(location)
+        .or_else(|_| Url::parse(ORIGIN).expect("origin").join(location))
+        .expect("url")
+}
+
+pub fn query(url: &Url, key: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned())
+}
+
+pub async fn text(response: Response) -> String {
+    let bytes = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .expect("body")
+        .to_bytes();
+    String::from_utf8(bytes.to_vec()).expect("utf-8")
+}
+
+pub async fn json(response: Response) -> serde_json::Value {
+    serde_json::from_str(&text(response).await).expect("json")
+}
+
+pub async fn assert_problem(response: Response, status: StatusCode) -> serde_json::Value {
+    assert_eq!(response.status(), status);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    let problem = json(response).await;
+    assert_eq!(problem["status"], status.as_u16());
+    problem
+}
+
+/// The claims of a compact JWS, unverified.
+pub fn claims(token: &str) -> serde_json::Value {
+    let payload = token.split('.').nth(1).expect("payload");
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64")).expect("json")
+}
+
+pub fn header(token: &str) -> serde_json::Value {
+    let header = token.split('.').next().expect("header");
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).expect("base64")).expect("json")
+}
+
+pub fn challenge_for(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
+}

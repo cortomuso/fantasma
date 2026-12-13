@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
-use fantasma_auth::{Mailer, SmtpMailer, Unconfigured};
+use fantasma_api::Keys;
+use fantasma_auth::{Kek, Mailer, SmtpMailer, Token, Unconfigured};
 use fantasma_store::Db;
 use telemetry::LogFormat;
 use tokio::net::TcpListener;
@@ -100,9 +101,27 @@ enum Command {
         public_url: Option<Url>,
         #[command(flatten)]
         mail: Mail,
+        /// 32 random bytes in base64 (`openssl rand -base64 32`) sealing the token-signing keys at rest.
+        #[arg(
+            long = "key-encryption-key",
+            env = "FANTASMA_KEY_ENCRYPTION_KEY",
+            hide_env_values = true
+        )]
+        kek: Option<String>,
     },
     Migrate,
     Openapi,
+    /// Registers an application allowed to sign users in.
+    CreateClient {
+        #[arg(long)]
+        name: String,
+        /// Exact URIs the application may receive codes at; repeat for several.
+        #[arg(long = "redirect-uri", required = true)]
+        redirect_uris: Vec<String>,
+        /// A server-side application that can keep a secret; browser and mobile apps are public.
+        #[arg(long)]
+        confidential: bool,
+    },
 }
 
 #[tokio::main]
@@ -116,12 +135,43 @@ async fn main() -> anyhow::Result<()> {
             let _telemetry = telemetry::init(cli.log_format)?;
             cli.database.connect().await?.migrate().await?;
         }
+        Command::CreateClient {
+            name,
+            redirect_uris,
+            confidential,
+        } => {
+            // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
+            // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
+            for uri in &redirect_uris {
+                let parsed = Url::parse(uri).with_context(|| format!("{uri}: not a URL"))?;
+                if parsed.fragment().is_some() {
+                    anyhow::bail!("{uri}: redirect URIs cannot carry a fragment");
+                }
+            }
+            let secret = confidential.then(Token::generate);
+            let client = cli
+                .database
+                .connect()
+                .await?
+                .create_client(
+                    &name,
+                    &redirect_uris,
+                    secret.as_ref().map(Token::hash).as_ref(),
+                )
+                .await?;
+            let mut created = serde_json::json!({ "client_id": client.id });
+            if let Some(secret) = secret {
+                created["client_secret"] = secret.encode().into();
+            }
+            println!("{created}");
+        }
         Command::Serve {
             listen,
             request_timeout_ms,
             migrate,
             public_url,
             mail,
+            kek,
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
             let public_url = resolve_public_url(public_url)?;
@@ -129,10 +179,17 @@ async fn main() -> anyhow::Result<()> {
             if migrate {
                 db.migrate().await?;
             }
+            let kek = Kek::parse(
+                &kek.context("FANTASMA_KEY_ENCRYPTION_KEY is required: 32 random bytes in base64")?,
+            )?;
+            let keys = Keys::default();
+            keys.refresh(&db, &kek).await?;
+            tokio::spawn(refresh_keys(keys.clone(), db.clone(), kek));
             tokio::spawn(sweep_expired(db.clone()));
             let app = fantasma_api::router(
                 db,
                 mail.mailer()?,
+                keys,
                 &fantasma_api::Config {
                     request_timeout: Duration::from_millis(request_timeout_ms),
                     public_url,
@@ -146,6 +203,18 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Picks up keys minted by any instance, and mints the next one when rotation is due.
+async fn refresh_keys(keys: Keys, db: Db, kek: Kek) {
+    let mut interval = tokio::time::interval(Duration::from_mins(1));
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        if let Err(error) = keys.refresh(&db, &kek).await {
+            tracing::warn!(%error, "refreshing signing keys failed");
+        }
+    }
 }
 
 fn resolve_public_url(url: Option<Url>) -> anyhow::Result<Url> {
