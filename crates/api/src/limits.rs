@@ -1,17 +1,25 @@
+use std::future::{Ready, ready};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
+use axum::body::{Body, HttpBody as _};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use futures_util::future::Either;
 use governor::clock::{Clock, DefaultClock};
 use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
+use http_body_util::Limited;
+use tower::{Layer, Service};
 use uuid::Uuid;
 
 use crate::Problem;
+
+/// Every request this API takes is a small form or JSON document.
+const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// Who is asking: an IPv4 address, or an IPv6 /64, which one subscriber can rotate through freely.
 type IpKey = IpAddr;
@@ -201,22 +209,78 @@ fn key(ip: IpAddr) -> IpKey {
     IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !((1u128 << 64) - 1)))
 }
 
-/// Spends one unit of the caller's budget for the request's class, or answers 429.
-/// Requests whose caller cannot be told (no peer address, as in unit tests) pass.
-pub async fn limit(limits: Limits, request: Request, next: Next) -> Response {
-    if let Some(class) = Class::of(request.method(), request.uri().path()) {
+impl Limits {
+    /// Spends one unit of the caller's budget for the request's class; `Err` when it is spent.
+    /// Requests whose caller cannot be told (no peer address, as in unit tests) pass.
+    fn admit(&self, request: &Request) -> Result<(), RetryAfter> {
+        let Some(class) = Class::of(request.method(), request.uri().path()) else {
+            return Ok(());
+        };
         let peer = request
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ConnectInfo(addr)| addr.ip());
-        if let Some(ip) = limits.caller(peer, request.headers())
-            && let Err(retry) = limits.check_ip(class, ip)
-        {
+        let Some(ip) = self.caller(peer, request.headers()) else {
+            return Ok(());
+        };
+        self.check_ip(class, ip).inspect_err(|_| {
             tracing::debug!(?class, %ip, "rate limited");
-            return retry.into_response();
+        })
+    }
+}
+
+/// Answers 429 to callers over their budget and 413 to bodies over `MAX_BODY_BYTES`. A plain
+/// service rather than `middleware::from_fn` and `RequestBodyLimitLayer`, which box futures,
+/// clone the inner service and wrap both bodies on every request, bodiless probes included.
+impl<S> Layer<S> for Limits {
+    type Service = Limit<S>;
+
+    fn layer(&self, inner: S) -> Limit<S> {
+        Limit {
+            limits: self.clone(),
+            inner,
         }
     }
-    next.run(request).await
+}
+
+#[derive(Debug, Clone)]
+pub struct Limit<S> {
+    limits: Limits,
+    inner: S,
+}
+
+impl<S> Service<Request> for Limit<S>
+where
+    S: Service<Request, Response = Response>,
+{
+    type Response = Response;
+    type Error = S::Error;
+    type Future = Either<Ready<Result<Response, S::Error>>, S::Future>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), S::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: Request) -> Self::Future {
+        if let Err(retry) = self.limits.admit(&request) {
+            return Either::Left(ready(Ok(retry.into_response())));
+        }
+        let declared = request
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
+        if declared.is_some_and(|length| length > MAX_BODY_BYTES) {
+            let too_large = Problem::new(StatusCode::PAYLOAD_TOO_LARGE).into_response();
+            return Either::Left(ready(Ok(too_large)));
+        }
+        // Undeclared lengths are cut off while reading; the extractors answer 413 for them.
+        let request = if request.body().size_hint().exact() == Some(0) {
+            request
+        } else {
+            request.map(|body| Body::new(Limited::new(body, MAX_BODY_BYTES)))
+        };
+        Either::Right(self.inner.call(request))
+    }
 }
 
 #[cfg(test)]

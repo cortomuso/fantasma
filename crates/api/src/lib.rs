@@ -25,7 +25,6 @@ use fantasma_store::Db;
 use sha2::{Digest, Sha256};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
@@ -191,10 +190,7 @@ pub fn router(
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .with_state(state)
-        .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
-        .layer(middleware::from_fn(move |request, next| {
-            limits::limit(limits.clone(), request, next)
-        }))
+        .layer(limits)
         .layer(CompressionLayer::new())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -211,9 +207,6 @@ pub fn router(
         .layer(TraceLayer::new_for_http().make_span_with(telemetry::span))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
 }
-
-/// Every request this API takes is a small form or JSON document.
-const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// Middleware errors (timeouts, body limits) and bare challenges carry no body; give them one,
 /// keeping their headers (`WWW-Authenticate` above all).

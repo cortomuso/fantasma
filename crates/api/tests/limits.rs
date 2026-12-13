@@ -162,6 +162,22 @@ async fn oversized_bodies_are_refused(pool: PgPool) {
         response.headers()[header::CONTENT_TYPE],
         "application/problem+json"
     );
+
+    let declared = Request::post("/auth/email")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, 100 * 1024)
+        .body(Body::empty())
+        .expect("request");
+    let response = send(&server, None, declared).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "refused before reading"
+    );
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
