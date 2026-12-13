@@ -559,6 +559,11 @@ pub async fn userinfo(State(state): State<AppState>, headers: HeaderMap) -> Resp
         Ok(claims) => claims,
         Err(response) => return response,
     };
+    if let Ok(client_id) = Uuid::parse_str(&claims.client_id)
+        && let Err(retry) = state.limits.check_client(client_id)
+    {
+        return retry.into_response();
+    }
     let account = match Uuid::parse_str(&claims.sub) {
         Ok(id) => state.db.account(id).await,
         Err(_) => Ok(None),

@@ -5,7 +5,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use divan::Bencher;
-use fantasma_api::{Config, Keys, router};
+use fantasma_api::{Config, Keys, Limits, router};
 use fantasma_auth::Unconfigured;
 use fantasma_store::Db;
 use sqlx::postgres::PgPoolOptions;
@@ -41,6 +41,7 @@ impl App {
             Db::from_pool(pool),
             Arc::new(Unconfigured),
             Keys::default(),
+            Limits::default(),
             &Config {
                 request_timeout: Duration::from_secs(10),
                 public_url: Url::parse("http://localhost:8080").expect("url"),

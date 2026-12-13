@@ -1,6 +1,7 @@
 mod auth;
 mod grants;
 mod keys;
+mod limits;
 mod oidc;
 mod pages;
 mod problem;
@@ -34,6 +35,7 @@ use utoipa_axum::routes;
 
 pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, SESSION_COOKIE, SESSION_TTL};
 pub use keys::{Keys, KeysError, ROTATION};
+pub use limits::Limits;
 pub use oidc::CODE_TTL;
 pub use problem::Problem;
 pub use scopes::{CATALOG, Scope};
@@ -90,6 +92,7 @@ struct AppState {
     db: Db,
     mailer: Arc<dyn Mailer>,
     keys: Keys,
+    limits: Limits,
     public_url: Arc<Url>,
     issuer: Arc<str>,
     discovery: Arc<(Bytes, HeaderValue)>,
@@ -162,13 +165,20 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     api().into_openapi()
 }
 
-pub fn router(db: Db, mailer: Arc<dyn Mailer>, keys: Keys, config: &Config) -> Router {
+pub fn router(
+    db: Db,
+    mailer: Arc<dyn Mailer>,
+    keys: Keys,
+    limits: Limits,
+    config: &Config,
+) -> Router {
     let issuer: Arc<str> = config.public_url.as_str().trim_end_matches('/').into();
     let discovery = Bytes::from(oidc::discovery(&issuer).to_string());
     let state = AppState {
         db,
         mailer,
         keys,
+        limits: limits.clone(),
         public_url: Arc::new(config.public_url.clone()),
         discovery: Arc::new((discovery.clone(), etag(&discovery))),
         issuer,
@@ -180,6 +190,7 @@ pub fn router(db: Db, mailer: Arc<dyn Mailer>, keys: Keys, config: &Config) -> R
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .with_state(state)
+        .layer(limits)
         .layer(CompressionLayer::new())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

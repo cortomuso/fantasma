@@ -19,7 +19,9 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "http
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 divan = { package = "codspeed-divan-compat", version = "6.1.0" }
+futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
+governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap"] }
 http-body-util = "0.1.5"
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 mimalloc = "0.1.52"
@@ -37,7 +39,7 @@ thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known"] }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "net", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.7.1", features = ["timeout", "trace", "request-id", "compression-zstd", "compression-br", "limit"] }
+tower-http = { version = "0.7.1", features = ["timeout", "trace", "request-id", "compression-zstd", "compression-br"] }
 tracing = "0.1.44"
 tracing-opentelemetry = "0.34.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }

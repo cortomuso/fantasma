@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
-use fantasma_api::Keys;
+use fantasma_api::{Keys, Limits};
 use fantasma_auth::redirect::{self, ApplicationType};
 use fantasma_auth::{Kek, Mailer, SmtpMailer, Token, Unconfigured};
 use fantasma_store::Db;
@@ -95,6 +95,10 @@ enum Command {
         listen: SocketAddr,
         #[arg(long, env = "FANTASMA_REQUEST_TIMEOUT_MS", default_value_t = 10_000)]
         request_timeout_ms: u64,
+        /// Proxies in front of this server that append to `X-Forwarded-For`; rate limits key on
+        /// the address the outermost one saw. Leave at 0 when clients connect directly.
+        #[arg(long, env = "FANTASMA_TRUSTED_PROXY_HOPS", default_value_t = 0)]
+        trusted_proxy_hops: usize,
         #[arg(long, env = "FANTASMA_MIGRATE")]
         migrate: bool,
         /// The origin browsers reach this server at, like `https://fantasma.example`; defaults to `http://localhost:8080`.
@@ -170,6 +174,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve {
             listen,
             request_timeout_ms,
+            trusted_proxy_hops,
             migrate,
             public_url,
             mail,
@@ -188,10 +193,13 @@ async fn main() -> anyhow::Result<()> {
             keys.refresh(&db, &kek).await?;
             tokio::spawn(refresh_keys(keys.clone(), db.clone(), kek));
             tokio::spawn(sweep_expired(db.clone()));
+            let limits = Limits::new(trusted_proxy_hops);
+            tokio::spawn(prune_limits(limits.clone()));
             let app = fantasma_api::router(
                 db,
                 mail.mailer()?,
                 keys,
+                limits,
                 &fantasma_api::Config {
                     request_timeout: Duration::from_millis(request_timeout_ms),
                     public_url,
@@ -199,9 +207,12 @@ async fn main() -> anyhow::Result<()> {
             );
             let listener = TcpListener::bind(listen).await?;
             tracing::info!(%listen, "serving");
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown())
-                .await?;
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown())
+            .await?;
         }
     }
     Ok(())
@@ -231,6 +242,15 @@ fn resolve_public_url(url: Option<Url>) -> anyhow::Result<Url> {
     fantasma_api::Config::check_public_url(&url)
         .with_context(|| format!("FANTASMA_PUBLIC_URL {url}"))?;
     Ok(url)
+}
+
+/// Forgets rate-limit buckets that have refilled, so memory follows recent traffic.
+async fn prune_limits(limits: Limits) {
+    let mut interval = tokio::time::interval(Duration::from_mins(1));
+    loop {
+        interval.tick().await;
+        limits.prune();
+    }
 }
 
 /// Every instance sweeps; the deletes are idempotent, so overlapping sweeps are harmless.
