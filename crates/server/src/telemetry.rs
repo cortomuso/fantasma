@@ -51,15 +51,6 @@ fn export(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Export> {
             bail!("{key}={protocol} is not supported, use http/protobuf");
         }
     }
-    for key in [
-        "OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-    ] {
-        if env(key).is_some_and(|endpoint| endpoint.starts_with("https://")) {
-            bail!("{key} uses https, but OTLP export is plain HTTP only: use a local collector");
-        }
-    }
     let disabled = env("OTEL_SDK_DISABLED").is_some_and(|value| value.eq_ignore_ascii_case("true"));
     let endpoint = env("OTEL_EXPORTER_OTLP_ENDPOINT").is_some();
     let signal = |exporter: &str, signal_endpoint: &str| -> anyhow::Result<bool> {
@@ -70,14 +61,35 @@ fn export(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Export> {
             Some(other) => bail!("{exporter}={other} is not supported, use otlp or none"),
         }
     };
+    let traces = signal("OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")?;
+    let metrics = signal(
+        "OTEL_METRICS_EXPORTER",
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    )?;
+    for (enabled, signal_endpoint) in [
+        (traces, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
+        (metrics, "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"),
+    ] {
+        for key in ["OTEL_EXPORTER_OTLP_ENDPOINT", signal_endpoint] {
+            if enabled && env(key).is_some_and(|endpoint| is_https(&endpoint)) {
+                bail!(
+                    "{key} uses https, but OTLP export is plain HTTP only: use a local collector"
+                );
+            }
+        }
+    }
     Ok(Export {
-        traces: signal("OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")?,
-        metrics: signal(
-            "OTEL_METRICS_EXPORTER",
-            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-        )?,
+        traces,
+        metrics,
         service_name: env("OTEL_SERVICE_NAME").is_none().then_some("fantasma"),
     })
+}
+
+fn is_https(endpoint: &str) -> bool {
+    endpoint
+        .trim_start()
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
 }
 
 pub fn init(format: LogFormat) -> anyhow::Result<Guard> {
@@ -239,6 +251,40 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_https_in_any_case_and_with_leading_whitespace() {
+        for endpoint in ["HTTPS://collector.example", " https://collector.example"] {
+            assert!(
+                export(env(&[("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)])).is_err(),
+                "{endpoint:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_https_endpoints_of_signals_that_are_off() {
+        let https = ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example");
+        assert!(export(env(&[https, ("OTEL_SDK_DISABLED", "true")])).is_ok());
+        assert!(
+            export(env(&[
+                https,
+                ("OTEL_TRACES_EXPORTER", "none"),
+                ("OTEL_METRICS_EXPORTER", "none"),
+            ]))
+            .is_ok()
+        );
+        assert!(
+            export(env(&[
+                (
+                    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+                    "https://collector.example/v1/traces"
+                ),
+                ("OTEL_TRACES_EXPORTER", "none"),
+            ]))
+            .is_ok()
+        );
     }
 
     #[test]
