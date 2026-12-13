@@ -51,6 +51,15 @@ fn export(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Export> {
             bail!("{key}={protocol} is not supported, use http/protobuf");
         }
     }
+    for key in [
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    ] {
+        if env(key).is_some_and(|endpoint| endpoint.starts_with("https://")) {
+            bail!("{key} uses https, but OTLP export is plain HTTP only: use a local collector");
+        }
+    }
     let disabled = env("OTEL_SDK_DISABLED").is_some_and(|value| value.eq_ignore_ascii_case("true"));
     let endpoint = env("OTEL_EXPORTER_OTLP_ENDPOINT").is_some();
     let signal = |exporter: &str, signal_endpoint: &str| -> anyhow::Result<bool> {
@@ -216,6 +225,20 @@ mod tests {
     fn an_otlp_exporter_turns_its_signal_on_with_the_default_endpoint() {
         let export = export(env(&[("OTEL_METRICS_EXPORTER", "otlp")])).expect("export");
         assert!(!export.traces && export.metrics);
+    }
+
+    #[test]
+    fn rejects_https_endpoints() {
+        for key in [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+        ] {
+            assert!(
+                export(env(&[(key, "https://collector.example")])).is_err(),
+                "{key}"
+            );
+        }
     }
 
     #[test]
