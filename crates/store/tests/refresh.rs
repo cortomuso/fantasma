@@ -57,12 +57,17 @@ async fn fixture(pool: PgPool) -> Fixture {
 
 impl Fixture {
     async fn rotate(&self, presented: u8, next: u8) -> Rotation {
+        self.narrow(presented, next, None).await
+    }
+
+    async fn narrow(&self, presented: u8, next: u8, scope: Option<&str>) -> Rotation {
         self.db
             .rotate_refresh_token(
                 self.family,
                 &hash(presented),
                 &hash(next),
                 self.grant.client_id,
+                scope,
                 LIFETIME.idle,
             )
             .await
@@ -121,7 +126,7 @@ async fn a_token_works_only_for_its_client(pool: PgPool) {
             .await
             .expect("client");
     let rotation =
-        f.db.rotate_refresh_token(f.family, &hash(1), &hash(2), other.id, LIFETIME.idle)
+        f.db.rotate_refresh_token(f.family, &hash(1), &hash(2), other.id, None, LIFETIME.idle)
             .await
             .expect("rotate");
     assert_eq!(rotation, Rotation::Invalid);
@@ -162,9 +167,16 @@ async fn idle_and_absolute_lifetimes_both_end_a_family(pool: PgPool) {
         .await
         .expect("family");
     let rotation =
-        f.db.rotate_refresh_token(family, &hash(5), &hash(6), f.grant.client_id, short.idle)
-            .await
-            .expect("rotate");
+        f.db.rotate_refresh_token(
+            family,
+            &hash(5),
+            &hash(6),
+            f.grant.client_id,
+            None,
+            short.idle,
+        )
+        .await
+        .expect("rotate");
     assert!(matches!(rotation, Rotation::Rotated { .. }));
     let active =
         f.db.active_refresh_token(family, &hash(6))
@@ -178,6 +190,37 @@ async fn idle_and_absolute_lifetimes_both_end_a_family(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn another_client_cannot_trigger_replay_detection(pool: PgPool) {
+    let f = fixture(pool).await;
+    let other =
+        f.db.create_client("Other", &["https://other.example/cb".into()], None)
+            .await
+            .expect("client");
+    let rotation =
+        f.db.rotate_refresh_token(f.family, &hash(9), &hash(2), other.id, None, LIFETIME.idle)
+            .await
+            .expect("rotate");
+    assert_eq!(rotation, Rotation::Invalid);
+    assert!(
+        matches!(f.rotate(1, 2).await, Rotation::Rotated { .. }),
+        "the family survives"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn narrowing_beyond_the_grant_keeps_the_secret(pool: PgPool) {
+    let f = fixture(pool).await;
+    assert_eq!(
+        f.narrow(1, 2, Some("openid email")).await,
+        Rotation::Widened
+    );
+    let Rotation::Rotated { grant, .. } = f.narrow(1, 3, Some("openid")).await else {
+        panic!("a narrower scope rotates");
+    };
+    assert_eq!(grant.scope, f.grant.scope, "the family keeps its grant");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn unknown_families_are_invalid(pool: PgPool) {
     let f = fixture(pool).await;
     let rotation =
@@ -186,6 +229,7 @@ async fn unknown_families_are_invalid(pool: PgPool) {
             &hash(1),
             &hash(2),
             f.grant.client_id,
+            None,
             LIFETIME.idle,
         )
         .await
@@ -200,7 +244,7 @@ async fn racing_rotations_end_the_family(pool: PgPool) {
         let db = f.db.clone();
         let (family, client) = (f.family, f.grant.client_id);
         tokio::spawn(async move {
-            db.rotate_refresh_token(family, &hash(1), &hash(next), client, LIFETIME.idle)
+            db.rotate_refresh_token(family, &hash(1), &hash(next), client, None, LIFETIME.idle)
                 .await
                 .expect("rotate")
         })

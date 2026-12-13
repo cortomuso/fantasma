@@ -46,6 +46,45 @@ pub struct Config {
     pub public_url: Url,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidPublicUrl {
+    #[error("the public URL must be http or https")]
+    Scheme,
+    #[error("the public URL must be an origin with no path, query or credentials")]
+    NotAnOrigin,
+    #[error(
+        "the public URL must be https unless it is loopback; browsers drop Secure cookies over http"
+    )]
+    Insecure,
+}
+
+impl Config {
+    /// Links, the sign-in form and the `__Host-` session cookie all assume the server sits at the root of an origin.
+    pub fn check_public_url(url: &Url) -> Result<(), InvalidPublicUrl> {
+        let loopback = match url.host() {
+            Some(url::Host::Domain(domain)) => domain == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+        match url.scheme() {
+            "https" => {}
+            "http" if loopback => {}
+            "http" => return Err(InvalidPublicUrl::Insecure),
+            _ => return Err(InvalidPublicUrl::Scheme),
+        }
+        if url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(InvalidPublicUrl::NotAnOrigin);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 struct AppState {
     db: Db,
@@ -54,6 +93,7 @@ struct AppState {
     public_url: Arc<Url>,
     issuer: Arc<str>,
     discovery: Arc<(Bytes, HeaderValue)>,
+    mail_timeout: Duration,
 }
 
 impl FromRef<AppState> for Db {
@@ -132,6 +172,7 @@ pub fn router(db: Db, mailer: Arc<dyn Mailer>, keys: Keys, config: &Config) -> R
         public_url: Arc::new(config.public_url.clone()),
         discovery: Arc::new((discovery.clone(), etag(&discovery))),
         issuer,
+        mail_timeout: config.request_timeout / 2,
     };
     let histogram = telemetry::duration_histogram();
     let (routes, _) = api().split_for_parts();
@@ -164,8 +205,13 @@ async fn problem_for_bare_errors(response: Response) -> Response {
     if is_error && !response.headers().contains_key(header::CONTENT_TYPE) {
         let (parts, _) = response.into_parts();
         let mut problem = Problem::new(status).into_response();
-        for (name, value) in &parts.headers {
-            problem.headers_mut().entry(name).or_insert(value.clone());
+        for name in parts.headers.keys() {
+            if problem.headers().contains_key(name) {
+                continue;
+            }
+            for value in parts.headers.get_all(name) {
+                problem.headers_mut().append(name, value.clone());
+            }
         }
         return problem;
     }
@@ -268,4 +314,71 @@ async fn not_found() -> Problem {
 
 async fn method_not_allowed() -> Problem {
     Problem::new(StatusCode::METHOD_NOT_ALLOWED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(url: &str) -> Result<(), InvalidPublicUrl> {
+        Config::check_public_url(&Url::parse(url).expect("url"))
+    }
+
+    #[tokio::test]
+    async fn bare_errors_keep_every_value_of_their_headers() {
+        let mut bare = StatusCode::UNAUTHORIZED.into_response();
+        for challenge in ["Bearer", "DPoP"] {
+            bare.headers_mut().append(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_static(challenge),
+            );
+        }
+        let problem = problem_for_bare_errors(bare).await;
+        assert_eq!(
+            problem.headers()[header::CONTENT_TYPE],
+            problem::CONTENT_TYPE
+        );
+        let challenges: Vec<_> = problem
+            .headers()
+            .get_all(header::WWW_AUTHENTICATE)
+            .iter()
+            .collect();
+        assert_eq!(challenges, ["Bearer", "DPoP"]);
+    }
+
+    #[test]
+    fn public_url_is_an_https_or_loopback_origin() {
+        for url in [
+            "https://fantasma.example",
+            "https://fantasma.example:8443/",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            assert_eq!(check(url), Ok(()), "{url}");
+        }
+        for (url, error) in [
+            ("ftp://fantasma.example", InvalidPublicUrl::Scheme),
+            ("http://fantasma.example", InvalidPublicUrl::Insecure),
+            ("http://10.0.0.5:8080", InvalidPublicUrl::Insecure),
+            (
+                "https://example.com/fantasma/",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+            (
+                "https://fantasma.example/?a=b",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+            (
+                "https://fantasma.example/#top",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+            (
+                "https://user:pass@fantasma.example",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+        ] {
+            assert_eq!(check(url), Err(error), "{url}");
+        }
+    }
 }

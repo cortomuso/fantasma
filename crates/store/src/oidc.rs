@@ -28,6 +28,9 @@ pub struct StoredKey {
     pub kid: String,
     pub sealed_pkcs8: Vec<u8>,
     pub activates_at: OffsetDateTime,
+    /// Milliseconds from now until `activates_at` by the database clock; negative once active.
+    /// Instances schedule activation from this, so their own clock skew does not matter.
+    pub activates_in_ms: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,9 +107,11 @@ impl Db {
     pub async fn signing_keys(&self) -> Result<Vec<StoredKey>, Error> {
         Ok(sqlx::query_as!(
             StoredKey,
-            "SELECT kid, sealed_pkcs8, activates_at FROM signing_keys
+            r#"SELECT kid, sealed_pkcs8, activates_at,
+                    (extract(epoch FROM activates_at - now()) * 1000)::int8 AS "activates_in_ms!"
+             FROM signing_keys
              WHERE retires_at IS NULL OR retires_at > now()
-             ORDER BY activates_at",
+             ORDER BY activates_at"#,
         )
         .fetch_all(self.write())
         .await?)

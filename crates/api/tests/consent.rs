@@ -137,6 +137,34 @@ async fn denying_tells_the_client(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn consent_answered_too_late_for_max_age_signs_in_again(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let uri = authorize_uri(&client, "&max_age=600").replace("scope=openid%20email", LEAGUES);
+    let page = app.get(&uri, Some(&cookie)).await;
+    assert_eq!(page.status(), StatusCode::OK, "consent is asked");
+
+    sqlx::query("UPDATE sessions SET created_at = created_at - interval '1 hour'")
+        .execute(app.db.write())
+        .await
+        .expect("age");
+    let response = decide(&app, page, &cookie, "allow").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let back = location(&response);
+    assert_eq!(back.path(), "/oauth/authorize");
+    assert!(query(&back, "code").is_none());
+    assert_eq!(
+        json(app.account_grants(&cookie).await).await["grants"],
+        serde_json::json!([]),
+        "nothing was granted"
+    );
+    let resumed = format!("{}?{}", back.path(), back.query().unwrap_or_default());
+    let login = app.get(&resumed, Some(&cookie)).await;
+    assert!(text(login).await.contains("Email me a sign-in link"));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn prompt_consent_asks_even_when_allowed(pool: PgPool) {
     let app = App::new(pool).await;
     let client = app.public_client().await;
