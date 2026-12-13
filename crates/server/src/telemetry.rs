@@ -70,12 +70,13 @@ fn export(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Export> {
         (traces, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
         (metrics, "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"),
     ] {
-        for key in ["OTEL_EXPORTER_OTLP_ENDPOINT", signal_endpoint] {
-            if enabled && env(key).is_some_and(|endpoint| is_https(&endpoint)) {
-                bail!(
-                    "{key} uses https, but OTLP export is plain HTTP only: use a local collector"
-                );
-            }
+        let key = if env(signal_endpoint).is_some() {
+            signal_endpoint
+        } else {
+            "OTEL_EXPORTER_OTLP_ENDPOINT"
+        };
+        if enabled && env(key).is_some_and(|endpoint| is_https(&endpoint)) {
+            bail!("{key} uses https, but OTLP export is plain HTTP only: use a local collector");
         }
     }
     Ok(Export {
@@ -285,6 +286,21 @@ mod tests {
             ]))
             .is_ok()
         );
+    }
+
+    #[test]
+    fn signal_endpoints_override_an_https_shared_endpoint() {
+        let shared = ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example");
+        let traces = (
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "http://localhost:4318/v1/traces",
+        );
+        let metrics = (
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+            "http://localhost:4318/v1/metrics",
+        );
+        assert!(export(env(&[shared, traces, metrics])).is_ok());
+        assert!(export(env(&[shared, traces])).is_err());
     }
 
     #[test]
