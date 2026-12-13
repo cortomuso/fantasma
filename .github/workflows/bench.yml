@@ -16,20 +16,27 @@ concurrency:
 
 jobs:
   codspeed:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Macro runners are self-hosted: pull requests, forks included, never reach them.
+        mode: ${{ fromJSON(github.event_name == 'pull_request' && '["simulation"]' || '["simulation", "walltime"]') }}
+    runs-on: ${{ matrix.mode == 'walltime' && 'codspeed-macro' || 'ubuntu-latest' }}
     timeout-minutes: 20
+    env:
+      CODSPEED_RUNNER_MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/devshell
         with:
-          cargo-key: bench
+          cargo-key: bench-${{ matrix.mode }}
       - name: Build benchmarks
         run: nix develop --command cargo codspeed build --workspace
       - name: Put the devshell on PATH for the instrumented run
         run: echo "PATH=$(nix develop --command printenv PATH)" >> "$GITHUB_ENV"
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
-          mode: simulation
+          mode: ${{ matrix.mode }}
           run: cargo codspeed run --workspace
