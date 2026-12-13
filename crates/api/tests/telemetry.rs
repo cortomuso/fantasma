@@ -149,3 +149,47 @@ async fn records_requests_that_time_out() {
     assert!(attributes.contains(&"http.route=/readyz".to_owned()));
     assert!(attributes.contains(&"http.response.status_code=408".to_owned()));
 }
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn unknown_methods_share_one_metric_series(pool: PgPool) {
+    let metrics = InMemoryMetricExporter::default();
+    let meter = SdkMeterProvider::builder()
+        .with_reader(PeriodicReader::builder(metrics.clone()).build())
+        .build();
+    opentelemetry::global::set_meter_provider(meter.clone());
+    let app = router(Db::from_pool(pool), &CONFIG);
+    for name in ["FOO1", "FOO2"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(name)
+                    .uri("/healthz")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        drop(response);
+    }
+    meter.force_flush().expect("flush metrics");
+
+    let exported = metrics.get_finished_metrics().expect("metrics");
+    let histogram = exported
+        .iter()
+        .flat_map(ResourceMetrics::scope_metrics)
+        .flat_map(ScopeMetrics::metrics)
+        .find(|metric| metric.name() == "http.server.request.duration")
+        .expect("duration metric");
+    let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = histogram.data() else {
+        panic!("duration is not an f64 histogram");
+    };
+    let points: Vec<_> = histogram.data_points().collect();
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].count(), 2);
+    assert!(
+        points[0]
+            .attributes()
+            .any(|kv| kv.key.as_str() == "http.request.method" && kv.value.as_str() == "_OTHER")
+    );
+}

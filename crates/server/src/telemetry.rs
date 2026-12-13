@@ -40,15 +40,33 @@ struct Export {
 }
 
 fn export(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Export> {
-    if let Some(protocol) = env("OTEL_EXPORTER_OTLP_PROTOCOL")
-        && protocol != "http/protobuf"
-    {
-        bail!("OTEL_EXPORTER_OTLP_PROTOCOL={protocol} is not supported, use http/protobuf");
+    for key in [
+        "OTEL_EXPORTER_OTLP_PROTOCOL",
+        "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+        "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+    ] {
+        if let Some(protocol) = env(key)
+            && protocol != "http/protobuf"
+        {
+            bail!("{key}={protocol} is not supported, use http/protobuf");
+        }
     }
+    let disabled = env("OTEL_SDK_DISABLED").is_some_and(|value| value.eq_ignore_ascii_case("true"));
     let endpoint = env("OTEL_EXPORTER_OTLP_ENDPOINT").is_some();
+    let signal = |exporter: &str, signal_endpoint: &str| -> anyhow::Result<bool> {
+        match env(exporter).as_deref() {
+            Some("none") => Ok(false),
+            Some("otlp") => Ok(!disabled),
+            None => Ok(!disabled && (endpoint || env(signal_endpoint).is_some())),
+            Some(other) => bail!("{exporter}={other} is not supported, use otlp or none"),
+        }
+    };
     Ok(Export {
-        traces: endpoint || env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").is_some(),
-        metrics: endpoint || env("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT").is_some(),
+        traces: signal("OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")?,
+        metrics: signal(
+            "OTEL_METRICS_EXPORTER",
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+        )?,
         service_name: env("OTEL_SERVICE_NAME").is_none().then_some("fantasma"),
     })
 }
@@ -166,7 +184,43 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_protocols() {
-        assert!(export(env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")])).is_err());
-        assert!(export(env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")])).is_ok());
+        for key in [
+            "OTEL_EXPORTER_OTLP_PROTOCOL",
+            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+            "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+        ] {
+            assert!(export(env(&[(key, "grpc")])).is_err(), "{key}");
+            assert!(export(env(&[(key, "http/protobuf")])).is_ok(), "{key}");
+        }
+    }
+
+    const ENDPOINT: (&str, &str) = ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318");
+
+    #[test]
+    fn the_sdk_can_be_disabled() {
+        let export = export(env(&[ENDPOINT, ("OTEL_SDK_DISABLED", "TRUE")])).expect("export");
+        assert!(!export.traces && !export.metrics);
+    }
+
+    #[test]
+    fn a_none_exporter_turns_its_signal_off() {
+        let traces_off =
+            export(env(&[ENDPOINT, ("OTEL_TRACES_EXPORTER", "none")])).expect("export");
+        assert!(!traces_off.traces && traces_off.metrics);
+        let metrics_off =
+            export(env(&[ENDPOINT, ("OTEL_METRICS_EXPORTER", "none")])).expect("export");
+        assert!(metrics_off.traces && !metrics_off.metrics);
+    }
+
+    #[test]
+    fn an_otlp_exporter_turns_its_signal_on_with_the_default_endpoint() {
+        let export = export(env(&[("OTEL_METRICS_EXPORTER", "otlp")])).expect("export");
+        assert!(!export.traces && export.metrics);
+    }
+
+    #[test]
+    fn rejects_unsupported_exporters() {
+        assert!(export(env(&[("OTEL_TRACES_EXPORTER", "zipkin")])).is_err());
+        assert!(export(env(&[("OTEL_METRICS_EXPORTER", "prometheus")])).is_err());
     }
 }
