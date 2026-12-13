@@ -13,6 +13,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::limits::RetryAfter;
 use crate::{AppState, scopes};
 
 pub const ACCESS_TOKEN_TTL: Duration = Duration::from_mins(15);
@@ -60,6 +61,8 @@ pub struct OAuthError {
     status: StatusCode,
     error: &'static str,
     error_description: &'static str,
+    #[serde(skip)]
+    retry_after: Option<RetryAfter>,
 }
 
 impl OAuthError {
@@ -68,6 +71,18 @@ impl OAuthError {
             status,
             error,
             error_description,
+            retry_after: None,
+        }
+    }
+
+    fn slow_down(retry_after: RetryAfter) -> Self {
+        Self {
+            retry_after: Some(retry_after),
+            ..Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "slow_down",
+                "this client is making too many requests",
+            )
         }
     }
 
@@ -117,6 +132,11 @@ impl IntoResponse for OAuthError {
                 header::WWW_AUTHENTICATE,
                 HeaderValue::from_static("Basic realm=\"fantasma\""),
             );
+        }
+        if let Some(retry_after) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, retry_after.header());
         }
         response
     }
@@ -195,6 +215,10 @@ async fn authenticate_client(
     if !authenticated || form_id.is_some_and(|id| id != client.id.to_string()) {
         return Err(OAuthError::invalid_client());
     }
+    state
+        .limits
+        .check_client(client.id)
+        .map_err(OAuthError::slow_down)?;
     Ok(client)
 }
 

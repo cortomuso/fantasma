@@ -20,6 +20,7 @@ base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 divan = { package = "codspeed-divan-compat", version = "6.1.0" }
 getrandom = "0.4.4"
+governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap"] }
 http-body-util = "0.1.5"
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 mimalloc = "0.1.52"

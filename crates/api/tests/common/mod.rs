@@ -9,7 +9,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use fantasma_api::{Config, Keys, SESSION_COOKIE, router};
+use fantasma_api::{Config, Keys, Limits, SESSION_COOKIE, router};
 use fantasma_auth::{Kek, Mail, Mailer, Sending};
 use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
@@ -89,10 +89,16 @@ impl App {
             request_timeout: Duration::from_secs(5),
             public_url: Url::parse(ORIGIN).expect("url"),
         };
-        router(self.db.clone(), mailer, self.keys.clone(), &config)
-            .oneshot(request)
-            .await
-            .expect("response")
+        router(
+            self.db.clone(),
+            mailer,
+            self.keys.clone(),
+            Limits::default(),
+            &config,
+        )
+        .oneshot(request)
+        .await
+        .expect("response")
     }
 
     pub async fn send(&self, request: Request<Body>) -> Response {

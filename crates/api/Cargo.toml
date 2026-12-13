@@ -12,6 +12,7 @@ axum = { workspace = true, features = ["form", "query"] }
 base64.workspace = true
 fantasma-auth.workspace = true
 fantasma-store.workspace = true
+governor.workspace = true
 opentelemetry.workspace = true
 serde.workspace = true
 serde_json.workspace = true
