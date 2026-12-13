@@ -282,6 +282,20 @@ impl AuthorizeRequest {
         self.params.prompt.as_deref() == Some(value)
     }
 
+    /// Whether `session` is a sign-in this request accepts. Checked again when consent arrives,
+    /// since the consent page may have sat open past `max_age`.
+    fn accepts(&self, session: &Session) -> bool {
+        !self.prompt("login")
+            && self
+                .params
+                .max_age
+                .is_none_or(|max_age| session.age <= Duration::from_secs(max_age))
+            && self
+                .params
+                .signed_in_after
+                .is_none_or(|after| micros(session.authenticated_at) > after)
+    }
+
     async fn issue_code(&self, state: &AppState, session: &Session) -> Result<Response, Problem> {
         let code = Token::generate();
         let grant = CodeGrant {
@@ -365,17 +379,9 @@ pub async fn authorize(
         Ok(request) => request,
         Err(response) => return Ok(response),
     };
-    let max_age = request.params.max_age.map(Duration::from_secs);
 
     let current = session(&state, &headers).await?;
-    let usable = current.as_ref().filter(|session| {
-        !request.prompt("login")
-            && max_age.is_none_or(|max_age| session.age <= max_age)
-            && request
-                .params
-                .signed_in_after
-                .is_none_or(|after| micros(session.authenticated_at) > after)
-    });
+    let usable = current.as_ref().filter(|session| request.accepts(session));
     let Some(session) = usable else {
         if request.prompt("none") {
             return Ok(request
@@ -469,6 +475,10 @@ pub async fn consent(
         return Err(forbidden());
     }
     let session = session(&state, &headers).await?.ok_or_else(forbidden)?;
+    if !request.accepts(&session) {
+        // Back through authorize, which asks for the sign-in the request needs.
+        return Ok(Redirect::to(&format!("/oauth/authorize?{}", form.request)).into_response());
+    }
     match form.decision.as_str() {
         "allow" => {
             let scopes: Vec<String> = request
