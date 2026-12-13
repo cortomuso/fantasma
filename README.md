@@ -1,14 +1,12 @@
-<div align="center">
+<h1 align="center">👻 fantasma</h1>
 
-# 👻 fantasma
+<p align="center"><strong>The ghost backend for fantacalcio: one Rust binary, one Postgres, any app on top.</strong></p>
 
-**The ghost backend for fantacalcio: one Rust binary, one Postgres, any app on top.**
-
-[![CI](https://github.com/cortomuso/fantasma/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cortomuso/fantasma/actions/workflows/ci.yml)
-[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/cortomuso/fantasma?utm_source=badge)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-
-</div>
+<p align="center">
+  <a href="https://github.com/cortomuso/fantasma/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cortomuso/fantasma/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://app.codspeed.io/cortomuso/fantasma?utm_source=badge"><img alt="CodSpeed" src="https://img.shields.io/endpoint?url=https://codspeed.io/badge.json"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg"></a>
+</p>
 
 Your fantacalcio league, portable across every client: one account, any app. Clients compute fantavoti with their own data licences; Fantasma scores them under the league's rules.
 
