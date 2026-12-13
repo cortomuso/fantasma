@@ -12,31 +12,38 @@ publish = false
 
 [workspace.dependencies]
 fantasma-api = { path = "crates/api" }
+fantasma-auth = { path = "crates/auth" }
 fantasma-store = { path = "crates/store" }
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "matched-path", "tokio", "tracing"] }
+base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 divan = { package = "codspeed-divan-compat", version = "6.1.0" }
+getrandom = "0.4.4"
 http-body-util = "0.1.5"
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 mimalloc = "0.1.52"
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace", "metrics"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "metrics", "http-proto", "reqwest-blocking-client"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "metrics", "rt-tokio"] }
-tracing-opentelemetry = "0.34.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "macros", "migrate"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "macros", "migrate", "time", "uuid"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "net"] }
+time = { version = "0.3.55", features = ["serde-well-known"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "net", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["timeout", "trace", "request-id", "compression-zstd", "compression-br", "limit"] }
 tracing = "0.1.44"
+tracing-opentelemetry = "0.34.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+url = "2.5.9"
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 utoipa-axum = "0.3.0"
+uuid = { version = "1.29.3", features = ["serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

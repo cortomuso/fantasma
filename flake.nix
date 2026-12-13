@@ -38,6 +38,7 @@
           version = "0.0.0";
           strictDeps = true;
           doCheck = false;
+          SQLX_OFFLINE = "true";
           CARGO_BUILD_TARGET = target;
           CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static";
           "CC_${builtins.replaceStrings [ "-" ] [ "_" ] target}" = "${musl.stdenv.cc}/bin/${musl.stdenv.cc.targetPrefix}cc";

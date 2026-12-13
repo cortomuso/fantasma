@@ -1,31 +1,90 @@
+mod auth;
 mod problem;
 mod telemetry;
 
 use std::fmt::Write as _;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{FromRef, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
+use fantasma_auth::Mailer;
 use fantasma_store::Db;
 use sha2::{Digest, Sha256};
 use tower_http::compression::CompressionLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
+use url::Url;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, SESSION_COOKIE, SESSION_TTL};
 pub use problem::Problem;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub request_timeout: Duration,
+    /// Where browsers reach this server; sign-in links and origin checks derive from it.
+    pub public_url: Url,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidPublicUrl {
+    #[error("the public URL must be http or https")]
+    Scheme,
+    #[error("the public URL must be an origin with no path, query or credentials")]
+    NotAnOrigin,
+    #[error(
+        "the public URL must be https unless it is loopback; browsers drop Secure cookies over http"
+    )]
+    Insecure,
+}
+
+impl Config {
+    /// Links, the sign-in form and the `__Host-` session cookie all assume the server sits at the root of an origin.
+    pub fn check_public_url(url: &Url) -> Result<(), InvalidPublicUrl> {
+        let loopback = match url.host() {
+            Some(url::Host::Domain(domain)) => domain == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+        match url.scheme() {
+            "https" => {}
+            "http" if loopback => {}
+            "http" => return Err(InvalidPublicUrl::Insecure),
+            _ => return Err(InvalidPublicUrl::Scheme),
+        }
+        if url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(InvalidPublicUrl::NotAnOrigin);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct AppState {
+    db: Db,
+    mailer: Arc<dyn Mailer>,
+    public_url: Arc<Url>,
+    mail_timeout: Duration,
+}
+
+impl FromRef<AppState> for Db {
+    fn from_ref(state: &AppState) -> Self {
+        state.db.clone()
+    }
 }
 
 #[derive(OpenApi)]
@@ -36,11 +95,15 @@ pub struct Config {
 struct ApiDoc;
 
 /// Every documented route; the served router and the spec are both split from it.
-fn api() -> OpenApiRouter<Db> {
+fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(healthz))
         .routes(routes!(readyz))
         .routes(routes!(spec))
+        .routes(routes!(auth::send_magic_link))
+        .routes(routes!(auth::confirm_magic_link, auth::sign_in))
+        .routes(routes!(auth::sign_out))
+        .routes(routes!(auth::account))
 }
 
 #[must_use]
@@ -48,13 +111,19 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     api().into_openapi()
 }
 
-pub fn router(db: Db, config: &Config) -> Router {
+pub fn router(db: Db, mailer: Arc<dyn Mailer>, config: &Config) -> Router {
+    let state = AppState {
+        db,
+        mailer,
+        public_url: Arc::new(config.public_url.clone()),
+        mail_timeout: config.request_timeout / 2,
+    };
     let histogram = telemetry::duration_histogram();
     let (routes, _) = api().split_for_parts();
     routes
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
-        .with_state(db)
+        .with_state(state)
         .layer(CompressionLayer::new())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -168,4 +237,49 @@ async fn not_found() -> Problem {
 
 async fn method_not_allowed() -> Problem {
     Problem::new(StatusCode::METHOD_NOT_ALLOWED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(url: &str) -> Result<(), InvalidPublicUrl> {
+        Config::check_public_url(&Url::parse(url).expect("url"))
+    }
+
+    #[test]
+    fn public_url_is_an_https_or_loopback_origin() {
+        for url in [
+            "https://fantasma.example",
+            "https://fantasma.example:8443/",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            assert_eq!(check(url), Ok(()), "{url}");
+        }
+        for (url, error) in [
+            ("ftp://fantasma.example", InvalidPublicUrl::Scheme),
+            ("http://fantasma.example", InvalidPublicUrl::Insecure),
+            ("http://10.0.0.5:8080", InvalidPublicUrl::Insecure),
+            (
+                "https://example.com/fantasma/",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+            (
+                "https://fantasma.example/?a=b",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+            (
+                "https://fantasma.example/#top",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+            (
+                "https://user:pass@fantasma.example",
+                InvalidPublicUrl::NotAnOrigin,
+            ),
+        ] {
+            assert_eq!(check(url), Err(error), "{url}");
+        }
+    }
 }
