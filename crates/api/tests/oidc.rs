@@ -726,6 +726,17 @@ async fn without_keys_tokens_are_temporarily_unavailable(pool: PgPool) {
         "temporarily_unavailable",
     )
     .await;
+    let response = app
+        .send(form(
+            "/oauth/token",
+            &token_request(&client, &code, VERIFIER),
+        ))
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "the refused exchange did not burn the code"
+    );
 }
 
 #[tokio::test]

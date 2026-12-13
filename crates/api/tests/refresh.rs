@@ -378,6 +378,41 @@ async fn silent_authorization_brings_no_refresh_token(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn without_keys_a_refresh_keeps_its_token(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let first = offline_tokens(&app, &client, None).await;
+    let keyless = App {
+        db: app.db.clone(),
+        outbox: app.outbox.clone(),
+        keys: fantasma_api::Keys::default(),
+    };
+    let response = keyless
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&first)),
+        ))
+        .await;
+    assert_oauth_error(
+        response,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "temporarily_unavailable",
+    )
+    .await;
+    let response = app
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&first)),
+        ))
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "the refused refresh neither rotated nor revoked"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn confidential_clients_authenticate_to_refresh(pool: PgPool) {
     let app = App::new(pool).await;
     let (client, secret) = confidential(&app).await;

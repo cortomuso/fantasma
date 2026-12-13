@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use fantasma_auth::{RefreshToken, Token, jwt, pkce};
+use fantasma_auth::{RefreshToken, SigningKey, Token, jwt, pkce};
 use fantasma_store::{Client, RefreshGrant, RefreshLifetime, Rotation};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::keys::Keyring;
 use crate::oidc::scopes;
 
 pub const ACCESS_TOKEN_TTL: Duration = Duration::from_mins(15);
@@ -242,8 +243,18 @@ pub fn verify_access_token(state: &AppState, token: &str) -> Option<AccessClaims
         .then_some(claims)
 }
 
+/// The key to sign with, fetched before a code or refresh token is spent: once one is, minting
+/// must not fail, or the client loses a grant it can no longer redeem.
+fn signing_key(keyring: &Keyring, now: OffsetDateTime) -> Result<&SigningKey, OAuthError> {
+    keyring
+        .signing(now)
+        .ok_or_else(|| OAuthError::unavailable(&"no active signing key"))
+}
+
 /// What a token response is minted from, whichever grant produced it.
 struct Issue<'a> {
+    key: &'a SigningKey,
+    now: OffsetDateTime,
     client: &'a Client,
     account_id: Uuid,
     email: &'a str,
@@ -253,13 +264,9 @@ struct Issue<'a> {
     refresh_token: Option<RefreshToken>,
 }
 
-fn issue(state: &AppState, issue: Issue<'_>) -> Result<Response, OAuthError> {
-    let keyring = state.keys.current();
-    let now = OffsetDateTime::now_utc();
-    let key = keyring
-        .signing(now)
-        .ok_or_else(|| OAuthError::unavailable(&"no active signing key"))?;
-    let iat = now.unix_timestamp();
+fn issue(state: &AppState, issue: Issue<'_>) -> Response {
+    let key = issue.key;
+    let iat = issue.now.unix_timestamp();
     let auth_time = issue.auth_time.unix_timestamp();
     let sub = issue.account_id.to_string();
     let has = |wanted: &str| issue.scope.split(' ').any(|scope| scope == wanted);
@@ -296,7 +303,7 @@ fn issue(state: &AppState, issue: Issue<'_>) -> Result<Response, OAuthError> {
             },
         )
     });
-    Ok((
+    (
         [
             (header::CACHE_CONTROL, NO_STORE),
             (header::PRAGMA, HeaderValue::from_static("no-cache")),
@@ -310,7 +317,7 @@ fn issue(state: &AppState, issue: Issue<'_>) -> Result<Response, OAuthError> {
             id_token,
         }),
     )
-        .into_response())
+        .into_response()
 }
 
 const LIFETIME: RefreshLifetime = RefreshLifetime {
@@ -365,6 +372,9 @@ async fn exchange_code(
         .as_deref()
         .and_then(Token::parse)
         .ok_or_else(OAuthError::invalid_grant)?;
+    let keyring = state.keys.current();
+    let now = OffsetDateTime::now_utc();
+    let key = signing_key(&keyring, now)?;
     // Redeeming burns the code whether or not the checks below pass.
     let redeemed = state
         .db
@@ -408,9 +418,11 @@ async fn exchange_code(
     } else {
         None
     };
-    issue(
+    Ok(issue(
         state,
         Issue {
+            key,
+            now,
             client,
             account_id: grant.account_id,
             email: &redeemed.email,
@@ -419,7 +431,7 @@ async fn exchange_code(
             nonce: grant.nonce,
             refresh_token,
         },
-    )
+    ))
 }
 
 async fn refresh(
@@ -440,6 +452,9 @@ async fn refresh(
         .ok_or_else(invalid_scope)?
         .join(" ");
     let narrowed = Some(narrowed).filter(|narrowed| !narrowed.is_empty());
+    let keyring = state.keys.current();
+    let now = OffsetDateTime::now_utc();
+    let key = signing_key(&keyring, now)?;
     let next = RefreshToken::next(presented.family());
     let rotation = state
         .db
@@ -463,9 +478,11 @@ async fn refresh(
         Rotation::Widened => return Err(invalid_scope()),
     };
     let scope = narrowed.unwrap_or(grant.scope);
-    issue(
+    Ok(issue(
         state,
         Issue {
+            key,
+            now,
             client,
             account_id: grant.account_id,
             email: &email,
@@ -474,7 +491,7 @@ async fn refresh(
             nonce: None,
             refresh_token: Some(next),
         },
-    )
+    ))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
