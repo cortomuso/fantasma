@@ -28,5 +28,11 @@ case "${1:-}" in
   stop) pg_ctl -D "$DATA" -w stop >/dev/null ;;
   url) echo "$URL" ;;
   cert) echo "$DATA/ca.crt" ;;
-  *) echo "usage: $0 start|stop|url|cert" >&2; exit 2 ;;
+  kek)
+    # The dev key-encryption key; it seals the signing keys stored in this database.
+    mkdir -p "$DATA"
+    [ -f "$DATA/kek" ] || (umask 077 && openssl rand -base64 32 > "$DATA/kek")
+    cat "$DATA/kek"
+    ;;
+  *) echo "usage: $0 start|stop|url|cert|kek" >&2; exit 2 ;;
 esac

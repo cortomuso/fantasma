@@ -19,6 +19,7 @@ docker run -d --rm --name fantasma-smoke --network host \
   -e FANTASMA_DATABASE_URL="$url" \
   -e FANTASMA_LISTEN="127.0.0.1:$PORT" \
   -e FANTASMA_MIGRATE=true \
+  -e FANTASMA_KEY_ENCRYPTION_KEY="$(scripts/dev-postgres.sh kek)" \
   -e FANTASMA_LOG_FORMAT=json \
   -e RUST_LOG=warn \
   fantasma:latest >/dev/null

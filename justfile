@@ -38,7 +38,7 @@ workflows:
     zizmor .github/workflows
 
 run *args: pg
-    FANTASMA_DATABASE_URL=$DATABASE_URL cargo run -p fantasma -- {{args}}
+    FANTASMA_DATABASE_URL=$DATABASE_URL FANTASMA_KEY_ENCRYPTION_KEY=$(scripts/dev-postgres.sh kek) cargo run -p fantasma -- {{args}}
 
 ci: lint test coverage audit secrets workflows
 

@@ -31,20 +31,24 @@ async fn age(db: &Db, by: Duration) {
 async fn a_link_signs_in_once(pool: PgPool) {
     let db = Db::from_pool(pool);
     assert!(
-        db.issue_magic_link(&hash(1), "mario@example.it", TTL, COOLDOWN)
+        db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
             .await
             .expect("issue")
     );
 
-    let account = db
+    let sign_in = db
         .sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
         .await
         .expect("sign in")
         .expect("valid link");
-    assert_eq!(account.email, "mario@example.it");
+    assert_eq!(sign_in.account.email, "mario@example.it");
+    assert_eq!(sign_in.return_to, None);
+    let session = db.session(&hash(10)).await.expect("session").expect("open");
+    assert_eq!(session.account, sign_in.account);
+    assert!(session.authenticated_at >= sign_in.account.created_at);
     assert_eq!(
-        db.session_account(&hash(10)).await.expect("session"),
-        Some(account)
+        db.account(sign_in.account.id).await.expect("account"),
+        Some(sign_in.account)
     );
 
     let reused = db
@@ -52,13 +56,13 @@ async fn a_link_signs_in_once(pool: PgPool) {
         .await
         .expect("sign in");
     assert_eq!(reused, None);
-    assert_eq!(db.session_account(&hash(11)).await.expect("session"), None);
+    assert_eq!(db.session(&hash(11)).await.expect("session"), None);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn later_sign_ins_reuse_the_account(pool: PgPool) {
     let db = Db::from_pool(pool);
-    db.issue_magic_link(&hash(1), "mario@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
     let first = db
@@ -66,32 +70,49 @@ async fn later_sign_ins_reuse_the_account(pool: PgPool) {
         .await
         .expect("sign in");
     age(&db, COOLDOWN).await;
-    db.issue_magic_link(&hash(2), "mario@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(2), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
     let second = db
         .sign_in_with_magic_link(&hash(2), &hash(11), SESSION_TTL)
         .await
         .expect("sign in");
-    assert_eq!(first, second);
-    assert!(first.is_some());
+    assert_eq!(
+        first.expect("first").account,
+        second.expect("second").account
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_link_remembers_where_to_return(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let return_to = "/oauth/authorize?client_id=x";
+    db.issue_magic_link(&hash(1), "mario@example.it", Some(return_to), TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    let sign_in = db
+        .sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
+        .await
+        .expect("sign in")
+        .expect("valid");
+    assert_eq!(sign_in.return_to.as_deref(), Some(return_to));
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn links_to_one_address_are_throttled(pool: PgPool) {
     let db = Db::from_pool(pool);
     assert!(
-        db.issue_magic_link(&hash(1), "mario@example.it", TTL, COOLDOWN)
+        db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
             .await
             .expect("issue")
     );
     assert!(
-        !db.issue_magic_link(&hash(2), "mario@example.it", TTL, COOLDOWN)
+        !db.issue_magic_link(&hash(2), "mario@example.it", None, TTL, COOLDOWN)
             .await
             .expect("issue")
     );
     assert!(
-        db.issue_magic_link(&hash(3), "luigi@example.it", TTL, COOLDOWN)
+        db.issue_magic_link(&hash(3), "luigi@example.it", None, TTL, COOLDOWN)
             .await
             .expect("issue")
     );
@@ -104,7 +125,7 @@ async fn links_to_one_address_are_throttled(pool: PgPool) {
 
     age(&db, COOLDOWN).await;
     assert!(
-        db.issue_magic_link(&hash(4), "mario@example.it", TTL, COOLDOWN)
+        db.issue_magic_link(&hash(4), "mario@example.it", None, TTL, COOLDOWN)
             .await
             .expect("issue")
     );
@@ -113,7 +134,7 @@ async fn links_to_one_address_are_throttled(pool: PgPool) {
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn revoking_a_link_lifts_the_cooldown(pool: PgPool) {
     let db = Db::from_pool(pool);
-    db.issue_magic_link(&hash(1), "mario@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
     db.revoke_magic_link(&hash(1)).await.expect("revoke");
@@ -124,7 +145,7 @@ async fn revoking_a_link_lifts_the_cooldown(pool: PgPool) {
         None
     );
     assert!(
-        db.issue_magic_link(&hash(2), "mario@example.it", TTL, COOLDOWN)
+        db.issue_magic_link(&hash(2), "mario@example.it", None, TTL, COOLDOWN)
             .await
             .expect("issue")
     );
@@ -133,10 +154,10 @@ async fn revoking_a_link_lifts_the_cooldown(pool: PgPool) {
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn expired_links_and_sessions_stop_working(pool: PgPool) {
     let db = Db::from_pool(pool);
-    db.issue_magic_link(&hash(1), "mario@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
-    db.issue_magic_link(&hash(2), "luigi@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(2), "luigi@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
     db.sign_in_with_magic_link(&hash(2), &hash(10), TTL)
@@ -151,13 +172,13 @@ async fn expired_links_and_sessions_stop_working(pool: PgPool) {
             .expect("sign in"),
         None
     );
-    assert_eq!(db.session_account(&hash(10)).await.expect("session"), None);
+    assert_eq!(db.session(&hash(10)).await.expect("session"), None);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn ended_sessions_stop_working(pool: PgPool) {
     let db = Db::from_pool(pool);
-    db.issue_magic_link(&hash(1), "mario@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
     db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
@@ -165,7 +186,7 @@ async fn ended_sessions_stop_working(pool: PgPool) {
         .expect("sign in")
         .expect("valid");
     db.end_session(&hash(10)).await.expect("end");
-    assert_eq!(db.session_account(&hash(10)).await.expect("session"), None);
+    assert_eq!(db.session(&hash(10)).await.expect("session"), None);
     db.end_session(&hash(10))
         .await
         .expect("ending twice is fine");
@@ -174,10 +195,10 @@ async fn ended_sessions_stop_working(pool: PgPool) {
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn sweeps_only_what_expired(pool: PgPool) {
     let db = Db::from_pool(pool);
-    db.issue_magic_link(&hash(1), "mario@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
-    db.issue_magic_link(&hash(2), "luigi@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(2), "luigi@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
     db.sign_in_with_magic_link(&hash(2), &hash(10), TTL)
@@ -187,7 +208,7 @@ async fn sweeps_only_what_expired(pool: PgPool) {
     assert_eq!(db.sweep_expired().await.expect("sweep"), 0);
 
     age(&db, TTL).await;
-    db.issue_magic_link(&hash(3), "anna@example.it", TTL, COOLDOWN)
+    db.issue_magic_link(&hash(3), "anna@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
     assert_eq!(
@@ -207,7 +228,7 @@ async fn sweeps_only_what_expired(pool: PgPool) {
 async fn stores_only_normalized_addresses(pool: PgPool) {
     let db = Db::from_pool(pool);
     let error = db
-        .issue_magic_link(&hash(1), "Mario@example.it", TTL, COOLDOWN)
+        .issue_magic_link(&hash(1), "Mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect_err("the schema rejects mixed case");
     assert!(error.to_string().contains("check constraint"), "{error}");

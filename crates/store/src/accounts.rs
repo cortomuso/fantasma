@@ -15,6 +15,19 @@ pub struct Account {
     pub created_at: OffsetDateTime,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    pub account: Account,
+    pub return_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub account: Account,
+    /// When the holder proved control of the address: the `auth_time` claim.
+    pub authenticated_at: OffsetDateTime,
+}
+
 impl Db {
     /// Stores a sign-in link for `email` unless one was issued within `cooldown`.
     /// Returns whether the link was stored and should be sent.
@@ -22,18 +35,20 @@ impl Db {
         &self,
         token_hash: &TokenHash,
         email: &str,
+        return_to: Option<&str>,
         ttl: Duration,
         cooldown: Duration,
     ) -> Result<bool, Error> {
         let stored = sqlx::query!(
-            "INSERT INTO magic_links (token_hash, email, expires_at)
-             SELECT $1, $2, now() + make_interval(secs => $3)
+            "INSERT INTO magic_links (token_hash, email, return_to, expires_at)
+             SELECT $1, $2, $3, now() + make_interval(secs => $4)
              WHERE NOT EXISTS (
                  SELECT 1 FROM magic_links
-                 WHERE email = $2 AND created_at > now() - make_interval(secs => $4)
+                 WHERE email = $2 AND created_at > now() - make_interval(secs => $5)
              )",
             &token_hash[..],
             email,
+            return_to,
             ttl.as_secs_f64(),
             cooldown.as_secs_f64(),
         )
@@ -61,10 +76,11 @@ impl Db {
         link: &TokenHash,
         session: &TokenHash,
         session_ttl: Duration,
-    ) -> Result<Option<Account>, Error> {
+    ) -> Result<Option<SignIn>, Error> {
         let mut tx = self.write().begin().await?;
-        let Some(email) = sqlx::query_scalar!(
-            "DELETE FROM magic_links WHERE token_hash = $1 AND expires_at > now() RETURNING email",
+        let Some(link) = sqlx::query!(
+            "DELETE FROM magic_links WHERE token_hash = $1 AND expires_at > now()
+             RETURNING email, return_to",
             &link[..],
         )
         .fetch_optional(&mut *tx)
@@ -77,7 +93,7 @@ impl Db {
             "INSERT INTO accounts (email) VALUES ($1)
              ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
              RETURNING id, email, created_at",
-            email,
+            link.email,
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -91,20 +107,31 @@ impl Db {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Some(account))
+        Ok(Some(SignIn {
+            account,
+            return_to: link.return_to,
+        }))
     }
 
-    /// The account behind an unexpired session. Reads the primary so a session works right after sign-in.
-    pub async fn session_account(&self, session: &TokenHash) -> Result<Option<Account>, Error> {
-        Ok(sqlx::query_as!(
-            Account,
-            "SELECT accounts.id, accounts.email, accounts.created_at
+    /// The unexpired session behind a token. Reads the primary so a session works right after sign-in.
+    pub async fn session(&self, session: &TokenHash) -> Result<Option<Session>, Error> {
+        let row = sqlx::query!(
+            "SELECT accounts.id, accounts.email, accounts.created_at,
+                    sessions.created_at AS authenticated_at
              FROM sessions JOIN accounts ON accounts.id = sessions.account_id
              WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
             &session[..],
         )
         .fetch_optional(self.write())
-        .await?)
+        .await?;
+        Ok(row.map(|row| Session {
+            account: Account {
+                id: row.id,
+                email: row.email,
+                created_at: row.created_at,
+            },
+            authenticated_at: row.authenticated_at,
+        }))
     }
 
     pub async fn end_session(&self, session: &TokenHash) -> Result<(), Error> {
@@ -114,16 +141,28 @@ impl Db {
         Ok(())
     }
 
-    /// Deletes expired links and sessions; returns how many rows went.
+    pub async fn account(&self, id: Uuid) -> Result<Option<Account>, Error> {
+        Ok(sqlx::query_as!(
+            Account,
+            "SELECT id, email, created_at FROM accounts WHERE id = $1",
+            id
+        )
+        .fetch_optional(self.read())
+        .await?)
+    }
+
+    /// Deletes expired links, sessions and authorization codes, and retired signing keys;
+    /// returns how many rows went.
     pub async fn sweep_expired(&self) -> Result<u64, Error> {
-        let links = sqlx::query!("DELETE FROM magic_links WHERE expires_at <= now()")
-            .execute(self.write())
-            .await?
-            .rows_affected();
-        let sessions = sqlx::query!("DELETE FROM sessions WHERE expires_at <= now()")
-            .execute(self.write())
-            .await?
-            .rows_affected();
-        Ok(links + sessions)
+        let mut swept = 0;
+        for delete in [
+            sqlx::query!("DELETE FROM magic_links WHERE expires_at <= now()"),
+            sqlx::query!("DELETE FROM sessions WHERE expires_at <= now()"),
+            sqlx::query!("DELETE FROM authorization_codes WHERE expires_at <= now()"),
+            sqlx::query!("DELETE FROM signing_keys WHERE retires_at <= now()"),
+        ] {
+            swept += delete.execute(self.write()).await?.rows_affected();
+        }
+        Ok(swept)
     }
 }

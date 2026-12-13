@@ -1,16 +1,17 @@
 use std::time::Duration;
 
-use axum::extract::rejection::{FormRejection, JsonRejection, QueryRejection};
-use axum::extract::{Form, Json, Query, State};
+use axum::extract::rejection::{FormRejection, QueryRejection};
+use axum::extract::{Form, FromRequest, Json, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::{Email, Mail, Token};
-use fantasma_store::Account;
+use fantasma_store::{Account, Session};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::pages::page;
 use crate::{AppState, Problem};
 
 pub const MAGIC_LINK_TTL: Duration = Duration::from_mins(15);
@@ -21,12 +22,18 @@ pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
 pub const SESSION_COOKIE: &str = "__Host-session";
 
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
+/// The only place sign-in may hand the browser back to: an authorization request it interrupted.
+const RETURN_PREFIX: &str = "/oauth/authorize?";
+const MAX_RETURN_LEN: usize = 4096;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SignInRequest {
     /// Where to send the sign-in link. The account is created on first sign-in.
     #[schema(example = "mario.rossi@example.it")]
     email: String,
+    /// The authorization request to resume after signing in; must start with `/oauth/authorize?`.
+    #[serde(default)]
+    return_to: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
@@ -56,8 +63,8 @@ impl From<Account> for AccountView {
     }
 }
 
-fn unavailable(error: &impl std::fmt::Display) -> Problem {
-    tracing::error!(%error, "sign-in unavailable");
+pub fn unavailable(error: &impl std::fmt::Display) -> Problem {
+    tracing::error!(%error, "identity provider unavailable");
     Problem::new(StatusCode::SERVICE_UNAVAILABLE)
 }
 
@@ -66,54 +73,103 @@ fn invalid_link() -> Problem {
         .with_detail("this sign-in link is invalid, used or expired")
 }
 
+fn is_return_to(path: &str) -> bool {
+    path.starts_with(RETURN_PREFIX)
+        && path.len() <= MAX_RETURN_LEN
+        && !path.bytes().any(|byte| byte.is_ascii_control())
+}
+
+fn is_form(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/x-www-form-urlencoded"))
+}
+
+/// JSON clients get 202; the login page's form gets a page to read while the mail travels.
 #[utoipa::path(
     post,
     path = "/auth/email",
     tag = "auth",
-    request_body = SignInRequest,
+    request_body(content(
+        (SignInRequest = "application/json"),
+        (SignInRequest = "application/x-www-form-urlencoded")
+    )),
     responses(
+        (status = 200, description = "Form posts: a page saying the link is on its way", content_type = "text/html"),
         (status = 202, description = "If the address is valid, a sign-in link is on its way"),
-        (status = 422, description = "Not an email address", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Not an email address, or not a place to return to", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "Email delivery is unavailable", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn send_magic_link(
     State(state): State<AppState>,
-    request: Result<Json<SignInRequest>, JsonRejection>,
-) -> Result<StatusCode, Problem> {
-    let Json(request) = request
-        .map_err(|rejection| Problem::new(rejection.status()).with_detail(rejection.body_text()))?;
+    request: Request,
+) -> Result<Response, Problem> {
+    let from_form = is_form(request.headers());
+    let request = if from_form {
+        Form::<SignInRequest>::from_request(request, &state)
+            .await
+            .map(|Form(request)| request)
+            .map_err(|rejection| {
+                Problem::new(rejection.status()).with_detail(rejection.body_text())
+            })?
+    } else {
+        Json::<SignInRequest>::from_request(request, &state)
+            .await
+            .map(|Json(request)| request)
+            .map_err(|rejection| {
+                Problem::new(rejection.status()).with_detail(rejection.body_text())
+            })?
+    };
     let email: Email = request
         .email
         .parse()
         .map_err(|error: fantasma_auth::InvalidEmail| {
             Problem::new(StatusCode::UNPROCESSABLE_ENTITY).with_detail(error.to_string())
         })?;
+    let return_to = request.return_to.filter(|path| !path.is_empty());
+    if return_to.as_deref().is_some_and(|path| !is_return_to(path)) {
+        return Err(Problem::new(StatusCode::UNPROCESSABLE_ENTITY)
+            .with_detail("return_to must be an authorization request"));
+    }
     let token = Token::generate();
     let hash = token.hash();
     let issued = state
         .db
-        .issue_magic_link(&hash, email.as_str(), MAGIC_LINK_TTL, MAGIC_LINK_COOLDOWN)
+        .issue_magic_link(
+            &hash,
+            email.as_str(),
+            return_to.as_deref(),
+            MAGIC_LINK_TTL,
+            MAGIC_LINK_COOLDOWN,
+        )
         .await
         .map_err(|error| unavailable(&error))?;
-    if !issued {
-        return Ok(StatusCode::ACCEPTED);
+    if issued {
+        let mut link = state
+            .public_url
+            .join("auth/email/verify")
+            .map_err(|error| unavailable(&error))?;
+        link.query_pairs_mut().append_pair("token", &token.encode());
+        if let Err(error) = state
+            .mailer
+            .send(Mail::magic_link(email, &link, MAGIC_LINK_TTL))
+            .await
+        {
+            // Free the address for an immediate retry; the link never reached anyone.
+            let _ = state.db.revoke_magic_link(&hash).await;
+            return Err(unavailable(&error));
+        }
     }
-    let mut link = state
-        .public_url
-        .join("auth/email/verify")
-        .map_err(|error| unavailable(&error))?;
-    link.query_pairs_mut().append_pair("token", &token.encode());
-    if let Err(error) = state
-        .mailer
-        .send(Mail::magic_link(email, &link, MAGIC_LINK_TTL))
-        .await
-    {
-        // Free the address for an immediate retry; the link never reached anyone.
-        let _ = state.db.revoke_magic_link(&hash).await;
-        return Err(unavailable(&error));
+    if from_form {
+        return Ok(page(
+            StatusCode::OK,
+            "Check your inbox",
+            "<p>If the address is right, a sign-in link is on its way. Open it on any device to continue.</p>",
+        ));
     }
-    Ok(StatusCode::ACCEPTED)
+    Ok(StatusCode::ACCEPTED.into_response())
 }
 
 /// Shows a sign-in button. Mail scanners fetch links to inspect them, so only the POST signs in.
@@ -134,37 +190,13 @@ pub async fn confirm_magic_link(
         .ok()
         .and_then(|Query(link)| Token::parse(&link.token))
         .ok_or_else(invalid_link)?;
-    let page = format!(
-        r#"<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in to Fantasma</title>
-<form method="post" action="/auth/email/verify">
-<input type="hidden" name="token" value="{}">
-<button type="submit">Sign in to Fantasma</button>
-</form>
-"#,
+    let form = format!(
+        "<form method=\"post\" action=\"/auth/email/verify\">\n\
+         <input type=\"hidden\" name=\"token\" value=\"{}\">\n\
+         <button type=\"submit\">Sign in to Fantasma</button>\n</form>",
         token.encode()
     );
-    Ok((
-        [
-            (header::CACHE_CONTROL, NO_STORE),
-            // The token is in this page's URL; keep it out of Referer headers.
-            (
-                header::REFERRER_POLICY,
-                HeaderValue::from_static("no-referrer"),
-            ),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(
-                    "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
-                ),
-            ),
-        ],
-        Html(page),
-    )
-        .into_response())
+    Ok(page(StatusCode::OK, "Sign in to Fantasma", &form))
 }
 
 #[utoipa::path(
@@ -173,7 +205,7 @@ pub async fn confirm_magic_link(
     tag = "auth",
     request_body(content = MagicLink, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 303, description = "Signed in; the session cookie is set", headers(("set-cookie" = String, description = "The session"))),
+        (status = 303, description = "Signed in; the session cookie is set and the browser resumes the authorization request, or goes to /account", headers(("set-cookie" = String, description = "The session"))),
         (status = 400, description = "The link is invalid, used or expired", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "The form was posted from another site", body = Problem, content_type = "application/problem+json")
     )
@@ -193,7 +225,7 @@ pub async fn sign_in(
         .and_then(|Form(link)| Token::parse(&link.token))
         .ok_or_else(invalid_link)?;
     let session = Token::generate();
-    state
+    let sign_in = state
         .db
         .sign_in_with_magic_link(&link.hash(), &session.hash(), SESSION_TTL)
         .await
@@ -205,12 +237,16 @@ pub async fn sign_in(
         SESSION_TTL.as_secs()
     );
     let cookie = HeaderValue::from_str(&cookie).map_err(|error| unavailable(&error))?;
+    let destination = sign_in
+        .return_to
+        .filter(|path| is_return_to(path))
+        .unwrap_or_else(|| "/account".to_owned());
     Ok((
         [
             (header::SET_COOKIE, cookie),
             (header::CACHE_CONTROL, NO_STORE),
         ],
-        Redirect::to("/account"),
+        Redirect::to(&destination),
     )
         .into_response())
 }
@@ -228,16 +264,12 @@ pub async fn account(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, Problem> {
-    let session = session_token(&headers).ok_or_else(unauthorized)?;
-    let account = state
-        .db
-        .session_account(&session.hash())
-        .await
-        .map_err(|error| unavailable(&error))?
-        .ok_or_else(unauthorized)?;
+    let session = session(&state, &headers)
+        .await?
+        .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED))?;
     Ok((
         [(header::CACHE_CONTROL, NO_STORE)],
-        Json(AccountView::from(account)),
+        Json(AccountView::from(session.account)),
     )
         .into_response())
 }
@@ -265,8 +297,16 @@ pub async fn sign_out(
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
 }
 
-fn unauthorized() -> Problem {
-    Problem::new(StatusCode::UNAUTHORIZED)
+/// The browser's session, if its cookie names a live one.
+pub async fn session(state: &AppState, headers: &HeaderMap) -> Result<Option<Session>, Problem> {
+    let Some(token) = session_token(headers) else {
+        return Ok(None);
+    };
+    state
+        .db
+        .session(&token.hash())
+        .await
+        .map_err(|error| unavailable(&error))
 }
 
 fn session_token(headers: &HeaderMap) -> Option<Token> {

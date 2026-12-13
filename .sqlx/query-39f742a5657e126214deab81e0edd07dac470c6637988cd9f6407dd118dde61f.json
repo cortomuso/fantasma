@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                 coalesce(bool_or(created_at > now() - make_interval(secs => $1)), false) AS \"fresh!\",\n                 count(*) FILTER (WHERE retires_at IS NULL OR retires_at > now()) AS \"published!\"\n               FROM signing_keys",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "fresh!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "published!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "39f742a5657e126214deab81e0edd07dac470c6637988cd9f6407dd118dde61f"
+}
