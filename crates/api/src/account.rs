@@ -122,6 +122,8 @@ fn account_page(
          <p>Signed in as {}.</p>\n\
          <form method=\"post\" action=\"/auth/logout\">\n\
          <button type=\"submit\">Sign out</button>\n</form>\n\
+         <form method=\"post\" action=\"/auth/logout/all\">\n\
+         <button type=\"submit\">Sign out on every device</button>\n</form>\n\
          <h2>Passkeys</h2>\n\
          <p>Sign in with your fingerprint, face or screen lock instead of an emailed link.</p>\n",
         escape(&session.account.email)

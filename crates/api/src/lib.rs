@@ -125,6 +125,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
+        .routes(routes!(auth::sign_out_everywhere))
         .routes(routes!(account::account, account::delete))
         .routes(routes!(account::export))
         .routes(routes!(account::delete_form))
@@ -199,6 +200,7 @@ pub fn router(
         mail_timeout: config.request_timeout / 2,
         webauthn: passkeys::relying_party(&config.public_url).map(Arc::new),
     };
+    let https = config.public_url.scheme() == "https";
     let histogram = telemetry::duration_histogram();
     let (routes, _) = api().split_for_parts();
     routes
@@ -212,6 +214,9 @@ pub fn router(
             config.request_timeout,
         ))
         .layer(middleware::map_response(problem_for_bare_errors))
+        .layer(middleware::map_response(move |response| {
+            std::future::ready(security_headers(response, https))
+        }))
         .layer(PropagateRequestIdLayer::x_request_id())
         // Outside the timeout so requests that time out are measured too.
         .layer(middleware::from_fn(move |request, next| {
@@ -221,6 +226,24 @@ pub fn router(
         .layer(cors())
         .layer(TraceLayer::new_for_http().make_span_with(telemetry::span))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+}
+
+/// A year of HTTPS-only, once a browser has seen us over HTTPS. Not `includeSubDomains`: other
+/// hosts under the same domain are not ours to commit.
+const HSTS: HeaderValue = HeaderValue::from_static("max-age=31536000");
+
+/// Browsers must take content types at their word, and, behind an HTTPS public URL, never
+/// downgrade to plain HTTP, where the `Secure` session cookie would not flow anyway.
+fn security_headers(mut response: Response, https: bool) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    if https {
+        headers.insert(header::STRICT_TRANSPORT_SECURITY, HSTS);
+    }
+    response
 }
 
 /// Middleware errors (timeouts, body limits) and bare challenges carry no body; give them one,
