@@ -300,6 +300,28 @@ async fn sign_in_and_sign_out_wait_for_the_replica(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_failing_replica_does_not_fail_sign_in_or_sign_out(pool: PgPool) {
+    let replica = lagging_replica(&pool).await;
+    replica.close().await;
+    let db = Db::with_replica(pool.clone(), replica);
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
+        .await
+        .expect("signed in on the primary")
+        .expect("valid");
+    db.end_session(&hash(10))
+        .await
+        .expect("ended on the primary");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn sign_in_stops_waiting_for_a_replica_that_never_catches_up(pool: PgPool) {
     let replica = lagging_replica(&pool).await;
     let db = Db::with_replica(pool, replica);

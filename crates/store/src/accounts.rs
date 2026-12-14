@@ -144,7 +144,7 @@ impl Db {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.await_replica(session, true).await?;
+        self.await_replica(session, true).await;
         Ok(Some(SignIn {
             account,
             return_to: link.return_to,
@@ -161,20 +161,23 @@ impl Db {
         sqlx::query!("DELETE FROM sessions WHERE token_hash = $1", &session[..])
             .execute(self.write())
             .await?;
-        self.await_replica(session, false).await
+        self.await_replica(session, false).await;
+        Ok(())
     }
 
     /// Waits until the replica sees the session as live or ended, so the request after a sign-in
-    /// or sign-out sees it too. Gives up after `REPLICA_WAIT` rather than hold the request.
-    async fn await_replica(&self, session: &TokenHash, live: bool) -> Result<(), Error> {
+    /// or sign-out sees it too. The write has already committed, so a replica error ends the wait
+    /// like `REPLICA_WAIT` does rather than fail it.
+    async fn await_replica(&self, session: &TokenHash, live: bool) {
         let Some(replica) = &self.replica else {
-            return Ok(());
+            return;
         };
         let deadline = Instant::now() + REPLICA_WAIT;
-        while session_on(replica, session).await?.is_some() != live && Instant::now() < deadline {
+        while Instant::now() < deadline
+            && matches!(session_on(replica, session).await, Ok(found) if found.is_some() != live)
+        {
             tokio::time::sleep(REPLICA_POLL).await;
         }
-        Ok(())
     }
 
     pub async fn account(&self, id: Uuid) -> Result<Option<Account>, Error> {
