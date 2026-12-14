@@ -171,7 +171,7 @@ impl Db {
 
     /// Waits until the replica sees the session as live or ended, so the request after a sign-in
     /// or sign-out sees it too. Fails on a replica error or after `REPLICA_WAIT`.
-    async fn await_replica(&self, session: &TokenHash, live: bool) -> Result<(), Error> {
+    pub(crate) async fn await_replica(&self, session: &TokenHash, live: bool) -> Result<(), Error> {
         let Some(replica) = &self.replica else {
             return Ok(());
         };
