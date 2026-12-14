@@ -47,6 +47,7 @@ url = "2.5.9"
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["serde"] }
+webauthn-rs = { version = "0.6.3", features = ["conditional-ui", "danger-allow-state-serialisation"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

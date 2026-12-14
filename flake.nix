@@ -30,7 +30,8 @@
           filter = path: type:
             craneLib.filterCargoSources path type
             || lib.hasSuffix ".sql" path
-            || lib.hasSuffix ".json" path;
+            || lib.hasSuffix ".json" path
+            || lib.hasSuffix ".js" path;
         };
         common = {
           inherit src;

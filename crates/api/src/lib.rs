@@ -5,6 +5,7 @@ mod keys;
 mod limits;
 mod oidc;
 mod pages;
+mod passkeys;
 mod problem;
 mod registration;
 mod scopes;
@@ -34,10 +35,11 @@ use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, SESSION_COOKIE, SESSION_TTL};
+pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, RECENT_SIGN_IN, SESSION_COOKIE, SESSION_TTL};
 pub use keys::{Keys, KeysError, ROTATION};
 pub use limits::Limits;
 pub use oidc::CODE_TTL;
+pub use passkeys::CEREMONY_TTL;
 pub use problem::Problem;
 pub use scopes::{CATALOG, Scope};
 pub use tokens::{ACCESS_TOKEN_TTL, ID_TOKEN_TTL, REFRESH_ABSOLUTE, REFRESH_IDLE};
@@ -98,6 +100,7 @@ struct AppState {
     issuer: Arc<str>,
     discovery: Arc<(Bytes, HeaderValue)>,
     mail_timeout: Duration,
+    webauthn: Option<Arc<webauthn_rs::Webauthn>>,
 }
 
 impl FromRef<AppState> for Db {
@@ -124,6 +127,13 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::sign_out))
         .routes(routes!(account::account))
         .routes(routes!(account::withdraw))
+        .routes(routes!(passkeys::script))
+        .routes(routes!(passkeys::sign_in_options))
+        .routes(routes!(passkeys::sign_in))
+        .routes(routes!(passkeys::list, passkeys::register))
+        .routes(routes!(passkeys::register_options))
+        .routes(routes!(passkeys::remove))
+        .routes(routes!(passkeys::remove_form))
         .routes(routes!(grants::list))
         .routes(routes!(grants::revoke))
         .routes(routes!(oidc::authorize))
@@ -185,6 +195,7 @@ pub fn router(
         discovery: Arc::new((discovery.clone(), etag(&discovery))),
         issuer,
         mail_timeout: config.request_timeout / 2,
+        webauthn: passkeys::relying_party(&config.public_url).map(Arc::new),
     };
     let histogram = telemetry::duration_histogram();
     let (routes, _) = api().split_for_parts();

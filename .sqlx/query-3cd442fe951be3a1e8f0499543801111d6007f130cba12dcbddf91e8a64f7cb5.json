@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM webauthn_ceremonies\n             WHERE id = $1 AND kind = $2 AND account_id IS NOT DISTINCT FROM $3\n               AND expires_at > now()\n             RETURNING state::text AS \"state!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3cd442fe951be3a1e8f0499543801111d6007f130cba12dcbddf91e8a64f7cb5"
+}

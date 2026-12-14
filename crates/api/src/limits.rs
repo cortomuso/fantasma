@@ -29,7 +29,7 @@ type IpKey = IpAddr;
 enum Class {
     /// Each one sends an email.
     SignInEmail,
-    /// Opening and confirming sign-in links.
+    /// Opening and confirming sign-in links, and passkey sign-ins.
     SignIn,
     /// Authorization requests and consent.
     Authorize,
@@ -60,7 +60,7 @@ impl Class {
         }
         Some(match (method.as_str(), path) {
             ("POST", "/auth/email") => Self::SignInEmail,
-            (_, "/auth/email/verify") => Self::SignIn,
+            (_, "/auth/email/verify" | "/auth/passkey" | "/auth/passkey/options") => Self::SignIn,
             (_, "/oauth/authorize" | "/oauth/consent") => Self::Authorize,
             (_, "/oauth/token" | "/oauth/revoke" | "/oauth/introspect") => Self::Token,
             ("POST", "/oauth/register") => Self::Register,
@@ -301,6 +301,10 @@ mod tests {
         );
         assert_eq!(
             Class::of(&Method::GET, "/auth/email/verify"),
+            Some(Class::SignIn)
+        );
+        assert_eq!(
+            Class::of(&Method::POST, "/auth/passkey/options"),
             Some(Class::SignIn)
         );
         assert_eq!(

@@ -239,6 +239,267 @@
         }
       }
     },
+    "/account/passkeys": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The signed-in user's passkeys, oldest first.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Every passkey on the account; there are at most 20",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Passkeys"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Finishes adding a passkey: verifies the browser's answer and keeps the credential.",
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The passkey is on the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The challenge is unknown, used or expired, or the passkey did not verify",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Posted from another site, or the sign-in is more than 10 minutes old",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server cannot use passkeys",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The passkey is already registered, or the account holds 20",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is empty or longer than 100 characters",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/passkeys/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts adding a passkey to the signed-in account, which must have signed in recently.",
+        "operationId": "register_options",
+        "responses": {
+          "200": {
+            "description": "A challenge for `navigator.credentials.create`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Challenge"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Posted from another site, or the sign-in is more than 10 minutes old",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server cannot use passkeys",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/passkeys/remove": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The account page's remove button: what `DELETE /account/passkeys/{id}` does, for a form.",
+        "operationId": "remove_form",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "303": {
+            "description": "Removed, or there was none; back to /account"
+          },
+          "403": {
+            "description": "Posted from another site or without this browser's session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/passkeys/{id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Removes a passkey from the signed-in account; sessions it opened stay open.",
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The passkey to remove",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sent from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account holds no such passkey",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/email": {
       "post": {
         "tags": [
@@ -412,6 +673,126 @@
           },
           "503": {
             "description": "The sign-out could not be confirmed; retry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/passkey": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Finishes a passkey sign-in: verifies the browser's answer and opens a session.",
+        "operationId": "sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeySignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; the session cookie is set",
+            "headers": {
+              "set-cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The session"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The challenge is unknown, used or expired, or the passkey did not verify",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Posted from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server cannot use passkeys",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a place to return to",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/passkey/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts a sign-in with whichever passkey the browser offers; nobody is named up front.",
+        "operationId": "sign_in_options",
+        "responses": {
+          "200": {
+            "description": "A challenge for `navigator.credentials.get`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Challenge"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Posted from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server cannot use passkeys",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1005,6 +1386,25 @@
         }
       }
     },
+    "/passkeys.js": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "script",
+        "responses": {
+          "200": {
+            "description": "The script behind the passkey buttons on Fantasma's own pages",
+            "content": {
+              "text/javascript": {}
+            }
+          },
+          "304": {
+            "description": "The cached script is current"
+          }
+        }
+      }
+    },
     "/readyz": {
       "get": {
         "tags": [
@@ -1049,6 +1449,24 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "Challenge": {
+        "type": "object",
+        "required": [
+          "ceremony",
+          "options"
+        ],
+        "properties": {
+          "ceremony": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Send back with the browser's answer."
+          },
+          "options": {
+            "type": "object",
+            "description": "`{\"publicKey\": …}` for `navigator.credentials`, binary fields as unpadded base64url."
           }
         }
       },
@@ -1215,6 +1633,29 @@
           }
         }
       },
+      "NewPasskey": {
+        "type": "object",
+        "required": [
+          "ceremony",
+          "name",
+          "credential"
+        ],
+        "properties": {
+          "ceremony": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credential": {
+            "type": "object",
+            "description": "The `PublicKeyCredential` from `navigator.credentials.create`, binary fields as base64url."
+          },
+          "name": {
+            "type": "string",
+            "description": "What the user calls this passkey, to tell it apart from their others.",
+            "example": "Phone"
+          }
+        }
+      },
       "OAuthError": {
         "type": "object",
         "description": "RFC 6749 §5.2 error responses.",
@@ -1228,6 +1669,72 @@
           },
           "error_description": {
             "type": "string"
+          }
+        }
+      },
+      "PasskeySignIn": {
+        "type": "object",
+        "required": [
+          "ceremony",
+          "credential"
+        ],
+        "properties": {
+          "ceremony": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credential": {
+            "type": "object",
+            "description": "The `PublicKeyCredential` from `navigator.credentials.get`, binary fields as base64url."
+          },
+          "return_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to go after signing in: an authorization request starting with `/oauth/authorize?`,\nor `/account`."
+          }
+        }
+      },
+      "PasskeyView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Passkeys": {
+        "type": "object",
+        "required": [
+          "passkeys"
+        ],
+        "properties": {
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyView"
+            }
           }
         }
       },
@@ -1416,6 +1923,24 @@
           }
         }
       },
+      "RemoveForm": {
+        "type": "object",
+        "required": [
+          "id",
+          "token"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The passkey to remove."
+          },
+          "token": {
+            "type": "string",
+            "description": "The anti-forgery token the account page carried."
+          }
+        }
+      },
       "SignInRequest": {
         "type": "object",
         "required": [
@@ -1433,6 +1958,18 @@
               "null"
             ],
             "description": "Where to go after signing in: an authorization request starting with `/oauth/authorize?`,\nor `/account`."
+          }
+        }
+      },
+      "SignedIn": {
+        "type": "object",
+        "required": [
+          "redirect"
+        ],
+        "properties": {
+          "redirect": {
+            "type": "string",
+            "description": "Where the browser goes next."
           }
         }
       },

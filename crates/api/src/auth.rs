@@ -22,6 +22,9 @@ pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
 /// `__Host-` binds the cookie to this exact origin: Secure, no Domain, Path `/`.
 pub const SESSION_COOKIE: &str = "__Host-session";
 
+/// How recently the user must have signed in to change how they sign in, so a session left open
+/// on a shared computer, or a stolen cookie, cannot add a way back in.
+pub const RECENT_SIGN_IN: Duration = Duration::from_mins(10);
 pub const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 /// Where sign-in may hand the browser back to: an authorization request it interrupted,
 /// or the account page.
@@ -57,23 +60,28 @@ fn invalid_link() -> Problem {
         .with_detail("this sign-in link is invalid, used or expired")
 }
 
-fn is_return_to(path: &str) -> bool {
+pub fn is_return_to(path: &str) -> bool {
     path == ACCOUNT_PAGE
         || (path.starts_with(RETURN_PREFIX)
             && path.len() <= MAX_RETURN_LEN
             && !path.bytes().any(|byte| byte.is_ascii_control()))
 }
 
-/// The form that emails a sign-in link and comes back to `return_to` afterwards.
+/// The forms that sign in, by emailed link or by passkey, and come back to `return_to` afterwards.
+/// Serve it with [`page_with_passkeys`](crate::pages::page_with_passkeys).
 pub fn sign_in_form(heading: &str, return_to: &str) -> String {
     format!(
         "<h1>{}</h1>\n\
          <form method=\"post\" action=\"/auth/email\">\n\
          <label>Email <input type=\"email\" name=\"email\" autocomplete=\"email\" required></label>\n\
-         <input type=\"hidden\" name=\"return_to\" value=\"{}\">\n\
-         <button type=\"submit\">Email me a sign-in link</button>\n</form>",
+         <input type=\"hidden\" name=\"return_to\" value=\"{return_to}\">\n\
+         <button type=\"submit\">Email me a sign-in link</button>\n</form>\n\
+         <div data-passkey hidden>\n\
+         <p>Or use a passkey you added to your account.</p>\n\
+         <button type=\"button\" id=\"passkey-sign-in\" data-return-to=\"{return_to}\">Sign in with a passkey</button>\n\
+         <p id=\"passkey-status\" role=\"status\"></p>\n</div>",
         escape(heading),
-        escape(return_to)
+        return_to = escape(return_to)
     )
 }
 
@@ -300,12 +308,7 @@ pub async fn sign_in(
         .await
         .map_err(|error| unavailable(&error))?
         .ok_or_else(invalid_link)?;
-    let cookie = format!(
-        "{SESSION_COOKIE}={}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
-        session.encode(),
-        SESSION_TTL.as_secs()
-    );
-    let cookie = HeaderValue::from_str(&cookie).map_err(|error| unavailable(&error))?;
+    let cookie = session_cookie(&session)?;
     let destination = sign_in
         .return_to
         .filter(|path| is_return_to(path))
@@ -351,6 +354,21 @@ pub async fn sign_out(
         return Ok(([(header::SET_COOKIE, clear)], Redirect::to(ACCOUNT_PAGE)).into_response());
     }
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+}
+
+/// The `Set-Cookie` value that hands a new session to the browser.
+pub fn session_cookie(session: &Token) -> Result<HeaderValue, Problem> {
+    let cookie = format!(
+        "{SESSION_COOKIE}={}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
+        session.encode(),
+        SESSION_TTL.as_secs()
+    );
+    HeaderValue::from_str(&cookie).map_err(|error| unavailable(&error))
+}
+
+/// Whether `session` signed in within [`RECENT_SIGN_IN`].
+pub fn is_recent(session: &Session) -> bool {
+    session.age <= RECENT_SIGN_IN
 }
 
 /// The browser's session, if its cookie names a live one.

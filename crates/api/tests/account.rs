@@ -128,7 +128,8 @@ async fn the_page_lists_connected_apps_and_withdraws_them(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()[header::CONTENT_SECURITY_POLICY],
-        "default-src 'none'; form-action 'self'; frame-ancestors 'none'"
+        "default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; \
+         frame-ancestors 'none'"
     );
     let html = text(response).await;
     assert!(html.contains("&lt;b&gt;Fanta&lt;/b&gt; &amp; Co"), "{html}");
