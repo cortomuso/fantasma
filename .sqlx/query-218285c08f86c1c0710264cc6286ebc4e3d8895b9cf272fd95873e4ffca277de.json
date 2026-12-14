@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM magic_links WHERE token_hash IN (\n                         SELECT token_hash FROM magic_links WHERE expires_at <= now()\n                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "218285c08f86c1c0710264cc6286ebc4e3d8895b9cf272fd95873e4ffca277de"
+}

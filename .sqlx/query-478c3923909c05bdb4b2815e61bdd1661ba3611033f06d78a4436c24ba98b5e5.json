@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM refresh_tokens WHERE family_id IN (\n                         SELECT family_id FROM refresh_tokens WHERE expires_at <= now()\n                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "478c3923909c05bdb4b2815e61bdd1661ba3611033f06d78a4436c24ba98b5e5"
+}
