@@ -1,9 +1,10 @@
 use std::time::Duration;
 
-use sqlx::Postgres;
 use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
+use sqlx::{PgPool, Postgres};
 use time::OffsetDateTime;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::{Db, Error};
@@ -13,6 +14,12 @@ pub type TokenHash = [u8; 32];
 
 /// Most rows one sweep statement deletes.
 pub const SWEEP_BATCH: i64 = 1_000;
+
+/// How long sign-in and sign-out wait for the replica to catch up. They look again after
+/// `REPLICA_POLL`, doubling the gap up to `REPLICA_POLL_MAX`: at most about 15 looks per wait.
+pub const REPLICA_WAIT: Duration = Duration::from_secs(2);
+const REPLICA_POLL: Duration = Duration::from_millis(10);
+const REPLICA_POLL_MAX: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -139,40 +146,50 @@ impl Db {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        // Failing here would strand the user: the link is spent. They can sign in again instead.
+        if let Err(error) = self.await_replica(session, true).await {
+            tracing::warn!(%error, "sign-in not yet on the replica");
+        }
         Ok(Some(SignIn {
             account,
             return_to: link.return_to,
         }))
     }
 
-    /// The unexpired session behind a token. Reads the primary so a session works right after sign-in.
+    /// The unexpired session behind a token, read from the replica only. Sign-in and sign-out
+    /// wait for the replica, so a miss is final and an unknown token costs the primary nothing.
     pub async fn session(&self, session: &TokenHash) -> Result<Option<Session>, Error> {
-        let row = sqlx::query!(
-            "SELECT accounts.id, accounts.email, accounts.created_at,
-                    sessions.created_at AS authenticated_at,
-                    extract(epoch FROM now() - sessions.created_at)::float8 AS \"age!\"
-             FROM sessions JOIN accounts ON accounts.id = sessions.account_id
-             WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
-            &session[..],
-        )
-        .fetch_optional(self.write())
-        .await?;
-        Ok(row.map(|row| Session {
-            account: Account {
-                id: row.id,
-                email: row.email,
-                created_at: row.created_at,
-            },
-            authenticated_at: row.authenticated_at,
-            age: Duration::try_from_secs_f64(row.age).unwrap_or_default(),
-        }))
+        session_on(self.read(), session).await
     }
 
+    /// Ends a session and waits until the replica, which `session()` reads, stops accepting it.
+    /// Fails when the replica does not confirm, so a caller never reports a sign-out that a
+    /// lagging replica would still honour. Ending again is harmless, so the caller can retry.
     pub async fn end_session(&self, session: &TokenHash) -> Result<(), Error> {
         sqlx::query!("DELETE FROM sessions WHERE token_hash = $1", &session[..])
             .execute(self.write())
             .await?;
-        Ok(())
+        self.await_replica(session, false).await
+    }
+
+    /// Waits until the replica sees the session as live or ended, so the request after a sign-in
+    /// or sign-out sees it too. Fails on a replica error or after `REPLICA_WAIT`.
+    async fn await_replica(&self, session: &TokenHash, live: bool) -> Result<(), Error> {
+        let Some(replica) = &self.replica else {
+            return Ok(());
+        };
+        let deadline = Instant::now() + REPLICA_WAIT;
+        let mut poll = REPLICA_POLL;
+        loop {
+            if session_on(replica, session).await?.is_some() == live {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::ReplicaBehind);
+            }
+            tokio::time::sleep(poll.min(deadline.saturating_duration_since(Instant::now()))).await;
+            poll = (poll * 2).min(REPLICA_POLL_MAX);
+        }
     }
 
     pub async fn account(&self, id: Uuid) -> Result<Option<Account>, Error> {
@@ -243,4 +260,26 @@ impl Db {
         }
         Ok(swept)
     }
+}
+
+async fn session_on(pool: &PgPool, session: &TokenHash) -> Result<Option<Session>, Error> {
+    let row = sqlx::query!(
+        "SELECT accounts.id, accounts.email, accounts.created_at,
+                sessions.created_at AS authenticated_at,
+                extract(epoch FROM now() - sessions.created_at)::float8 AS \"age!\"
+         FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+         WHERE sessions.token_hash = $1 AND sessions.expires_at > now()",
+        &session[..],
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| Session {
+        account: Account {
+            id: row.id,
+            email: row.email,
+            created_at: row.created_at,
+        },
+        authenticated_at: row.authenticated_at,
+        age: Duration::try_from_secs_f64(row.age).unwrap_or_default(),
+    }))
 }

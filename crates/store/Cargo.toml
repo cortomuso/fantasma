@@ -11,6 +11,8 @@ publish.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 uuid.workspace = true
 
 [lints]
@@ -20,4 +22,3 @@ workspace = true
 time.workspace = true
 uuid.workspace = true
 sqlx.workspace = true
-tokio.workspace = true

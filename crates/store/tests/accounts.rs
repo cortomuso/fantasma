@@ -1,11 +1,14 @@
 use std::time::Duration;
 
-use fantasma_store::{Db, SWEEP_BATCH, TokenHash};
+use fantasma_store::{Db, Error, REPLICA_WAIT, SWEEP_BATCH, TokenHash};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 
 const TTL: Duration = Duration::from_mins(15);
 const COOLDOWN: Duration = Duration::from_mins(1);
 const SESSION_TTL: Duration = Duration::from_hours(24);
+/// How much longer than `REPLICA_WAIT` a replica wait may take before the test calls it hung.
+const SLACK: Duration = Duration::from_secs(5);
 
 fn hash(seed: u8) -> TokenHash {
     [seed; 32]
@@ -219,6 +222,145 @@ async fn ended_sessions_stop_working(pool: PgPool) {
     db.end_session(&hash(10))
         .await
         .expect("ending twice is fine");
+}
+
+/// A replica that has not caught up: the same database, but its tables are empty copies.
+async fn lagging_replica(pool: &PgPool) -> PgPool {
+    sqlx::raw_sql(
+        "CREATE SCHEMA lagging;
+         CREATE TABLE lagging.accounts (LIKE public.accounts);
+         CREATE TABLE lagging.sessions (LIKE public.sessions);",
+    )
+    .execute(pool)
+    .await
+    .expect("schema");
+    let options = (*pool.connect_options())
+        .clone()
+        .options([("search_path", "lagging")]);
+    PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("replica")
+}
+
+/// Copies the primary's accounts and sessions to the lagging replica.
+async fn replicate(pool: &PgPool) {
+    sqlx::raw_sql(
+        "DELETE FROM lagging.sessions;
+         DELETE FROM lagging.accounts;
+         INSERT INTO lagging.accounts SELECT * FROM public.accounts;
+         INSERT INTO lagging.sessions SELECT * FROM public.sessions;",
+    )
+    .execute(pool)
+    .await
+    .expect("replicate");
+}
+
+/// Replicates every 20 ms until aborted, like a replica that trails the primary by that much.
+fn replicate_continuously(pool: &PgPool) -> tokio::task::JoinHandle<()> {
+    let pool = pool.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            replicate(&pool).await;
+        }
+    })
+}
+
+/// Runs a write that waits for the replica, failing the test if the wait outlives its cap.
+async fn timed<T>(write: impl Future<Output = T>) -> (T, Duration) {
+    let start = tokio::time::Instant::now();
+    let output = tokio::time::timeout(REPLICA_WAIT + SLACK, write)
+        .await
+        .expect("the replica wait ends at its cap");
+    (output, start.elapsed())
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn sign_in_and_sign_out_wait_for_the_replica(pool: PgPool) {
+    let replica = lagging_replica(&pool).await;
+    let db = Db::with_replica(pool.clone(), replica);
+    db.ping().await.expect("both pools answer");
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    let replication = replicate_continuously(&pool);
+    let (signed_in, _) = timed(db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)).await;
+    let signed_in = signed_in.expect("sign in").expect("valid");
+    assert_eq!(
+        db.session(&hash(10))
+            .await
+            .expect("session")
+            .expect("on the replica right after sign-in")
+            .account,
+        signed_in.account
+    );
+
+    let (ended, _) = timed(db.end_session(&hash(10))).await;
+    ended.expect("end");
+    assert_eq!(
+        db.session(&hash(10)).await.expect("session"),
+        None,
+        "gone from the replica right after sign-out"
+    );
+    replication.abort();
+
+    pool.close().await;
+    assert_eq!(
+        db.session(&hash(11))
+            .await
+            .expect("never reaches the primary"),
+        None
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_failing_replica_fails_sign_out_but_not_sign_in(pool: PgPool) {
+    let replica = lagging_replica(&pool).await;
+    replica.close().await;
+    let db = Db::with_replica(pool.clone(), replica);
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
+        .await
+        .expect("signed in on the primary")
+        .expect("valid");
+    db.end_session(&hash(10))
+        .await
+        .expect_err("the replica cannot confirm the sign-out");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn sign_in_and_sign_out_stop_waiting_at_the_cap(pool: PgPool) {
+    let replica = lagging_replica(&pool).await;
+    let db = Db::with_replica(pool.clone(), replica);
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    let (signed_in, waited) =
+        timed(db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)).await;
+    signed_in.expect("sign in").expect("valid");
+    assert!(waited >= REPLICA_WAIT, "sign-in waited {waited:?}");
+    assert_eq!(db.session(&hash(10)).await.expect("session"), None);
+
+    replicate(&pool).await;
+    let (ended, waited) = timed(db.end_session(&hash(10))).await;
+    assert!(
+        matches!(ended, Err(Error::ReplicaBehind)),
+        "sign-out fails rather than report a revocation the replica ignores"
+    );
+    assert!(waited >= REPLICA_WAIT, "sign-out waited {waited:?}");
+    assert!(
+        db.session(&hash(10)).await.expect("session").is_some(),
+        "the replica never applied the sign-out"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

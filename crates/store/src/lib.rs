@@ -9,7 +9,7 @@ use std::time::Duration;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
-pub use accounts::{Account, SWEEP_BATCH, Session, SignIn, TokenHash};
+pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
 pub use grants::Grant;
 pub use oidc::{CodeGrant, RedeemedCode, RotationPolicy, StoredKey};
@@ -23,6 +23,9 @@ pub enum Error {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Migrate(#[from] MigrateError),
+    /// A write committed on the primary but the replica did not show it within `REPLICA_WAIT`.
+    #[error("the replica did not catch up")]
+    ReplicaBehind,
 }
 
 #[derive(Debug, Clone)]
@@ -36,7 +39,8 @@ pub struct Config {
 #[derive(Debug, Clone)]
 pub struct Db {
     write: PgPool,
-    read: PgPool,
+    /// A replica, which may lag the primary; without one, reads go to the primary.
+    replica: Option<PgPool>,
 }
 
 impl Db {
@@ -45,18 +49,26 @@ impl Db {
             .max_connections(config.max_connections)
             .acquire_timeout(config.acquire_timeout);
         let write = options.clone().connect(&config.write_url).await?;
-        let read = match &config.read_url {
-            Some(url) => options.connect(url).await?,
-            None => write.clone(),
+        let replica = match &config.read_url {
+            Some(url) => Some(options.connect(url).await?),
+            None => None,
         };
-        Ok(Self { write, read })
+        Ok(Self { write, replica })
     }
 
     #[must_use]
     pub fn from_pool(pool: PgPool) -> Self {
         Self {
-            write: pool.clone(),
-            read: pool,
+            write: pool,
+            replica: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_replica(write: PgPool, replica: PgPool) -> Self {
+        Self {
+            write,
+            replica: Some(replica),
         }
     }
 
@@ -67,7 +79,7 @@ impl Db {
 
     pub async fn ping(&self) -> Result<(), Error> {
         sqlx::query("SELECT 1").execute(&self.write).await?;
-        sqlx::query("SELECT 1").execute(&self.read).await?;
+        sqlx::query("SELECT 1").execute(self.read()).await?;
         Ok(())
     }
 
@@ -78,6 +90,6 @@ impl Db {
 
     #[must_use]
     pub fn read(&self) -> &PgPool {
-        &self.read
+        self.replica.as_ref().unwrap_or(&self.write)
     }
 }
