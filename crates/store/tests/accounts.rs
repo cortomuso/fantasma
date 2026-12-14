@@ -242,39 +242,75 @@ async fn lagging_replica(pool: &PgPool) -> PgPool {
         .expect("replica")
 }
 
+/// Copies the primary's accounts and sessions to the lagging replica after a delay.
+fn replicate_after(pool: &PgPool, delay: Duration) {
+    let pool = pool.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        sqlx::raw_sql(
+            "DELETE FROM lagging.sessions;
+             DELETE FROM lagging.accounts;
+             INSERT INTO lagging.accounts SELECT * FROM public.accounts;
+             INSERT INTO lagging.sessions SELECT * FROM public.sessions;",
+        )
+        .execute(&pool)
+        .await
+        .expect("replicate");
+    });
+}
+
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn sessions_read_the_replica_and_fall_back_to_the_primary(pool: PgPool) {
+async fn sign_in_and_sign_out_wait_for_the_replica(pool: PgPool) {
     let replica = lagging_replica(&pool).await;
-    let db = Db::with_replica(pool, replica.clone());
+    let db = Db::with_replica(pool.clone(), replica);
     db.ping().await.expect("both pools answer");
     db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
+    replicate_after(&pool, Duration::from_millis(50));
     let signed_in = db
         .sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
         .await
         .expect("sign in")
         .expect("valid");
-    let session = db.session(&hash(10)).await.expect("session");
     assert_eq!(
-        session.expect("found on the primary").account,
-        signed_in.account,
-        "right after sign-in"
+        db.session(&hash(10))
+            .await
+            .expect("session")
+            .expect("on the replica right after sign-in")
+            .account,
+        signed_in.account
     );
 
-    sqlx::raw_sql(
-        "INSERT INTO lagging.accounts SELECT * FROM public.accounts;
-         INSERT INTO lagging.sessions SELECT * FROM public.sessions;",
-    )
-    .execute(&replica)
-    .await
-    .expect("replicate");
+    replicate_after(&pool, Duration::from_millis(50));
     db.end_session(&hash(10)).await.expect("end");
-    assert!(
-        db.session(&hash(10)).await.expect("session").is_some(),
-        "the replica answers until it catches up"
+    assert_eq!(
+        db.session(&hash(10)).await.expect("session"),
+        None,
+        "gone from the replica right after sign-out"
     );
-    assert_eq!(db.session(&hash(11)).await.expect("session"), None);
+
+    pool.close().await;
+    assert_eq!(
+        db.session(&hash(11))
+            .await
+            .expect("never reaches the primary"),
+        None
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn sign_in_stops_waiting_for_a_replica_that_never_catches_up(pool: PgPool) {
+    let replica = lagging_replica(&pool).await;
+    let db = Db::with_replica(pool, replica);
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
+        .await
+        .expect("sign in")
+        .expect("valid");
+    assert_eq!(db.session(&hash(10)).await.expect("session"), None);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

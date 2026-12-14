@@ -4,6 +4,7 @@ use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
 use sqlx::{PgPool, Postgres};
 use time::OffsetDateTime;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::{Db, Error};
@@ -13,6 +14,10 @@ pub type TokenHash = [u8; 32];
 
 /// Most rows one sweep statement deletes.
 pub const SWEEP_BATCH: i64 = 1_000;
+
+/// How long sign-in and sign-out wait for the replica to catch up, and how often they look.
+const REPLICA_WAIT: Duration = Duration::from_secs(2);
+const REPLICA_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -139,27 +144,36 @@ impl Db {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.await_replica(session, true).await?;
         Ok(Some(SignIn {
             account,
             return_to: link.return_to,
         }))
     }
 
-    /// The unexpired session behind a token. Reads the replica, which answers nearly every
-    /// authenticated request, and the primary only on a miss, so a session works right after
-    /// sign-in. An ended session may keep working on the replica for as long as it lags.
+    /// The unexpired session behind a token, read from the replica only. Sign-in and sign-out
+    /// wait for the replica, so a miss is final and an unknown token costs the primary nothing.
     pub async fn session(&self, session: &TokenHash) -> Result<Option<Session>, Error> {
-        let found = session_on(self.read(), session).await?;
-        match &self.replica {
-            Some(_) if found.is_none() => session_on(self.write(), session).await,
-            _ => Ok(found),
-        }
+        session_on(self.read(), session).await
     }
 
     pub async fn end_session(&self, session: &TokenHash) -> Result<(), Error> {
         sqlx::query!("DELETE FROM sessions WHERE token_hash = $1", &session[..])
             .execute(self.write())
             .await?;
+        self.await_replica(session, false).await
+    }
+
+    /// Waits until the replica sees the session as live or ended, so the request after a sign-in
+    /// or sign-out sees it too. Gives up after `REPLICA_WAIT` rather than hold the request.
+    async fn await_replica(&self, session: &TokenHash, live: bool) -> Result<(), Error> {
+        let Some(replica) = &self.replica else {
+            return Ok(());
+        };
+        let deadline = Instant::now() + REPLICA_WAIT;
+        while session_on(replica, session).await?.is_some() != live && Instant::now() < deadline {
+            tokio::time::sleep(REPLICA_POLL).await;
+        }
         Ok(())
     }
 
