@@ -682,7 +682,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Shows a sign-in button. Mail scanners fetch links to inspect them, so only the POST signs in.",
+        "summary": "Shows a sign-in button. Mail scanners fetch links to inspect them, so only the POST signs in.\nThe page names the address, so someone handed another person's link sees whose it is\nbefore signing in to an account that is not theirs.",
         "operationId": "confirm_magic_link",
         "parameters": [
           {
@@ -703,7 +703,7 @@
             }
           },
           "400": {
-            "description": "The link is malformed",
+            "description": "The link is malformed, used or expired",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -776,6 +776,43 @@
           },
           "303": {
             "description": "Form posts: signed out, and the browser goes to /account"
+          },
+          "403": {
+            "description": "The form was posted from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The sign-out could not be confirmed; retry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout/all": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Ends every session of the signed-in account, on every device: what to do when a device is\nlost or a session may have leaked. Passkeys and connected apps stay.",
+        "operationId": "sign_out_everywhere",
+        "responses": {
+          "204": {
+            "description": "Every session of the account has ended; this browser's cookie is cleared"
+          },
+          "303": {
+            "description": "Form posts: signed out everywhere, and the browser goes to /account"
           },
           "403": {
             "description": "The form was posted from another site",

@@ -252,6 +252,8 @@ async fn request_magic_link(
 }
 
 /// Shows a sign-in button. Mail scanners fetch links to inspect them, so only the POST signs in.
+/// The page names the address, so someone handed another person's link sees whose it is
+/// before signing in to an account that is not theirs.
 #[utoipa::path(
     get,
     path = "/auth/email/verify",
@@ -259,20 +261,31 @@ async fn request_magic_link(
     params(MagicLink),
     responses(
         (status = 200, description = "A page that confirms the sign-in", content_type = "text/html"),
-        (status = 400, description = "The link is malformed", body = Problem, content_type = "application/problem+json")
+        (status = 400, description = "The link is malformed, used or expired", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn confirm_magic_link(
+    State(state): State<AppState>,
     query: Result<Query<MagicLink>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let token = query
         .ok()
         .and_then(|Query(link)| Token::parse(&link.token))
         .ok_or_else(invalid_link)?;
+    let email = state
+        .db
+        .magic_link_email(&token.hash())
+        .await
+        .map_err(|error| unavailable(&error))?
+        .ok_or_else(invalid_link)?;
     let form = format!(
-        "<form method=\"post\" action=\"/auth/email/verify\">\n\
+        "<h1>Sign in as {}</h1>\n\
+         <p>If this is not your address, close this page: someone may be trying to sign you in \
+         to their account.</p>\n\
+         <form method=\"post\" action=\"/auth/email/verify\">\n\
          <input type=\"hidden\" name=\"token\" value=\"{}\">\n\
          <button type=\"submit\">Sign in to Fantasma</button>\n</form>",
+        escape(&email),
         token.encode()
     );
     Ok(page(StatusCode::OK, "Sign in to Fantasma", &form))
@@ -348,11 +361,47 @@ pub async fn sign_out(
             .await
             .map_err(|error| unavailable(&error))?;
     }
-    let clear = cleared_session_cookie();
-    if is_form(&headers) {
-        return Ok(([(header::SET_COOKIE, clear)], Redirect::to(ACCOUNT_PAGE)).into_response());
+    Ok(signed_out(&headers))
+}
+
+/// Ends every session of the signed-in account, on every device: what to do when a device is
+/// lost or a session may have leaked. Passkeys and connected apps stay.
+#[utoipa::path(
+    post,
+    path = "/auth/logout/all",
+    tag = "auth",
+    responses(
+        (status = 204, description = "Every session of the account has ended; this browser's cookie is cleared"),
+        (status = 303, description = "Form posts: signed out everywhere, and the browser goes to /account"),
+        (status = 403, description = "The form was posted from another site", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The sign-out could not be confirmed; retry", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn sign_out_everywhere(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    if !same_origin(&state, &headers) {
+        return Err(Problem::new(StatusCode::FORBIDDEN).with_detail("cross-origin sign-out"));
     }
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+    if let (Some(current), Some(token)) =
+        (session(&state, &headers).await?, session_token(&headers))
+    {
+        state
+            .db
+            .end_all_sessions(current.account.id, &token.hash())
+            .await
+            .map_err(|error| unavailable(&error))?;
+    }
+    Ok(signed_out(&headers))
+}
+
+fn signed_out(headers: &HeaderMap) -> Response {
+    let clear = cleared_session_cookie();
+    if is_form(headers) {
+        return ([(header::SET_COOKIE, clear)], Redirect::to(ACCOUNT_PAGE)).into_response();
+    }
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response()
 }
 
 /// The `Set-Cookie` value that makes the browser forget its session.

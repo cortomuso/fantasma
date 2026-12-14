@@ -432,3 +432,57 @@ async fn stores_only_normalized_addresses(pool: PgPool) {
         .expect_err("the schema rejects mixed case");
     assert!(error.to_string().contains("check constraint"), "{error}");
 }
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_link_names_its_address_until_used(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    assert_eq!(
+        db.magic_link_email(&hash(1))
+            .await
+            .expect("read")
+            .as_deref(),
+        Some("mario@example.it")
+    );
+    db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
+        .await
+        .expect("sign in")
+        .expect("valid");
+    assert_eq!(db.magic_link_email(&hash(1)).await.expect("read"), None);
+    db.issue_magic_link(&hash(2), "luigi@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    age(&db, TTL).await;
+    assert_eq!(db.magic_link_email(&hash(2)).await.expect("read"), None);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn ending_all_sessions_spares_other_accounts(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let mut accounts = Vec::new();
+    for (seed, email) in [
+        (1, "mario@example.it"),
+        (2, "mario@example.it"),
+        (3, "luigi@example.it"),
+    ] {
+        db.issue_magic_link(&hash(seed), email, None, TTL, Duration::ZERO)
+            .await
+            .expect("issue");
+        accounts.push(
+            db.sign_in_with_magic_link(&hash(seed), &hash(seed + 10), SESSION_TTL)
+                .await
+                .expect("sign in")
+                .expect("valid")
+                .account
+                .id,
+        );
+    }
+    db.end_all_sessions(accounts[0], &hash(11))
+        .await
+        .expect("end");
+    assert_eq!(db.session(&hash(11)).await.expect("session"), None);
+    assert_eq!(db.session(&hash(12)).await.expect("session"), None);
+    assert!(db.session(&hash(13)).await.expect("session").is_some());
+}

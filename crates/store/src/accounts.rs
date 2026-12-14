@@ -94,6 +94,30 @@ impl Db {
         Ok(())
     }
 
+    /// The address an unexpired sign-in link signs in to, without consuming it. Reads the primary,
+    /// where a link sent a moment ago already is.
+    pub async fn magic_link_email(&self, link: &TokenHash) -> Result<Option<String>, Error> {
+        Ok(sqlx::query_scalar!(
+            "SELECT email FROM magic_links WHERE token_hash = $1 AND expires_at > now()",
+            &link[..],
+        )
+        .fetch_optional(self.write())
+        .await?)
+    }
+
+    /// Ends every session of an account, the caller's own `session` among them, and waits for the
+    /// replica to drop it; the others went in the same commit. Fails like [`Db::end_session`].
+    pub async fn end_all_sessions(
+        &self,
+        account_id: Uuid,
+        session: &TokenHash,
+    ) -> Result<(), Error> {
+        sqlx::query!("DELETE FROM sessions WHERE account_id = $1", account_id)
+            .execute(self.write())
+            .await?;
+        self.await_replica(session, false).await
+    }
+
     /// Consumes an unexpired sign-in link, creating its account on first use, and opens a session.
     /// Returns `None` when the link is unknown, used or expired.
     pub async fn sign_in_with_magic_link(
