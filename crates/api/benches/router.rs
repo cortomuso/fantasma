@@ -1,17 +1,16 @@
-use std::sync::Arc;
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use divan::Bencher;
-use fantasma_api::{Config, Keys, Limits, router};
-use fantasma_auth::Unconfigured;
 use fantasma_store::Db;
 use sqlx::postgres::PgPoolOptions;
 use tokio::runtime::Runtime;
 use tower::ServiceExt;
-use url::Url;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -37,15 +36,9 @@ impl App {
                 .connect_lazy("postgres://bench@127.0.0.1:1/bench")
                 .expect("lazy pool")
         };
-        let router = router(
+        let router = common::app(
             Db::from_pool(pool),
-            Arc::new(Unconfigured),
-            Keys::default(),
-            Limits::default(),
-            &Config {
-                request_timeout: Duration::from_secs(10),
-                public_url: Url::parse("http://localhost:8080").expect("url"),
-            },
+            &common::config(Duration::from_secs(10)),
         );
         Self { runtime, router }
     }

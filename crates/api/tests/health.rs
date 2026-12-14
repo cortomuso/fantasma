@@ -1,33 +1,14 @@
-use std::sync::Arc;
+mod common;
+
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use fantasma_api::{Config, Keys, Limits, router};
-use fantasma_auth::Unconfigured;
+use common::{app, config};
 use fantasma_store::Db;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
-use url::Url;
-
-fn config(request_timeout: Duration) -> Config {
-    Config {
-        request_timeout,
-        public_url: Url::parse("http://localhost:8080").expect("url"),
-    }
-}
-
-fn app(db: Db, config: &Config) -> Router {
-    router(
-        db,
-        Arc::new(Unconfigured),
-        Keys::default(),
-        Limits::default(),
-        config,
-    )
-}
 
 async fn get(db: Db, path: &str) -> axum::response::Response {
     app(db, &config(Duration::from_secs(5)))

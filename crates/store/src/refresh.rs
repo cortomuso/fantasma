@@ -142,6 +142,10 @@ impl Db {
     }
 
     /// Ends a client's refresh token family. Returns whether there was one to end.
+    ///
+    /// Any token of the family will do, stale or current, as the secret is never checked: a stale
+    /// token presented to [`Db::rotate_refresh_token`] ends the family through replay detection
+    /// anyway, so requiring the current secret here would protect nothing.
     pub async fn revoke_refresh_family(
         &self,
         family_id: Uuid,

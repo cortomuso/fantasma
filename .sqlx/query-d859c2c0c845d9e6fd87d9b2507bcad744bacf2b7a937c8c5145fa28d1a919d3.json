@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM sessions WHERE token_hash IN (\n                         SELECT token_hash FROM sessions WHERE expires_at <= now()\n                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d859c2c0c845d9e6fd87d9b2507bcad744bacf2b7a937c8c5145fa28d1a919d3"
+}

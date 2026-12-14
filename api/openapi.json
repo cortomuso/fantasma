@@ -742,7 +742,7 @@
         "tags": [
           "oidc"
         ],
-        "summary": "RFC 7009. Revoking a refresh token ends its whole family. Access tokens are self-contained\nand live 15 minutes, so they cannot be revoked; the response says so.",
+        "summary": "RFC 7009. Revoking a refresh token ends its whole family, even when the token is a stale\ngeneration: holding one means the family leaked, as with replay detection on refresh. Access\ntokens are self-contained and live 15 minutes, so they cannot be revoked; the response says so.",
         "operationId": "revoke",
         "requestBody": {
           "content": {

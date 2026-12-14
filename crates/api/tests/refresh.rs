@@ -478,6 +478,36 @@ async fn revoking_a_refresh_token_ends_its_family(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn revoking_a_stale_refresh_token_ends_the_live_family(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let first = offline_tokens(&app, &client, None).await;
+    let second = json(
+        app.send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&first)),
+        ))
+        .await,
+    )
+    .await;
+
+    let response = app
+        .send(form(
+            "/oauth/revoke",
+            &format!("token={}&client_id={}", refresh_token(&first), client.id),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let current = app
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&second)),
+        ))
+        .await;
+    assert_oauth_error(current, StatusCode::BAD_REQUEST, "invalid_grant").await;
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn access_tokens_cannot_be_revoked(pool: PgPool) {
     let app = App::new(pool).await;
     let client = app.public_client().await;

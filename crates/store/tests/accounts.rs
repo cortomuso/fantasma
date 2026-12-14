@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use fantasma_store::{Db, TokenHash};
+use fantasma_store::{Db, SWEEP_BATCH, TokenHash};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -71,6 +71,9 @@ async fn later_sign_ins_reuse_the_account(pool: PgPool) {
         .sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
         .await
         .expect("sign in");
+    let tuple =
+        || sqlx::query_scalar::<_, String>("SELECT xmin::text FROM accounts").fetch_one(db.write());
+    let written = tuple().await.expect("xmin");
     age(&db, COOLDOWN).await;
     db.issue_magic_link(&hash(2), "mario@example.it", None, TTL, COOLDOWN)
         .await
@@ -82,6 +85,11 @@ async fn later_sign_ins_reuse_the_account(pool: PgPool) {
     assert_eq!(
         first.expect("first").account,
         second.expect("second").account
+    );
+    assert_eq!(
+        tuple().await.expect("xmin"),
+        written,
+        "signing in again leaves the account row alone"
     );
 }
 
@@ -299,6 +307,34 @@ async fn sweeps_only_what_expired(pool: PgPool) {
             .expect("sign in")
             .is_some()
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn sweeps_a_backlog_in_batches(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
+        .await
+        .expect("issue");
+    db.sign_in_with_magic_link(&hash(1), &hash(10), SESSION_TTL)
+        .await
+        .expect("sign in")
+        .expect("valid");
+    let backlog = SWEEP_BATCH * 2 + 1;
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, account_id, expires_at)
+         SELECT sha256(n::text::bytea), account_id, now() - interval '1 second'
+         FROM generate_series(1, $1) AS n, (SELECT account_id FROM sessions) AS signed_in",
+    )
+    .bind(backlog)
+    .execute(db.write())
+    .await
+    .expect("backlog");
+
+    assert_eq!(
+        db.sweep_expired().await.expect("sweep"),
+        backlog.unsigned_abs()
+    );
+    assert!(db.session(&hash(10)).await.expect("session").is_some());
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

@@ -117,6 +117,19 @@ impl Db {
         .await?)
     }
 
+    /// Whether [`Db::rotate_signing_key`] would store a successor now: lets callers skip minting
+    /// one, which is costly, on every tick but the one in 30 days that needs it.
+    pub async fn rotation_due(&self, policy: RotationPolicy) -> Result<bool, Error> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT NOT (coalesce(bool_or(created_at > now() - make_interval(secs => $1)), false)
+                       AND count(*) FILTER (WHERE retires_at IS NULL OR retires_at > now()) > 0) AS "due!"
+               FROM signing_keys"#,
+            policy.rotate_after.as_secs_f64(),
+        )
+        .fetch_one(self.write())
+        .await?)
+    }
+
     /// Stores `kid` as the next signing key when the newest key is older than `policy.rotate_after`
     /// or none is published, and schedules its predecessors' retirement. Returns whether it was stored.
     /// Concurrent callers serialize on an advisory lock, so only one successor is ever minted.
