@@ -7,8 +7,10 @@ use clap::{Args, Parser, Subcommand};
 use fantasma_api::{Keys, Limits};
 use fantasma_auth::redirect::{self, ApplicationType};
 use fantasma_auth::{Kek, Mailer, SmtpMailer, Token, Unconfigured};
+use fantasma_registry::{Endpoint, SeasonName, Sparql, wikidata};
 use fantasma_store::Db;
 use telemetry::LogFormat;
+use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use url::Url;
 
@@ -116,6 +118,11 @@ enum Command {
     },
     Migrate,
     Openapi,
+    /// Imports the football registry from an openly licensed source.
+    Import {
+        #[command(subcommand)]
+        source: ImportSource,
+    },
     /// Registers an application allowed to sign users in.
     CreateClient {
         #[arg(long)]
@@ -129,6 +136,16 @@ enum Command {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum ImportSource {
+    /// Serie A competition, season, clubs and players from Wikidata (CC0).
+    Wikidata {
+        /// The season, like `2026-27`.
+        #[arg(long)]
+        season: SeasonName,
+    },
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     #[expect(deprecated, reason = "ring has no post-quantum key exchange, #67")]
@@ -139,6 +156,12 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate => {
             let _telemetry = telemetry::init(cli.log_format)?;
             cli.database.connect().await?.migrate().await?;
+        }
+        Command::Import {
+            source: ImportSource::Wikidata { season },
+        } => {
+            let _telemetry = telemetry::init(cli.log_format)?;
+            import_wikidata(&cli.database.connect().await?, season).await?;
         }
         Command::CreateClient {
             name,
@@ -215,6 +238,30 @@ async fn main() -> anyhow::Result<()> {
             .await?;
         }
     }
+    Ok(())
+}
+
+async fn import_wikidata(db: &Db, season: SeasonName) -> anyhow::Result<()> {
+    let sparql = Sparql::new(Endpoint::wikidata())?;
+    let today = OffsetDateTime::now_utc().date();
+    let imported = wikidata::import_season(db, &sparql, season, today).await?;
+    let saved = imported.saved;
+    tracing::info!(
+        %season,
+        competition.changed = saved.competition.changed,
+        season.changed = saved.season.changed,
+        clubs.changed = saved.clubs.changed,
+        clubs.unchanged = saved.clubs.unchanged,
+        season_clubs.changed = saved.season_clubs.changed,
+        season_clubs.unchanged = saved.season_clubs.unchanged,
+        season_clubs.removed = saved.season_clubs_removed,
+        players.changed = saved.players.changed,
+        players.unchanged = saved.players.unchanged,
+        players.dropped_by_provenance = imported.players_dropped,
+        players.unnamed = imported.players_unnamed,
+        statements.dropped_by_provenance = ?imported.dropped,
+        "imported Serie A from Wikidata"
+    );
     Ok(())
 }
 

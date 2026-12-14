@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH upserted AS (\n               INSERT INTO seasons (source, source_id, competition_id, name, starts_on, ends_on,\n                                    licence)\n               VALUES ($1, $2, $3, $4, $5, $6, $7)\n               ON CONFLICT (source, source_id) DO UPDATE\n               SET competition_id = EXCLUDED.competition_id, name = EXCLUDED.name,\n                   starts_on = EXCLUDED.starts_on, ends_on = EXCLUDED.ends_on,\n                   licence = EXCLUDED.licence, updated_at = now()\n               WHERE (seasons.competition_id, seasons.name, seasons.starts_on, seasons.ends_on,\n                      seasons.licence)\n                     IS DISTINCT FROM (EXCLUDED.competition_id, EXCLUDED.name, EXCLUDED.starts_on,\n                                       EXCLUDED.ends_on, EXCLUDED.licence)\n               RETURNING id\n           )\n           SELECT id AS \"id!\", true AS \"changed!\" FROM upserted\n           UNION ALL\n           SELECT id, false FROM seasons\n           WHERE source = $1 AND source_id = $2 AND NOT EXISTS (SELECT FROM upserted)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "changed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball"
+              ]
+            }
+          }
+        },
+        "Text",
+        "Uuid",
+        "Text",
+        "Date",
+        "Date",
+        {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "336df2961d691144dd4a19cbce52db8441671d2f525d1b33bb309e6a7be5d83a"
+}

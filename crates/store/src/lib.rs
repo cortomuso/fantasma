@@ -19,7 +19,10 @@ pub use grants::Grant;
 pub use oidc::{CodeGrant, RedeemedCode, Redemption, RotationPolicy, StoredKey};
 pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
-pub use registry::{Licence, Position, Source};
+pub use registry::{
+    Club, Competition, Licence, Player, Position, SavedSeason, Season, SeasonImport, Source,
+    Written,
+};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 

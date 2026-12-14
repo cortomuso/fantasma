@@ -1,0 +1,57 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO players (source, source_id, name, date_of_birth, position, licence)\n         SELECT $1, source_id, name, date_of_birth, position, $2\n         FROM UNNEST($3::text[], $4::text[], $5::date[], $6::player_position[])\n              AS input (source_id, name, date_of_birth, position)\n         ON CONFLICT (source, source_id) DO UPDATE\n         SET name = EXCLUDED.name, date_of_birth = EXCLUDED.date_of_birth,\n             position = EXCLUDED.position, licence = EXCLUDED.licence, updated_at = now()\n         WHERE (players.name, players.date_of_birth, players.position, players.licence)\n               IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.date_of_birth, EXCLUDED.position,\n                                 EXCLUDED.licence)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0"
+              ]
+            }
+          }
+        },
+        "TextArray",
+        "TextArray",
+        "DateArray",
+        {
+          "Custom": {
+            "name": "player_position[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "player_position",
+                  "kind": {
+                    "Enum": [
+                      "goalkeeper",
+                      "defender",
+                      "midfielder",
+                      "forward"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb5cd72f3112a3f690bac22392755579c35e97f78ae8ce8e93edf06f233e8b09"
+}
