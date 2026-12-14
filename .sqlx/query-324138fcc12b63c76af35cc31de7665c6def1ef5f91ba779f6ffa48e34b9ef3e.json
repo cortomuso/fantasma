@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO webauthn_ceremonies (kind, account_id, state, expires_at)\n             VALUES ($1, $2, $3::text::jsonb, now() + make_interval(secs => $4))\n             RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "webauthn_ceremonies",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "324138fcc12b63c76af35cc31de7665c6def1ef5f91ba779f6ffa48e34b9ef3e"
+}

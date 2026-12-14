@@ -18,7 +18,7 @@ use crate::auth::{
     MAX_RETURN_LEN, form_token, same_origin, same_token, session, session_token, sign_in_form,
     unavailable,
 };
-use crate::pages::{escape, page};
+use crate::pages::{escape, page, page_with_passkeys};
 use crate::tokens::{AccessClaims, verify_access_token};
 use crate::{AppState, Problem, cached, scopes};
 
@@ -182,7 +182,7 @@ fn resume_after_sign_in(raw: &str, current: Option<&Session>) -> String {
 
 fn login_page(client: &Client, return_to: &str) -> Response {
     let heading = format!("Sign in to continue to {}", client.name);
-    page(
+    page_with_passkeys(
         StatusCode::OK,
         "Sign in to Fantasma",
         &sign_in_form(&heading, return_to),

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
-use sqlx::{PgPool, Postgres};
+use sqlx::{PgConnection, PgPool, Postgres};
 use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -136,20 +136,9 @@ impl Db {
                 .await?
             }
         };
-        sqlx::query!(
-            "INSERT INTO sessions (token_hash, account_id, expires_at)
-             VALUES ($1, $2, now() + make_interval(secs => $3))",
-            &session[..],
-            account.id,
-            session_ttl.as_secs_f64(),
-        )
-        .execute(&mut *tx)
-        .await?;
+        open_session(&mut tx, account.id, session, session_ttl).await?;
         tx.commit().await?;
-        // Failing here would strand the user: the link is spent. They can sign in again instead.
-        if let Err(error) = self.await_replica(session, true).await {
-            tracing::warn!(%error, "sign-in not yet on the replica");
-        }
+        self.await_sign_in(session).await;
         Ok(Some(SignIn {
             account,
             return_to: link.return_to,
@@ -170,6 +159,14 @@ impl Db {
             .execute(self.write())
             .await?;
         self.await_replica(session, false).await
+    }
+
+    /// Failing after a sign-in commits would strand the user: what they signed in with is spent.
+    /// They can sign in again instead.
+    pub(crate) async fn await_sign_in(&self, session: &TokenHash) {
+        if let Err(error) = self.await_replica(session, true).await {
+            tracing::warn!(%error, "sign-in not yet on the replica");
+        }
     }
 
     /// Waits until the replica sees the session as live or ended, so the request after a sign-in
@@ -202,11 +199,12 @@ impl Db {
         .await?)
     }
 
-    /// Deletes expired links, sessions, authorization codes and refresh tokens, and retired signing keys;
+    /// Deletes expired links, sessions, passkey ceremonies, authorization codes and refresh tokens,
+    /// and retired signing keys;
     /// returns how many rows went. Each statement deletes at most [`SWEEP_BATCH`] rows, so a backlog
     /// never holds its locks or writes its WAL in one burst, and concurrent sweeps skip each other's rows.
     pub async fn sweep_expired(&self) -> Result<u64, Error> {
-        let statements: [fn() -> Query<'static, Postgres, PgArguments>; 5] = [
+        let statements: [fn() -> Query<'static, Postgres, PgArguments>; 6] = [
             || {
                 sqlx::query!(
                     "DELETE FROM magic_links WHERE token_hash IN (
@@ -241,6 +239,14 @@ impl Db {
             },
             || {
                 sqlx::query!(
+                    "DELETE FROM webauthn_ceremonies WHERE id IN (
+                         SELECT id FROM webauthn_ceremonies WHERE expires_at <= now()
+                         LIMIT $1 FOR UPDATE SKIP LOCKED)",
+                    SWEEP_BATCH,
+                )
+            },
+            || {
+                sqlx::query!(
                     "DELETE FROM refresh_tokens WHERE family_id IN (
                          SELECT family_id FROM refresh_tokens WHERE expires_at <= now()
                          LIMIT $1 FOR UPDATE SKIP LOCKED)",
@@ -260,6 +266,24 @@ impl Db {
         }
         Ok(swept)
     }
+}
+
+pub(crate) async fn open_session(
+    tx: &mut PgConnection,
+    account_id: Uuid,
+    session: &TokenHash,
+    ttl: Duration,
+) -> Result<(), Error> {
+    sqlx::query!(
+        "INSERT INTO sessions (token_hash, account_id, expires_at)
+         VALUES ($1, $2, now() + make_interval(secs => $3))",
+        &session[..],
+        account_id,
+        ttl.as_secs_f64(),
+    )
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 async fn session_on(pool: &PgPool, session: &TokenHash) -> Result<Option<Session>, Error> {

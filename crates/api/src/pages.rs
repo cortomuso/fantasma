@@ -23,6 +23,28 @@ pub fn escape(text: &str) -> String {
 /// and no `Referer` to other sites so tokens in its URL stay put. Not `no-referrer`:
 /// under it browsers send `Origin: null` with the page's own form posts.
 pub fn page(status: StatusCode, title: &str, body: &str) -> Response {
+    render(
+        status,
+        title,
+        body,
+        "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+    )
+}
+
+/// A [`page`] that also runs [`PASSKEYS_SCRIPT`], our own and nothing else, which may call back
+/// to this origin only. Without the script, or without `WebAuthn`, the page works as a bare one.
+pub fn page_with_passkeys(status: StatusCode, title: &str, body: &str) -> Response {
+    let body = format!("{body}\n<script src=\"{PASSKEYS_PATH}\" defer></script>");
+    render(
+        status,
+        title,
+        &body,
+        "default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; \
+         frame-ancestors 'none'",
+    )
+}
+
+fn render(status: StatusCode, title: &str, body: &str, policy: &'static str) -> Response {
     let mut html = String::from(
         "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
@@ -38,15 +60,17 @@ pub fn page(status: StatusCode, title: &str, body: &str) -> Response {
             ),
             (
                 header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(
-                    "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
-                ),
+                HeaderValue::from_static(policy),
             ),
         ],
         Html(html),
     )
         .into_response()
 }
+
+pub const PASSKEYS_PATH: &str = "/passkeys.js";
+/// Drives the browser's `WebAuthn` API for the sign-in and account pages.
+pub const PASSKEYS_SCRIPT: &str = include_str!("passkeys.js");
 
 #[cfg(test)]
 mod tests {

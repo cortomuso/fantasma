@@ -2,6 +2,7 @@ mod accounts;
 mod clients;
 mod grants;
 mod oidc;
+mod passkeys;
 mod refresh;
 
 use std::time::Duration;
@@ -13,6 +14,7 @@ pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHas
 pub use clients::{Client, ClientMetadata};
 pub use grants::Grant;
 pub use oidc::{CodeGrant, RedeemedCode, RotationPolicy, StoredKey};
+pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();

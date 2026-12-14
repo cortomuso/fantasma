@@ -31,8 +31,10 @@ url.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
+webauthn-rs.workspace = true
 
 [dev-dependencies]
+ring.workspace = true
 divan.workspace = true
 mimalloc.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }

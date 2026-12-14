@@ -5,18 +5,19 @@ use axum::extract::{Form, Json, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::Token;
-use fantasma_store::{Account, Grant, Session};
+use fantasma_store::{Account, Grant, Passkey, Session};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::{
-    ACCOUNT_PAGE, NO_STORE, form_token, same_origin, same_token, session, session_token,
+    ACCOUNT_PAGE, NO_STORE, form_token, is_recent, same_origin, same_token, session, session_token,
     sign_in_form, unavailable,
 };
 use crate::grants::PAGE;
-use crate::pages::{escape, page};
+use crate::pages::{escape, page_with_passkeys};
+use crate::passkeys::remove_token;
 use crate::{AppState, Problem, scopes};
 
 /// What a withdraw button acts on; its token is bound to this and the client.
@@ -91,29 +92,79 @@ pub async fn account(
             .into_response());
     }
     let (Some(session), Some(token)) = (current, session_token(&headers)) else {
-        return Ok(page(
+        return Ok(page_with_passkeys(
             StatusCode::OK,
             "Sign in to Fantasma",
             &sign_in_form("Sign in to Fantasma", ACCOUNT_PAGE),
         ));
     };
+    let passkeys = state
+        .db
+        .passkeys(session.account.id)
+        .await
+        .map_err(|error| unavailable(&error))?;
     let grants = state
         .db
         .grants(session.account.id, query.after, PAGE)
         .await
         .map_err(|error| unavailable(&error))?;
-    Ok(account_page(&session, &token, &grants))
+    Ok(account_page(&session, &token, &passkeys, &grants))
 }
 
-fn account_page(session: &Session, token: &Token, grants: &[Grant]) -> Response {
+fn account_page(
+    session: &Session,
+    token: &Token,
+    passkeys: &[Passkey],
+    grants: &[Grant],
+) -> Response {
     let mut body = format!(
         "<h1>Your Fantasma account</h1>\n\
          <p>Signed in as {}.</p>\n\
          <form method=\"post\" action=\"/auth/logout\">\n\
          <button type=\"submit\">Sign out</button>\n</form>\n\
-         <h2>Connected apps</h2>\n",
+         <h2>Passkeys</h2>\n\
+         <p>Sign in with your fingerprint, face or screen lock instead of an emailed link.</p>\n",
         escape(&session.account.email)
     );
+    if passkeys.is_empty() {
+        body.push_str("<p>You have no passkeys yet.</p>\n");
+    } else {
+        body.push_str("<ul>\n");
+        for passkey in passkeys {
+            let used = passkey.last_used_at.map_or_else(
+                || "never used".to_owned(),
+                |at| format!("last used {}", at.date()),
+            );
+            let _ = write!(
+                body,
+                "<li>\n<h3>{name}</h3>\n<p>Added {added}, {used}.</p>\n\
+                 <form method=\"post\" action=\"/account/passkeys/remove\">\n\
+                 <input type=\"hidden\" name=\"id\" value=\"{id}\">\n\
+                 <input type=\"hidden\" name=\"token\" value=\"{token}\">\n\
+                 <button type=\"submit\">Remove</button>\n</form>\n</li>\n",
+                name = escape(&passkey.name),
+                added = passkey.created_at.date(),
+                id = passkey.id,
+                token = remove_token(token, passkey.id),
+            );
+        }
+        body.push_str("</ul>\n");
+    }
+    if is_recent(session) {
+        body.push_str(
+            "<div data-passkey hidden>\n\
+             <form id=\"passkey-add\">\n\
+             <label>Name <input name=\"name\" maxlength=\"100\" required value=\"Passkey\"></label>\n\
+             <button type=\"submit\">Add a passkey</button>\n</form>\n\
+             <p id=\"passkey-status\" role=\"status\"></p>\n</div>\n",
+        );
+    } else {
+        body.push_str(
+            "<p>To add a passkey, sign out and sign in again: \
+             it needs a sign-in from the last 10 minutes.</p>\n",
+        );
+    }
+    body.push_str("<h2>Connected apps</h2>\n");
     if grants.is_empty() {
         body.push_str("<p>No application can use your account.</p>\n");
     } else {
@@ -150,7 +201,7 @@ fn account_page(session: &Session, token: &Token, grants: &[Grant]) -> Response 
             last.client_id
         );
     }
-    page(StatusCode::OK, "Your Fantasma account", &body)
+    page_with_passkeys(StatusCode::OK, "Your Fantasma account", &body)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
