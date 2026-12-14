@@ -15,9 +15,11 @@ pub type TokenHash = [u8; 32];
 /// Most rows one sweep statement deletes.
 pub const SWEEP_BATCH: i64 = 1_000;
 
-/// How long sign-in and sign-out wait for the replica to catch up, and how often they look.
+/// How long sign-in and sign-out wait for the replica to catch up. They look again after
+/// `REPLICA_POLL`, doubling the gap up to `REPLICA_POLL_MAX`: at most about 15 looks per wait.
 const REPLICA_WAIT: Duration = Duration::from_secs(2);
 const REPLICA_POLL: Duration = Duration::from_millis(10);
+const REPLICA_POLL_MAX: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -166,17 +168,30 @@ impl Db {
     }
 
     /// Waits until the replica sees the session as live or ended, so the request after a sign-in
-    /// or sign-out sees it too. The write has already committed, so a replica error ends the wait
-    /// like `REPLICA_WAIT` does rather than fail it.
+    /// or sign-out sees it too. The write has already committed, so a replica error or
+    /// `REPLICA_WAIT` ends the wait with a warning rather than fail it.
     async fn await_replica(&self, session: &TokenHash, live: bool) {
         let Some(replica) = &self.replica else {
             return;
         };
+        let write = if live { "sign-in" } else { "sign-out" };
         let deadline = Instant::now() + REPLICA_WAIT;
-        while Instant::now() < deadline
-            && matches!(session_on(replica, session).await, Ok(found) if found.is_some() != live)
-        {
-            tokio::time::sleep(REPLICA_POLL).await;
+        let mut poll = REPLICA_POLL;
+        loop {
+            match session_on(replica, session).await {
+                Ok(found) if found.is_some() == live => return,
+                Ok(_) if Instant::now() >= deadline => {
+                    tracing::warn!(write, wait = ?REPLICA_WAIT, "replica did not catch up");
+                    return;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(write, %error, "replica unavailable");
+                    return;
+                }
+            }
+            tokio::time::sleep(poll.min(deadline.saturating_duration_since(Instant::now()))).await;
+            poll = (poll * 2).min(REPLICA_POLL_MAX);
         }
     }
 

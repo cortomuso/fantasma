@@ -322,9 +322,9 @@ async fn a_failing_replica_does_not_fail_sign_in_or_sign_out(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn sign_in_stops_waiting_for_a_replica_that_never_catches_up(pool: PgPool) {
+async fn sign_in_and_sign_out_stop_waiting_for_a_replica_that_never_catches_up(pool: PgPool) {
     let replica = lagging_replica(&pool).await;
-    let db = Db::with_replica(pool, replica);
+    let db = Db::with_replica(pool.clone(), replica);
     db.issue_magic_link(&hash(1), "mario@example.it", None, TTL, COOLDOWN)
         .await
         .expect("issue");
@@ -333,6 +333,16 @@ async fn sign_in_stops_waiting_for_a_replica_that_never_catches_up(pool: PgPool)
         .expect("sign in")
         .expect("valid");
     assert_eq!(db.session(&hash(10)).await.expect("session"), None);
+
+    replicate_after(&pool, Duration::ZERO);
+    while db.session(&hash(10)).await.expect("session").is_none() {
+        tokio::task::yield_now().await;
+    }
+    db.end_session(&hash(10)).await.expect("end");
+    assert!(
+        db.session(&hash(10)).await.expect("session").is_some(),
+        "the replica still has it"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
