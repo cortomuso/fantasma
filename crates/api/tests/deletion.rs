@@ -1,0 +1,289 @@
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use common::{
+    App, ORIGIN, VERIFIER, assert_problem, authorize, authorize_uri, field, form, json, location,
+    query, text, token_request,
+};
+use fantasma_api::{RECENT_SIGN_IN, SESSION_COOKIE};
+use fantasma_store::Client;
+use sqlx::PgPool;
+
+const OFFLINE: &str = "scope=openid%20email%20offline_access";
+
+/// Signs `cookie`'s user in to `client` with `offline_access`; returns the token response.
+async fn connect(app: &App, client: &Client, cookie: &str) -> serde_json::Value {
+    let uri = authorize_uri(client, "").replace("scope=openid%20email", OFFLINE);
+    let response = authorize(app, &uri, cookie).await;
+    let code = query(&location(&response), "code").expect("code");
+    let response = app
+        .send(form(
+            "/oauth/token",
+            &token_request(client, &code, VERIFIER),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await
+}
+
+/// Makes every session look as if it signed in `RECENT_SIGN_IN` and a minute ago.
+async fn age_sessions(app: &App) {
+    sqlx::query("UPDATE sessions SET created_at = created_at - make_interval(secs => $1)")
+        .bind((RECENT_SIGN_IN + std::time::Duration::from_mins(1)).as_secs_f64())
+        .execute(app.db.write())
+        .await
+        .expect("age");
+}
+
+fn delete(cookie: Option<&str>, origin: Option<&str>) -> Request<Body> {
+    let mut request = Request::delete("/account");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    request.body(Body::empty()).expect("request")
+}
+
+fn delete_form(body: &str, cookie: &str, origin: &str) -> Request<Body> {
+    let mut request = form("/account/delete", body);
+    request
+        .headers_mut()
+        .insert(header::COOKIE, cookie.parse().expect("cookie"));
+    request
+        .headers_mut()
+        .insert(header::ORIGIN, origin.parse().expect("origin"));
+    request
+}
+
+async fn account_page(app: &App, cookie: &str) -> String {
+    let response = app
+        .send(
+            Request::get("/account")
+                .header(header::ACCEPT, "text/html")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text(response).await
+}
+
+fn assert_cleared(response: &Response) {
+    let cookie = response.headers()[header::SET_COOKIE]
+        .to_str()
+        .expect("cookie");
+    assert!(
+        cookie.starts_with(&format!("{SESSION_COOKIE}=;")) && cookie.contains("Max-Age=0"),
+        "{cookie}"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn exports_everything_but_secrets(pool: PgPool) {
+    let app = App::new(pool).await;
+    assert_problem(
+        app.get("/account/export", None).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let tokens = connect(&app, &client, &cookie).await;
+    let account_id = json(app.account(Some(&cookie)).await).await["id"].clone();
+    app.db
+        .add_passkey(
+            uuid::Uuid::parse_str(account_id.as_str().expect("id")).expect("uuid"),
+            b"phone",
+            "Phone",
+            r#"{"cred": {"secret-ish": true}}"#,
+        )
+        .await
+        .expect("passkey");
+
+    let response = app.get("/account/export", Some(&cookie)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"fantasma-account.json\""
+    );
+    let raw = text(response).await;
+    let export: serde_json::Value = serde_json::from_str(&raw).expect("json");
+    assert_eq!(export["format"], "fantasma.account-export");
+    assert_eq!(export["version"], 1);
+    assert_eq!(export["account"]["id"], account_id);
+    assert_eq!(export["account"]["email"], "mario@example.it");
+    assert_eq!(export["sessions"].as_array().expect("sessions").len(), 1);
+    assert_eq!(export["passkeys"][0]["name"], "Phone");
+    assert_eq!(export["grants"][0]["client_name"], "Fanta App");
+    assert_eq!(
+        export["refresh_tokens"][0]["scope"],
+        "openid email offline_access"
+    );
+    let session = cookie.split_once('=').expect("cookie").1;
+    let refresh = tokens["refresh_token"].as_str().expect("refresh");
+    for secret in [session, refresh, "secret-ish", "token_hash", "credential"] {
+        assert!(!raw.contains(secret), "{secret} leaked: {raw}");
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn deleting_the_account_cuts_everything_off(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let other_browser = app.signed_in("mario@example.it").await;
+    let luigi = app.signed_in("luigi@example.it").await;
+    let tokens = connect(&app, &client, &cookie).await;
+    let access = tokens["access_token"].as_str().expect("access").to_owned();
+    let old_id = json(app.account(Some(&cookie)).await).await["id"].clone();
+    // A link requested but not yet followed.
+    app.request_link("mario@example.it").await;
+    let pending = app.outbox.token();
+
+    let response = app.send(delete(Some(&cookie), Some(ORIGIN))).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_cleared(&response);
+
+    for session in [&cookie, &other_browser] {
+        assert_problem(app.account(Some(session)).await, StatusCode::UNAUTHORIZED).await;
+    }
+    let userinfo = app
+        .send(
+            Request::get("/oauth/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(userinfo.status(), StatusCode::UNAUTHORIZED);
+    let refreshed = app
+        .send(form(
+            "/oauth/token",
+            &format!(
+                "grant_type=refresh_token&refresh_token={}&client_id={}",
+                tokens["refresh_token"].as_str().expect("refresh"),
+                client.id
+            ),
+        ))
+        .await;
+    assert_eq!(json(refreshed).await["error"], "invalid_grant");
+    assert_problem(app.sign_in(&pending).await, StatusCode::BAD_REQUEST).await;
+    assert_eq!(app.account(Some(&luigi)).await.status(), StatusCode::OK);
+
+    // The address is free again, for a new account.
+    let fresh = app.signed_in("mario@example.it").await;
+    assert_ne!(json(app.account(Some(&fresh)).await).await["id"], old_id);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn deleting_needs_a_recent_sign_in_from_this_site(pool: PgPool) {
+    let app = App::new(pool).await;
+    let cookie = app.signed_in("mario@example.it").await;
+    assert_problem(
+        app.send(delete(None, Some(ORIGIN))).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    assert_problem(
+        app.send(delete(Some(&cookie), Some("https://evil.example")))
+            .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    age_sessions(&app).await;
+    let problem = assert_problem(
+        app.send(delete(Some(&cookie), Some(ORIGIN))).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("detail")
+            .contains("sign in again"),
+        "{problem}"
+    );
+    assert_eq!(app.account(Some(&cookie)).await.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_page_deletes_the_account(pool: PgPool) {
+    let app = App::new(pool).await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let html = account_page(&app, &cookie).await;
+    assert!(html.contains("href=\"/account/export\""), "{html}");
+    let token = html
+        .split("action=\"/account/delete\"")
+        .nth(1)
+        .map(|rest| field(rest, "token"))
+        .expect("delete form");
+
+    let unconfirmed = app
+        .send(delete_form(&format!("token={token}"), &cookie, ORIGIN))
+        .await;
+    assert_eq!(unconfirmed.status(), StatusCode::OK);
+    assert!(text(unconfirmed).await.contains("Nothing was deleted"));
+    assert_eq!(app.account(Some(&cookie)).await.status(), StatusCode::OK);
+
+    let luigi = app.signed_in("luigi@example.it").await;
+    for (body, cookie, origin) in [
+        (
+            format!("confirm=yes&token={token}"),
+            &cookie,
+            "https://evil.example",
+        ),
+        ("confirm=yes&token=nope".to_owned(), &cookie, ORIGIN),
+        ("confirm=yes".to_owned(), &cookie, ORIGIN),
+        // Luigi's session cannot use Mario's form.
+        (format!("confirm=yes&token={token}"), &luigi, ORIGIN),
+    ] {
+        let response = app.send(delete_form(&body, cookie, origin)).await;
+        assert_problem(response, StatusCode::FORBIDDEN).await;
+    }
+    assert_eq!(app.account(Some(&cookie)).await.status(), StatusCode::OK);
+
+    let response = app
+        .send(delete_form(
+            &format!("confirm=yes&token={token}"),
+            &cookie,
+            ORIGIN,
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_cleared(&response);
+    assert!(text(response).await.contains("Your account is deleted"));
+    assert_problem(app.account(Some(&cookie)).await, StatusCode::UNAUTHORIZED).await;
+    assert_eq!(app.account(Some(&luigi)).await.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_page_asks_for_a_fresh_sign_in_first(pool: PgPool) {
+    let app = App::new(pool).await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let html = account_page(&app, &cookie).await;
+    let token = html
+        .split("action=\"/account/delete\"")
+        .nth(1)
+        .map(|rest| field(rest, "token"))
+        .expect("delete form");
+    age_sessions(&app).await;
+    let response = app
+        .send(delete_form(
+            &format!("confirm=yes&token={token}"),
+            &cookie,
+            ORIGIN,
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = text(response).await;
+    assert!(html.contains("Sign in again"), "{html}");
+    assert_eq!(field(&html, "return_to"), "/account");
+    assert_eq!(app.account(Some(&cookie)).await.status(), StatusCode::OK);
+}

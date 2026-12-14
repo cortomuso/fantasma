@@ -2,22 +2,22 @@ use std::fmt::Write as _;
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Form, Json, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::Token;
-use fantasma_store::{Account, Grant, Passkey, Session};
+use fantasma_store::{Account, AccountData, Grant, Passkey, Session};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::{
-    ACCOUNT_PAGE, NO_STORE, form_token, is_recent, same_origin, same_token, session, session_token,
-    sign_in_form, unavailable,
+    ACCOUNT_PAGE, NO_STORE, cleared_session_cookie, form_token, is_recent, same_origin, same_token,
+    session, session_token, sign_in_form, unavailable,
 };
-use crate::grants::PAGE;
-use crate::pages::{escape, page_with_passkeys};
-use crate::passkeys::remove_token;
+use crate::grants::{GrantView, PAGE};
+use crate::pages::{escape, page, page_with_passkeys};
+use crate::passkeys::{PasskeyView, remove_token};
 use crate::{AppState, Problem, scopes};
 
 /// What a withdraw button acts on; its token is bound to this and the client.
@@ -201,6 +201,17 @@ fn account_page(
             last.client_id
         );
     }
+    let _ = write!(
+        body,
+        "<h2>Your data</h2>\n\
+         <p><a href=\"/account/export\" download>Download everything Fantasma keeps about you</a></p>\n\
+         <form method=\"post\" action=\"/account/delete\">\n\
+         <input type=\"hidden\" name=\"token\" value=\"{}\">\n\
+         <label><input type=\"checkbox\" name=\"confirm\" value=\"yes\" required> \
+         Delete my account, passkeys and connected apps for good</label>\n\
+         <button type=\"submit\">Delete my account</button>\n</form>\n",
+        form_token(token, DELETE, &session.account.id.to_string())
+    );
     page_with_passkeys(StatusCode::OK, "Your Fantasma account", &body)
 }
 
@@ -256,4 +267,232 @@ pub async fn withdraw(
         Redirect::to(ACCOUNT_PAGE),
     )
         .into_response())
+}
+
+/// What the delete button acts on; its token is bound to this and the account.
+const DELETE: &str = "delete account";
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionExport {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RefreshExport {
+    #[schema(value_type = String, format = "uuid")]
+    client_id: Uuid,
+    client_name: String,
+    /// Space-separated scopes the application can renew its access with.
+    scope: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    expires_at: OffsetDateTime,
+}
+
+/// Everything Fantasma keeps about the account. Secrets are never stored, so none appear.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccountExport {
+    /// Always `fantasma.account-export`.
+    format: &'static str,
+    /// Bumped when a field changes meaning or goes away; new fields do not bump it.
+    version: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    exported_at: OffsetDateTime,
+    account: AccountView,
+    /// Browsers signed in now.
+    sessions: Vec<SessionExport>,
+    passkeys: Vec<PasskeyView>,
+    /// What each application is allowed to do.
+    grants: Vec<GrantView>,
+    /// Applications that can keep acting without the user present.
+    refresh_tokens: Vec<RefreshExport>,
+}
+
+impl From<AccountData> for AccountExport {
+    fn from(data: AccountData) -> Self {
+        Self {
+            format: "fantasma.account-export",
+            version: 1,
+            exported_at: OffsetDateTime::now_utc(),
+            account: data.account.into(),
+            sessions: data
+                .sessions
+                .into_iter()
+                .map(|session| SessionExport {
+                    created_at: session.created_at,
+                    expires_at: session.expires_at,
+                })
+                .collect(),
+            passkeys: data.passkeys.into_iter().map(PasskeyView::from).collect(),
+            grants: data.grants.into_iter().map(GrantView::from).collect(),
+            refresh_tokens: data
+                .refresh_tokens
+                .into_iter()
+                .map(|refresh| RefreshExport {
+                    client_id: refresh.client_id,
+                    client_name: refresh.client_name,
+                    scope: refresh.scope,
+                    created_at: refresh.created_at,
+                    expires_at: refresh.expires_at,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Everything about the signed-in account, as a file to keep.
+#[utoipa::path(
+    get,
+    path = "/account/export",
+    tag = "auth",
+    responses(
+        (status = 200, description = "The account's data, as an attachment", body = AccountExport, headers(("content-disposition" = String, description = "attachment; filename=\"fantasma-account.json\""))),
+        (status = 401, description = "No valid session", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    let unauthorized = || Problem::new(StatusCode::UNAUTHORIZED);
+    let session = session(&state, &headers).await?.ok_or_else(unauthorized)?;
+    let data = state
+        .db
+        .account_data(session.account.id)
+        .await
+        .map_err(|error| unavailable(&error))?
+        .ok_or_else(unauthorized)?;
+    Ok((
+        [
+            (header::CACHE_CONTROL, NO_STORE),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"fantasma-account.json\""),
+            ),
+        ],
+        Json(AccountExport::from(data)),
+    )
+        .into_response())
+}
+
+/// Deletes the signed-in account and everything Fantasma keeps about it. Applications lose
+/// access at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.
+#[utoipa::path(
+    delete,
+    path = "/account",
+    tag = "auth",
+    responses(
+        (status = 204, description = "Deleted; the session cookie is cleared", headers(("set-cookie" = String, description = "The cleared session"))),
+        (status = 401, description = "No valid session", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Sent from another site, or the sign-in is more than 10 minutes old", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    if !same_origin(&state, &headers) {
+        return Err(Problem::new(StatusCode::FORBIDDEN).with_detail("cross-origin deletion"));
+    }
+    let (Some(session), Some(token)) = (session(&state, &headers).await?, session_token(&headers))
+    else {
+        return Err(Problem::new(StatusCode::UNAUTHORIZED));
+    };
+    if !is_recent(&session) {
+        return Err(Problem::new(StatusCode::FORBIDDEN)
+            .with_detail("sign in again; deleting needs a sign-in from the last 10 minutes"));
+    }
+    state
+        .db
+        .delete_account(session.account.id, &token.hash())
+        .await
+        .map_err(|error| unavailable(&error))?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, cleared_session_cookie())],
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DeleteForm {
+    /// Must be `yes`: the box saying the user understands nothing can be recovered.
+    #[serde(default)]
+    confirm: String,
+    /// The anti-forgery token the account page carried.
+    token: String,
+}
+
+/// The account page's delete button: what `DELETE /account` does, for a form.
+#[utoipa::path(
+    post,
+    path = "/account/delete",
+    tag = "auth",
+    request_body(content = DeleteForm, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 200, description = "A page saying the account is deleted, or asking to sign in again first, or to tick the box", content_type = "text/html"),
+        (status = 403, description = "Posted from another site or without this browser's session", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn delete_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    form: Result<Form<DeleteForm>, FormRejection>,
+) -> Result<Response, Problem> {
+    let forbidden = || {
+        Problem::new(StatusCode::FORBIDDEN)
+            .with_detail("deletions must come from this browser's account page")
+    };
+    if !same_origin(&state, &headers) {
+        return Err(forbidden());
+    }
+    let Ok(Form(form)) = form else {
+        return Err(forbidden());
+    };
+    let token = session_token(&headers).ok_or_else(forbidden)?;
+    let session = session(&state, &headers).await?.ok_or_else(forbidden)?;
+    let account_id = session.account.id.to_string();
+    if !same_token(&form_token(&token, DELETE, &account_id), &form.token) {
+        return Err(forbidden());
+    }
+    if form.confirm != "yes" {
+        return Ok(page(
+            StatusCode::OK,
+            "Your account is still here",
+            "<p>Nothing was deleted: tick the box to confirm first.</p>\n\
+             <p><a href=\"/account\">Back to your account</a></p>",
+        ));
+    }
+    if !is_recent(&session) {
+        let body = format!(
+            "<p>For your safety, deleting your account needs a sign-in from the last 10 minutes. \
+             Sign in again, then delete it from your account page.</p>\n{}",
+            sign_in_form("Sign in again", ACCOUNT_PAGE)
+        );
+        return Ok(page_with_passkeys(StatusCode::OK, "Sign in again", &body));
+    }
+    state
+        .db
+        .delete_account(session.account.id, &token.hash())
+        .await
+        .map_err(|error| unavailable(&error))?;
+    let mut response = page(
+        StatusCode::OK,
+        "Account deleted",
+        "<h1>Your account is deleted</h1>\n\
+         <p>Fantasma no longer keeps anything about it, and connected apps have lost access.</p>",
+    );
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, cleared_session_cookie());
+    Ok(response)
 }

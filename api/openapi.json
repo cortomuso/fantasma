@@ -104,6 +104,46 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.",
+        "operationId": "delete",
+        "responses": {
+          "204": {
+            "description": "Deleted; the session cookie is cleared",
+            "headers": {
+              "set-cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The cleared session"
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sent from another site, or the sign-in is more than 10 minutes old",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/account/apps/withdraw": {
@@ -129,6 +169,82 @@
           },
           "403": {
             "description": "Posted from another site or without this browser's session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/delete": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The account page's delete button: what `DELETE /account` does, for a form.",
+        "operationId": "delete_form",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A page saying the account is deleted, or asking to sign in again first, or to tick the box",
+            "content": {
+              "text/html": {}
+            }
+          },
+          "403": {
+            "description": "Posted from another site or without this browser's session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/export": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Everything about the signed-in account, as a file to keep.",
+        "operationId": "export",
+        "responses": {
+          "200": {
+            "description": "The account's data, as an attachment",
+            "headers": {
+              "content-disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment; filename=\"fantasma-account.json\""
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1431,6 +1547,66 @@
   },
   "components": {
     "schemas": {
+      "AccountExport": {
+        "type": "object",
+        "description": "Everything Fantasma keeps about the account. Secrets are never stored, so none appear.",
+        "required": [
+          "format",
+          "version",
+          "exported_at",
+          "account",
+          "sessions",
+          "passkeys",
+          "grants",
+          "refresh_tokens"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountView"
+          },
+          "exported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "format": {
+            "type": "string",
+            "description": "Always `fantasma.account-export`."
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantView"
+            },
+            "description": "What each application is allowed to do."
+          },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyView"
+            }
+          },
+          "refresh_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefreshExport"
+            },
+            "description": "Applications that can keep acting without the user present."
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionExport"
+            },
+            "description": "Browsers signed in now."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Bumped when a field changes meaning or goes away; new fields do not bump it.",
+            "minimum": 0
+          }
+        }
+      },
       "AccountView": {
         "type": "object",
         "required": [
@@ -1489,6 +1665,22 @@
           "token": {
             "type": "string",
             "description": "The anti-forgery token the consent page carried."
+          }
+        }
+      },
+      "DeleteForm": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "description": "Must be `yes`: the box saying the user understands nothing can be recovered."
+          },
+          "token": {
+            "type": "string",
+            "description": "The anti-forgery token the account page carried."
           }
         }
       },
@@ -1766,6 +1958,37 @@
           }
         }
       },
+      "RefreshExport": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "client_name",
+          "scope",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "string",
+            "description": "Space-separated scopes the application can renew its access with."
+          }
+        }
+      },
       "RegistrationError": {
         "type": "object",
         "description": "RFC 7591 §3.2.2 error responses.",
@@ -1938,6 +2161,23 @@
           "token": {
             "type": "string",
             "description": "The anti-forgery token the account page carried."
+          }
+        }
+      },
+      "SessionExport": {
+        "type": "object",
+        "required": [
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

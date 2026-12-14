@@ -22,8 +22,8 @@ pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
 /// `__Host-` binds the cookie to this exact origin: Secure, no Domain, Path `/`.
 pub const SESSION_COOKIE: &str = "__Host-session";
 
-/// How recently the user must have signed in to change how they sign in, so a session left open
-/// on a shared computer, or a stolen cookie, cannot add a way back in.
+/// How recently the user must have signed in to change how they sign in or to delete the account,
+/// so a session left open on a shared computer, or a stolen cookie, is not enough.
 pub const RECENT_SIGN_IN: Duration = Duration::from_mins(10);
 pub const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 /// Where sign-in may hand the browser back to: an authorization request it interrupted,
@@ -116,7 +116,7 @@ pub fn same_token(expected: &str, submitted: &str) -> bool {
             == 0
 }
 
-fn is_form(headers: &HeaderMap) -> bool {
+pub fn is_form(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -348,12 +348,16 @@ pub async fn sign_out(
             .await
             .map_err(|error| unavailable(&error))?;
     }
-    let clear = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax");
-    let clear = HeaderValue::from_str(&clear).map_err(|error| unavailable(&error))?;
+    let clear = cleared_session_cookie();
     if is_form(&headers) {
         return Ok(([(header::SET_COOKIE, clear)], Redirect::to(ACCOUNT_PAGE)).into_response());
     }
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+}
+
+/// The `Set-Cookie` value that makes the browser forget its session.
+pub fn cleared_session_cookie() -> HeaderValue {
+    HeaderValue::from_static("__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax")
 }
 
 /// The `Set-Cookie` value that hands a new session to the browser.
