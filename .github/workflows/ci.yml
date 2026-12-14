@@ -76,7 +76,9 @@ jobs:
       - run: nix develop --command just secrets
       - run: nix develop --command just workflows
 
+  # The merge queue gates every merge on the smoke, so PRs skip it for faster feedback.
   image:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -97,8 +99,11 @@ jobs:
     steps:
       - name: Every required job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.test.result }} ${{ needs.audit.result }} ${{ needs.security.result }}
+          IMAGE: ${{ needs.image.result }}
+          EVENT: ${{ github.event_name }}
         run: |
           for result in $RESULTS; do
             [ "$result" = success ] || { echo "a required job ended with: $result"; exit 1; }
           done
+          [ "$IMAGE" = success ] || { [ "$EVENT" = pull_request ] && [ "$IMAGE" = skipped ]; } || { echo "image ended with: $IMAGE"; exit 1; }
