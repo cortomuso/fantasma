@@ -45,7 +45,7 @@ pub fn discovery(issuer: &str) -> serde_json::Value {
         "scopes_supported": scopes::names().collect::<Vec<_>>(),
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["ES256"],
         "token_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
@@ -484,7 +484,7 @@ pub async fn consent(
 }
 
 /// RFC 6750 §3: a bearer challenge, with the error code when a token was presented.
-fn challenge(error: Option<&'static str>) -> Response {
+pub fn challenge(error: Option<&'static str>) -> Response {
     let value = error.map_or(HeaderValue::from_static("Bearer"), |error| {
         HeaderValue::from_str(&format!("Bearer error=\"{error}\""))
             .unwrap_or(HeaderValue::from_static("Bearer"))
@@ -497,15 +497,19 @@ fn challenge(error: Option<&'static str>) -> Response {
     (status, [(header::WWW_AUTHENTICATE, value)]).into_response()
 }
 
-/// Verifies a bearer access token issued here and not yet expired.
-pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClaims, Response> {
-    let Some(token) = headers
+/// The token in an `Authorization: Bearer` header.
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split_once(' '))
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
         .map(|(_, token)| token.trim())
-    else {
+}
+
+/// Verifies a bearer access token issued here and not yet expired.
+pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClaims, Response> {
+    let Some(token) = bearer(headers) else {
         return Err(challenge(None));
     };
     let claims =

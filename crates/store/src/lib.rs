@@ -1,6 +1,7 @@
 mod accounts;
 mod clients;
 mod export;
+mod external_ids;
 mod grants;
 mod oidc;
 mod passkeys;
@@ -15,6 +16,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
 pub use export::{AccountData, RefreshRecord, SessionRecord};
+pub use external_ids::{ExternalId, InvalidExternalId, Mapping, Namespace};
 pub use grants::Grant;
 pub use oidc::{CodeGrant, RedeemedCode, Redemption, RotationPolicy, StoredKey};
 pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};

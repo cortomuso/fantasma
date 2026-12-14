@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, redirect_uris, secret_hash, application_type,\n                    token_endpoint_auth_method, grant_types, created_at\n             FROM clients WHERE id = $1 AND registration_token_hash = $2",
+  "query": "SELECT id, name, redirect_uris, secret_hash, application_type,\n                    token_endpoint_auth_method, grant_types, registry_writer, created_at\n             FROM clients WHERE id = $1 AND registration_token_hash = $2",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "registry_writer",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "clients",
+            "name": "registry_writer"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -106,8 +117,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "58cd9beb1af289320cb4f2cd532d94be7eb61061831241792bf73e34fe9ddd29"
+  "hash": "7e183dc878654dbf3b59ffe7d8ba7de13c8a77ba349ff11638611b8b42bcd03b"
 }

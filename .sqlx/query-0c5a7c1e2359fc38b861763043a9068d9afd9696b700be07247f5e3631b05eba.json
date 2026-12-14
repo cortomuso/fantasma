@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, redirect_uris, secret_hash, application_type,\n                    token_endpoint_auth_method, grant_types, created_at\n             FROM clients WHERE id = $1",
+  "query": "INSERT INTO clients (name, redirect_uris, secret_hash, application_type,\n                                  token_endpoint_auth_method, grant_types, registration_token_hash)\n             VALUES ($1, $2, $3, $4, $5, $6, $7)\n             RETURNING id, name, redirect_uris, secret_hash, application_type,\n                       token_endpoint_auth_method, grant_types, registry_writer, created_at",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "registry_writer",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "clients",
+            "name": "registry_writer"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -94,7 +105,13 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Text",
+        "TextArray",
+        "Bytea",
+        "Text",
+        "Text",
+        "TextArray",
+        "Bytea"
       ]
     },
     "nullable": [
@@ -105,8 +122,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "16d25c52b98090eddf68e03434872506b454cc0f771d28a3771e1b29b0cfcac3"
+  "hash": "0c5a7c1e2359fc38b861763043a9068d9afd9696b700be07247f5e3631b05eba"
 }

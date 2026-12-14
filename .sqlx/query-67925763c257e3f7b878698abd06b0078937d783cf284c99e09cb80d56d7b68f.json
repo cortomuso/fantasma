@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO external_ids (namespace, external_id, player_id, client_id)\n               VALUES ($1, $2, $3, $4)\n               ON CONFLICT (namespace, external_id) DO UPDATE\n                   SET player_id = excluded.player_id, client_id = excluded.client_id,\n                       updated_at = now()\n                   WHERE external_ids.player_id <> excluded.player_id\n               RETURNING old.player_id IS NULL AS \"created!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "67925763c257e3f7b878698abd06b0078937d783cf284c99e09cb80d56d7b68f"
+}

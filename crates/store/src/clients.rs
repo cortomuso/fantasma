@@ -15,6 +15,8 @@ pub struct Client {
     /// `none`, `client_secret_basic` or `client_secret_post`.
     pub token_endpoint_auth_method: String,
     pub grant_types: Vec<String>,
+    /// May write the shared external ID mappings with a `client_credentials` token.
+    pub registry_writer: bool,
     pub created_at: OffsetDateTime,
 }
 
@@ -36,6 +38,28 @@ impl Db {
         redirect_uris: &[String],
         secret_hash: Option<&TokenHash>,
     ) -> Result<Client, Error> {
+        self.insert_client(name, redirect_uris, secret_hash, false)
+            .await
+    }
+
+    /// An operator-created confidential client that may also write the external ID mappings.
+    pub async fn create_registry_writer(
+        &self,
+        name: &str,
+        redirect_uris: &[String],
+        secret_hash: &TokenHash,
+    ) -> Result<Client, Error> {
+        self.insert_client(name, redirect_uris, Some(secret_hash), true)
+            .await
+    }
+
+    async fn insert_client(
+        &self,
+        name: &str,
+        redirect_uris: &[String],
+        secret_hash: Option<&TokenHash>,
+        registry_writer: bool,
+    ) -> Result<Client, Error> {
         let method = if secret_hash.is_some() {
             "client_secret_basic"
         } else {
@@ -44,14 +68,15 @@ impl Db {
         Ok(sqlx::query_as!(
             Client,
             "INSERT INTO clients (name, redirect_uris, secret_hash, application_type,
-                                  token_endpoint_auth_method, grant_types)
-             VALUES ($1, $2, $3, 'web', $4, '{authorization_code,refresh_token}')
+                                  token_endpoint_auth_method, grant_types, registry_writer)
+             VALUES ($1, $2, $3, 'web', $4, '{authorization_code,refresh_token}', $5)
              RETURNING id, name, redirect_uris, secret_hash, application_type,
-                       token_endpoint_auth_method, grant_types, created_at",
+                       token_endpoint_auth_method, grant_types, registry_writer, created_at",
             name,
             redirect_uris,
             secret_hash.map(|hash| &hash[..]),
             method,
+            registry_writer,
         )
         .fetch_one(self.write())
         .await?)
@@ -70,7 +95,7 @@ impl Db {
                                   token_endpoint_auth_method, grant_types, registration_token_hash)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              RETURNING id, name, redirect_uris, secret_hash, application_type,
-                       token_endpoint_auth_method, grant_types, created_at",
+                       token_endpoint_auth_method, grant_types, registry_writer, created_at",
             metadata.name,
             &metadata.redirect_uris,
             secret_hash.map(|hash| &hash[..]),
@@ -87,7 +112,7 @@ impl Db {
         Ok(sqlx::query_as!(
             Client,
             "SELECT id, name, redirect_uris, secret_hash, application_type,
-                    token_endpoint_auth_method, grant_types, created_at
+                    token_endpoint_auth_method, grant_types, registry_writer, created_at
              FROM clients WHERE id = $1",
             id
         )
@@ -104,7 +129,7 @@ impl Db {
         Ok(sqlx::query_as!(
             Client,
             "SELECT id, name, redirect_uris, secret_hash, application_type,
-                    token_endpoint_auth_method, grant_types, created_at
+                    token_endpoint_auth_method, grant_types, registry_writer, created_at
              FROM clients WHERE id = $1 AND registration_token_hash = $2",
             id,
             &registration[..],
@@ -126,7 +151,7 @@ impl Db {
                                 token_endpoint_auth_method = $6, grant_types = $7
              WHERE id = $1 AND registration_token_hash = $2
              RETURNING id, name, redirect_uris, secret_hash, application_type,
-                       token_endpoint_auth_method, grant_types, created_at",
+                       token_endpoint_auth_method, grant_types, registry_writer, created_at",
             id,
             &registration[..],
             metadata.name,

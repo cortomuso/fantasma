@@ -1418,7 +1418,7 @@
         },
         "responses": {
           "200": {
-            "description": "Tokens for the code or refresh token",
+            "description": "Tokens for the code, the refresh token or the client itself",
             "content": {
               "application/json": {
                 "schema": {
@@ -1579,6 +1579,183 @@
             }
           }
         }
+      }
+    },
+    "/v1/external-ids/{external_id}": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "operationId": "read_external_id",
+        "parameters": [
+          {
+            "name": "external_id",
+            "in": "path",
+            "description": "`namespace:id`, split at the first colon",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "sportmonks:123"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The registry player the provider id names",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MappingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid `namespace:id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The id names no registry player",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "Points a provider id at a registry player, for every client to read. Idempotent.",
+        "operationId": "map_external_id",
+        "parameters": [
+          {
+            "name": "external_id",
+            "in": "path",
+            "description": "`namespace:id`, split at the first colon",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "sportmonks:123"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMapping"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The id was mapped already; it now names this player",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MappingView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Mapped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MappingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a valid `namespace:id`, or malformed JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired client token"
+          },
+          "422": {
+            "description": "No such registry player, or the body has no player id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "client_token": [
+              "registry:write"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "Removes a mapping. Idempotent: an id that names no player is already where this leaves it.",
+        "operationId": "unmap_external_id",
+        "parameters": [
+          {
+            "name": "external_id",
+            "in": "path",
+            "description": "`namespace:id`, split at the first colon",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "sportmonks:123"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The id names no player now"
+          },
+          "400": {
+            "description": "Not a valid `namespace:id`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired client token"
+          }
+        },
+        "security": [
+          {
+            "client_token": [
+              "registry:write"
+            ]
+          }
+        ]
       }
     }
   },
@@ -1859,6 +2036,41 @@
           "token": {
             "type": "string",
             "description": "The single-use token from the emailed link."
+          }
+        }
+      },
+      "MappingView": {
+        "type": "object",
+        "required": [
+          "namespace",
+          "id",
+          "player_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "123"
+          },
+          "namespace": {
+            "type": "string",
+            "example": "sportmonks"
+          },
+          "player_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "NewMapping": {
+        "type": "object",
+        "required": [
+          "player_id"
+        ],
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The registry player the external id names."
           }
         }
       },
@@ -2314,7 +2526,7 @@
               "string",
               "null"
             ],
-            "description": "`authorization_code` or `refresh_token`."
+            "description": "`authorization_code`, `refresh_token`, or `client_credentials` for registry writers."
           },
           "redirect_uri": {
             "type": [
@@ -2333,7 +2545,7 @@
               "string",
               "null"
             ],
-            "description": "With `refresh_token`: a subset of the original scopes, to narrow this access token."
+            "description": "With `refresh_token`: a subset of the original scopes, to narrow this access token. With\n`client_credentials`: `registry:write` or nothing."
           }
         }
       },

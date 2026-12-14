@@ -28,13 +28,14 @@ const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct TokenRequest {
-    /// `authorization_code` or `refresh_token`.
+    /// `authorization_code`, `refresh_token`, or `client_credentials` for registry writers.
     grant_type: Option<String>,
     code: Option<String>,
     redirect_uri: Option<String>,
     code_verifier: Option<String>,
     refresh_token: Option<String>,
-    /// With `refresh_token`: a subset of the original scopes, to narrow this access token.
+    /// With `refresh_token`: a subset of the original scopes, to narrow this access token. With
+    /// `client_credentials`: `registry:write` or nothing.
     scope: Option<String>,
     /// For public clients and `client_secret_post`.
     client_id: Option<String>,
@@ -246,6 +247,41 @@ pub struct AccessClaims {
     pub auth_time: i64,
 }
 
+impl jwt::Claims for AccessClaims {
+    const TYP: &'static str = jwt::ACCESS_TOKEN;
+}
+
+/// A `client_credentials` token: the client acting for itself, with no user behind it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ClientClaims {
+    pub iss: String,
+    /// The client.
+    pub sub: Uuid,
+    pub aud: String,
+    pub scope: ClientScope,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+impl jwt::Claims for ClientClaims {
+    const TYP: &'static str = jwt::CLIENT_TOKEN;
+}
+
+/// What a client token allows. No user can grant it, so it stays out of the consent catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientScope {
+    #[serde(rename = "registry:write")]
+    RegistryWrite,
+}
+
+impl ClientScope {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::RegistryWrite => "registry:write",
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct IdClaims {
     iss: String,
@@ -262,18 +298,33 @@ struct IdClaims {
     email_verified: Option<bool>,
 }
 
+impl jwt::Claims for IdClaims {
+    const TYP: &'static str = jwt::ID_TOKEN;
+}
+
 fn seconds(duration: Duration) -> i64 {
     i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
 }
 
-/// An access token issued here, correctly signed and not yet expired.
+/// Whether a correctly signed token was issued here, for here, and is not yet expired.
+fn current(state: &AppState, iss: &str, aud: &str, exp: i64) -> bool {
+    *iss == *state.issuer
+        && *aud == *state.issuer
+        && exp > OffsetDateTime::now_utc().unix_timestamp()
+}
+
+/// An access token issued here to act for a user, correctly signed and not yet expired.
 pub fn verify_access_token(state: &AppState, token: &str) -> Option<AccessClaims> {
     let keyring = state.keys.current();
-    let claims: AccessClaims =
-        jwt::verify(token, jwt::ACCESS_TOKEN, |kid| keyring.verifying(kid)).ok()?;
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    (*claims.iss == *state.issuer && *claims.aud == *state.issuer && claims.exp > now)
-        .then_some(claims)
+    let claims: AccessClaims = jwt::verify(token, |kid| keyring.verifying(kid)).ok()?;
+    current(state, &claims.iss, &claims.aud, claims.exp).then_some(claims)
+}
+
+/// A client token issued here, correctly signed and not yet expired.
+pub fn verify_client_token(state: &AppState, token: &str) -> Option<ClientClaims> {
+    let keyring = state.keys.current();
+    let claims: ClientClaims = jwt::verify(token, |kid| keyring.verifying(kid)).ok()?;
+    current(state, &claims.iss, &claims.aud, claims.exp).then_some(claims)
 }
 
 /// The key to sign with, fetched before a code or refresh token is spent: once one is, minting
@@ -305,7 +356,6 @@ fn issue(state: &AppState, issue: Issue<'_>) -> Response {
     let has = |wanted: &str| issue.scope.split(' ').any(|scope| scope == wanted);
     let access_token = jwt::sign(
         key,
-        jwt::ACCESS_TOKEN,
         &AccessClaims {
             iss: state.issuer.to_string(),
             sub: sub.clone(),
@@ -322,7 +372,6 @@ fn issue(state: &AppState, issue: Issue<'_>) -> Response {
         let email = has("email");
         jwt::sign(
             key,
-            jwt::ID_TOKEN,
             &IdClaims {
                 iss: state.issuer.to_string(),
                 sub,
@@ -336,19 +385,23 @@ fn issue(state: &AppState, issue: Issue<'_>) -> Response {
             },
         )
     });
+    token_response(TokenResponse {
+        access_token,
+        token_type: "Bearer",
+        expires_in: ACCESS_TOKEN_TTL.as_secs(),
+        scope: issue.scope,
+        refresh_token: issue.refresh_token.as_ref().map(RefreshToken::encode),
+        id_token,
+    })
+}
+
+fn token_response(body: TokenResponse) -> Response {
     (
         [
             (header::CACHE_CONTROL, NO_STORE),
             (header::PRAGMA, HeaderValue::from_static("no-cache")),
         ],
-        axum::Json(TokenResponse {
-            access_token,
-            token_type: "Bearer",
-            expires_in: ACCESS_TOKEN_TTL.as_secs(),
-            scope: issue.scope,
-            refresh_token: issue.refresh_token.as_ref().map(RefreshToken::encode),
-            id_token,
-        }),
+        axum::Json(body),
     )
         .into_response()
 }
@@ -364,7 +417,7 @@ const LIFETIME: RefreshLifetime = RefreshLifetime {
     tag = "oidc",
     request_body(content = TokenRequest, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 200, description = "Tokens for the code or refresh token", body = TokenResponse),
+        (status = 200, description = "Tokens for the code, the refresh token or the client itself", body = TokenResponse),
         (status = 400, description = "The request or the grant is invalid", body = OAuthError),
         (status = 401, description = "Client authentication failed", body = OAuthError),
         (status = 503, description = "No signing key is available yet", body = OAuthError)
@@ -392,11 +445,60 @@ pub async fn token(
             "unauthorized_client",
             "the client did not register the refresh_token grant",
         )),
+        Some("client_credentials") if client.registry_writer && client.secret_hash.is_some() => {
+            client_credentials(&state, &client, &request)
+        }
+        Some("client_credentials") => Err(OAuthError::bad_request(
+            "unauthorized_client",
+            "only clients the operator made registry writers may use client_credentials",
+        )),
         _ => Err(OAuthError::bad_request(
             "unsupported_grant_type",
-            "use authorization_code or refresh_token",
+            "use authorization_code, refresh_token or client_credentials",
         )),
     }
+}
+
+/// RFC 6749 §4.4: a short-lived token for the client itself, never refreshable.
+fn client_credentials(
+    state: &AppState,
+    client: &Client,
+    request: &TokenRequest,
+) -> Result<Response, OAuthError> {
+    let scope = ClientScope::RegistryWrite;
+    let requested = request.scope.as_deref().unwrap_or_default();
+    if !requested
+        .split_ascii_whitespace()
+        .all(|name| name == scope.name())
+    {
+        return Err(OAuthError::bad_request(
+            "invalid_scope",
+            "client tokens carry registry:write and nothing else",
+        ));
+    }
+    let keyring = state.keys.current();
+    let now = OffsetDateTime::now_utc();
+    let key = signing_key(&keyring, now)?;
+    let iat = now.unix_timestamp();
+    let access_token = jwt::sign(
+        key,
+        &ClientClaims {
+            iss: state.issuer.to_string(),
+            sub: client.id,
+            aud: state.issuer.to_string(),
+            scope,
+            iat,
+            exp: iat + seconds(ACCESS_TOKEN_TTL),
+        },
+    );
+    Ok(token_response(TokenResponse {
+        access_token,
+        token_type: "Bearer",
+        expires_in: ACCESS_TOKEN_TTL.as_secs(),
+        scope: scope.name().to_owned(),
+        refresh_token: None,
+        id_token: None,
+    }))
 }
 
 fn allows_refresh(client: &Client) -> bool {

@@ -126,6 +126,10 @@ enum Command {
         /// A server-side application that can keep a secret; browser and mobile apps are public.
         #[arg(long)]
         confidential: bool,
+        /// Lets the client rewrite the external ID mappings every client reads, using a
+        /// `client_credentials` token.
+        #[arg(long, requires = "confidential")]
+        registry_writer: bool,
     },
 }
 
@@ -144,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
             name,
             redirect_uris,
             confidential,
+            registry_writer,
         } => {
             // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
             // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
@@ -152,19 +157,22 @@ async fn main() -> anyhow::Result<()> {
                     .map_err(|reason| anyhow::anyhow!("{uri}: {reason}"))?;
             }
             let secret = confidential.then(Token::generate);
-            let client = cli
-                .database
-                .connect()
-                .await?
-                .create_client(
-                    &name,
-                    &redirect_uris,
-                    secret.as_ref().map(Token::hash).as_ref(),
-                )
-                .await?;
+            let secret_hash = secret.as_ref().map(Token::hash);
+            let db = cli.database.connect().await?;
+            let client = match &secret_hash {
+                Some(hash) if registry_writer => {
+                    db.create_registry_writer(&name, &redirect_uris, hash)
+                        .await?
+                }
+                _ => {
+                    db.create_client(&name, &redirect_uris, secret_hash.as_ref())
+                        .await?
+                }
+            };
             let mut created = serde_json::json!({
                 "client_id": client.id,
                 "token_endpoint_auth_method": client.token_endpoint_auth_method,
+                "registry_writer": client.registry_writer,
             });
             if let Some(secret) = secret {
                 created["client_secret"] = secret.encode().into();

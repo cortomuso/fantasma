@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO clients (name, redirect_uris, secret_hash, application_type,\n                                  token_endpoint_auth_method, grant_types)\n             VALUES ($1, $2, $3, 'web', $4, '{authorization_code,refresh_token}')\n             RETURNING id, name, redirect_uris, secret_hash, application_type,\n                       token_endpoint_auth_method, grant_types, created_at",
+  "query": "UPDATE clients SET name = $3, redirect_uris = $4, application_type = $5,\n                                token_endpoint_auth_method = $6, grant_types = $7\n             WHERE id = $1 AND registration_token_hash = $2\n             RETURNING id, name, redirect_uris, secret_hash, application_type,\n                       token_endpoint_auth_method, grant_types, registry_writer, created_at",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "registry_writer",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "clients",
+            "name": "registry_writer"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -94,10 +105,13 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
+        "Bytea",
         "Text",
         "TextArray",
-        "Bytea",
-        "Text"
+        "Text",
+        "Text",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -108,8 +122,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "46c1a85c038dfb0e118f483f8d3d60df78fe33c8be1e28eb67323d37ac2ce635"
+  "hash": "dfdaf037939b62a50d7eb436c9d7997085a2ac33d2ce0ef5189cbda5c6bb80cc"
 }

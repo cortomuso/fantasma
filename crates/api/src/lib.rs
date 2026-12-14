@@ -1,5 +1,6 @@
 mod account;
 mod auth;
+mod external_ids;
 mod grants;
 mod keys;
 mod limits;
@@ -155,6 +156,11 @@ fn api() -> OpenApiRouter<AppState> {
             registration::delete
         ))
         .routes(routes!(oidc::userinfo))
+        .routes(routes!(
+            external_ids::read,
+            external_ids::map,
+            external_ids::unmap
+        ))
 }
 
 /// Browser apps are public clients: they read metadata and trade codes for tokens cross-origin,

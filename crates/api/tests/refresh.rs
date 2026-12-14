@@ -718,7 +718,7 @@ async fn discovery_lists_the_new_endpoints(pool: PgPool) {
     );
     assert_eq!(
         document["grant_types_supported"],
-        serde_json::json!(["authorization_code", "refresh_token"])
+        serde_json::json!(["authorization_code", "refresh_token", "client_credentials"])
     );
     assert!(
         document["scopes_supported"]

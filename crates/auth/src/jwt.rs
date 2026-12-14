@@ -5,10 +5,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::keys::{SigningKey, VerifyingKey};
 
-/// RFC 9068 access tokens.
+/// RFC 9068 access tokens, which a client holds on behalf of a user.
 pub const ACCESS_TOKEN: &str = "at+jwt";
+/// Access tokens a client holds for itself, with no user behind them.
+pub const CLIENT_TOKEN: &str = "client-at+jwt";
 /// ID tokens.
 pub const ID_TOKEN: &str = "JWT";
+
+/// A claims set that travels as one kind of JWT. Its `typ` header is signed along with it, so a
+/// token of one kind never verifies as another.
+pub trait Claims: Serialize + DeserializeOwned {
+    const TYP: &'static str;
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Header<'a> {
@@ -26,10 +34,10 @@ pub struct InvalidJwt;
 /// # Panics
 /// When the claims fail to serialize, which a plain claims struct never does.
 #[must_use]
-pub fn sign(key: &SigningKey, typ: &str, claims: &impl Serialize) -> String {
+pub fn sign<C: Claims>(key: &SigningKey, claims: &C) -> String {
     let header = Header {
         alg: "ES256",
-        typ,
+        typ: C::TYP,
         kid: key.kid(),
     };
     let mut token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).expect("header serializes"));
@@ -42,9 +50,8 @@ pub fn sign(key: &SigningKey, typ: &str, claims: &impl Serialize) -> String {
 }
 
 /// Checks the signature and `typ`, then decodes the claims. Expiry, issuer and audience are the caller's to check.
-pub fn verify<'k, C: DeserializeOwned>(
+pub fn verify<'k, C: Claims>(
     token: &str,
-    typ: &str,
     key: impl FnOnce(&str) -> Option<&'k VerifyingKey>,
 ) -> Result<C, InvalidJwt> {
     let mut parts = token.splitn(3, '.');
@@ -54,7 +61,7 @@ pub fn verify<'k, C: DeserializeOwned>(
     };
     let header_json = URL_SAFE_NO_PAD.decode(header).map_err(|_| InvalidJwt)?;
     let parsed: Header<'_> = serde_json::from_slice(&header_json).map_err(|_| InvalidJwt)?;
-    if parsed.alg != "ES256" || parsed.typ != typ {
+    if parsed.alg != "ES256" || parsed.typ != C::TYP {
         return Err(InvalidJwt);
     }
     let key = key(parsed.kid).ok_or(InvalidJwt)?;
@@ -71,13 +78,45 @@ pub fn verify<'k, C: DeserializeOwned>(
 mod tests {
     use super::*;
 
+    /// Three kinds of token with the same claims, told apart by `typ` alone.
     #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-    struct Claims {
+    struct Access {
         sub: String,
     }
 
-    fn claims() -> Claims {
-        Claims {
+    impl Claims for Access {
+        const TYP: &'static str = ACCESS_TOKEN;
+    }
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct ClientAccess {
+        sub: String,
+    }
+
+    impl Claims for ClientAccess {
+        const TYP: &'static str = CLIENT_TOKEN;
+    }
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct Id {
+        sub: String,
+    }
+
+    impl Claims for Id {
+        const TYP: &'static str = ID_TOKEN;
+    }
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct Nope {
+        nope: u8,
+    }
+
+    impl Claims for Nope {
+        const TYP: &'static str = ACCESS_TOKEN;
+    }
+
+    fn claims() -> Access {
+        Access {
             sub: "mario".into(),
         }
     }
@@ -85,7 +124,7 @@ mod tests {
     #[test]
     fn round_trips() {
         let (key, _) = SigningKey::generate();
-        let token = sign(&key, ACCESS_TOKEN, &claims());
+        let token = sign(&key, &claims());
         let header: serde_json::Value = serde_json::from_slice(
             &URL_SAFE_NO_PAD
                 .decode(token.split('.').next().expect("header"))
@@ -96,7 +135,7 @@ mod tests {
             header,
             serde_json::json!({ "alg": "ES256", "typ": "at+jwt", "kid": key.kid() })
         );
-        let decoded: Claims = verify(&token, ACCESS_TOKEN, |kid| {
+        let decoded: Access = verify(&token, |kid| {
             (kid == key.kid()).then(|| key.verifying_key())
         })
         .expect("valid");
@@ -104,24 +143,38 @@ mod tests {
     }
 
     #[test]
-    fn rejects_the_wrong_type_key_or_signature() {
+    fn a_token_verifies_only_as_its_own_kind() {
+        let (key, _) = SigningKey::generate();
+        let find = |kid: &str| (kid == key.kid()).then(|| key.verifying_key());
+        let access = sign(&key, &claims());
+        let client = sign(
+            &key,
+            &ClientAccess {
+                sub: "fanta-app".into(),
+            },
+        );
+
+        assert_eq!(verify::<Id>(&access, find), Err(InvalidJwt));
+        assert_eq!(verify::<ClientAccess>(&access, find), Err(InvalidJwt));
+        assert_eq!(verify::<Access>(&client, find), Err(InvalidJwt));
+        assert_eq!(verify::<Id>(&client, find), Err(InvalidJwt));
+        assert!(verify::<ClientAccess>(&client, find).is_ok());
+    }
+
+    #[test]
+    fn rejects_the_wrong_key_or_signature() {
         let (key, _) = SigningKey::generate();
         let (other, _) = SigningKey::generate();
-        let token = sign(&key, ACCESS_TOKEN, &claims());
+        let token = sign(&key, &claims());
         let find = |kid: &str| (kid == key.kid()).then(|| key.verifying_key());
 
         assert_eq!(
-            verify::<Claims>(&token, ID_TOKEN, find),
-            Err(InvalidJwt),
-            "an access token is not an ID token"
-        );
-        assert_eq!(
-            verify::<Claims>(&token, ACCESS_TOKEN, |_| None),
+            verify::<Access>(&token, |_| None),
             Err(InvalidJwt),
             "unknown kid"
         );
         assert_eq!(
-            verify::<Claims>(&token, ACCESS_TOKEN, |_| Some(other.verifying_key())),
+            verify::<Access>(&token, |_| Some(other.verifying_key())),
             Err(InvalidJwt),
             "signed by someone else"
         );
@@ -131,7 +184,7 @@ mod tests {
         let forged_claims = URL_SAFE_NO_PAD.encode(br#"{"sub":"luigi"}"#);
         let forged = format!("{head}.{forged_claims}.{signature}");
         assert_eq!(
-            verify::<Claims>(&forged, ACCESS_TOKEN, find),
+            verify::<Access>(&forged, find),
             Err(InvalidJwt),
             "claims swapped"
         );
@@ -145,7 +198,7 @@ mod tests {
             URL_SAFE_NO_PAD.encode(br#"{"sub":"mario"}"#)
         );
         assert_eq!(
-            verify::<Claims>(&unsigned, ACCESS_TOKEN, find),
+            verify::<Access>(&unsigned, find),
             Err(InvalidJwt),
             "alg none"
         );
@@ -158,19 +211,15 @@ mod tests {
             &format!("{head}.!!.{signature}"),
             &format!("{head}.{rest}x"),
         ] {
-            assert_eq!(
-                verify::<Claims>(junk, ACCESS_TOKEN, find),
-                Err(InvalidJwt),
-                "{junk:?}"
-            );
+            assert_eq!(verify::<Access>(junk, find), Err(InvalidJwt), "{junk:?}");
         }
     }
 
     #[test]
     fn rejects_claims_of_the_wrong_shape() {
         let (key, _) = SigningKey::generate();
-        let token = sign(&key, ACCESS_TOKEN, &serde_json::json!({ "nope": 1 }));
-        let result = verify::<Claims>(&token, ACCESS_TOKEN, |_| Some(key.verifying_key()));
+        let token = sign(&key, &Nope { nope: 1 });
+        let result = verify::<Access>(&token, |_| Some(key.verifying_key()));
         assert_eq!(result, Err(InvalidJwt));
     }
 }

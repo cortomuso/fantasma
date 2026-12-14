@@ -41,3 +41,9 @@ impl IntoResponse for Problem {
         (status, [(header::CONTENT_TYPE, CONTENT_TYPE)], body).into_response()
     }
 }
+
+impl From<Problem> for Response {
+    fn from(problem: Problem) -> Self {
+        problem.into_response()
+    }
+}

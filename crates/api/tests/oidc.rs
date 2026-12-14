@@ -203,6 +203,16 @@ async fn signs_a_new_user_in_through_the_authorization_code_flow(pool: PgPool) {
     assert_eq!(id["sub"], account["id"]);
 }
 
+/// An access token as a resource server reads it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Access {
+    iss: String,
+}
+
+impl fantasma_auth::jwt::Claims for Access {
+    const TYP: &'static str = fantasma_auth::jwt::ACCESS_TOKEN;
+}
+
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn tokens_verify_against_the_published_keys(pool: PgPool) {
     let app = App::new(pool).await;
@@ -217,12 +227,9 @@ async fn tokens_verify_against_the_published_keys(pool: PgPool) {
     assert_eq!(jwks["keys"][0]["kid"], kid);
 
     let keyring = app.keys.current();
-    let verified: serde_json::Value =
-        fantasma_auth::jwt::verify(access, fantasma_auth::jwt::ACCESS_TOKEN, |kid| {
-            keyring.verifying(kid)
-        })
+    let verified: Access = fantasma_auth::jwt::verify(access, |kid| keyring.verifying(kid))
         .expect("signature verifies");
-    assert_eq!(verified["iss"], ORIGIN);
+    assert_eq!(verified.iss, ORIGIN);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
