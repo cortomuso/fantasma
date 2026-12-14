@@ -24,6 +24,16 @@ pub struct RedeemedCode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Redemption {
+    /// The code was live and is now spent.
+    Redeemed(RedeemedCode),
+    /// The code was spent before, so it leaked. The refresh family its first redemption created is gone.
+    Replayed,
+    /// Unknown or expired.
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredKey {
     pub kid: String,
     pub sealed_pkcs8: Vec<u8>,
@@ -72,35 +82,59 @@ impl Db {
         Ok(())
     }
 
-    /// Consumes an unexpired code. A code is gone after its first redemption, valid or not.
+    /// Spends an unexpired code. A spent code is kept until it expires, so presenting it again
+    /// revokes the refresh family its first redemption created (RFC 6749 §4.1.2).
     pub async fn redeem_authorization_code(
         &self,
         code_hash: &TokenHash,
-    ) -> Result<Option<RedeemedCode>, Error> {
+    ) -> Result<Redemption, Error> {
         let row = sqlx::query!(
             "WITH code AS (
-                 DELETE FROM authorization_codes WHERE code_hash = $1 RETURNING *
+                 UPDATE authorization_codes SET redeemed_at = now()
+                 WHERE code_hash = $1 AND redeemed_at IS NULL AND expires_at > now()
+                 RETURNING *
              )
              SELECT code.client_id, code.account_id, code.redirect_uri, code.scope,
                     code.code_challenge, code.nonce, code.auth_time, accounts.email
-             FROM code JOIN accounts ON accounts.id = code.account_id
-             WHERE code.expires_at > now()",
+             FROM code JOIN accounts ON accounts.id = code.account_id",
             &code_hash[..],
         )
         .fetch_optional(self.write())
         .await?;
-        Ok(row.map(|row| RedeemedCode {
-            grant: CodeGrant {
-                client_id: row.client_id,
-                account_id: row.account_id,
-                redirect_uri: row.redirect_uri,
-                scope: row.scope,
-                code_challenge: row.code_challenge,
-                nonce: row.nonce,
-                auth_time: row.auth_time,
-            },
-            email: row.email,
-        }))
+        if let Some(row) = row {
+            return Ok(Redemption::Redeemed(RedeemedCode {
+                grant: CodeGrant {
+                    client_id: row.client_id,
+                    account_id: row.account_id,
+                    redirect_uri: row.redirect_uri,
+                    scope: row.scope,
+                    code_challenge: row.code_challenge,
+                    nonce: row.nonce,
+                    auth_time: row.auth_time,
+                },
+                email: row.email,
+            }));
+        }
+        let mut tx = self.write().begin().await?;
+        let spent = sqlx::query!(
+            r#"DELETE FROM authorization_codes WHERE code_hash = $1
+               RETURNING redeemed_at IS NOT NULL AS "redeemed!", refresh_family_id"#,
+            &code_hash[..],
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(family_id) = spent.as_ref().and_then(|spent| spent.refresh_family_id) {
+            // Its own statement, so it sees a family committed while the delete above waited on the code.
+            sqlx::query!("DELETE FROM refresh_tokens WHERE family_id = $1", family_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(if spent.is_some_and(|spent| spent.redeemed) {
+            Redemption::Replayed
+        } else {
+            Redemption::Invalid
+        })
     }
 
     /// Keys still published, oldest activation first.

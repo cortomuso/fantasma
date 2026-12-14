@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use fantasma_auth::{RefreshToken, SigningKey, Token, jwt, pkce};
-use fantasma_store::{Client, RefreshGrant, RefreshLifetime, Rotation};
+use fantasma_store::{Client, Redemption, RefreshGrant, RefreshLifetime, Rotation};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -419,13 +419,21 @@ async fn exchange_code(
     let keyring = state.keys.current();
     let now = OffsetDateTime::now_utc();
     let key = signing_key(&keyring, now)?;
+    let code_hash = code.hash();
     // Redeeming burns the code whether or not the checks below pass.
-    let redeemed = state
+    let redemption = state
         .db
-        .redeem_authorization_code(&code.hash())
+        .redeem_authorization_code(&code_hash)
         .await
-        .map_err(|error| OAuthError::unavailable(&error))?
-        .ok_or_else(OAuthError::invalid_grant)?;
+        .map_err(|error| OAuthError::unavailable(&error))?;
+    let redeemed = match redemption {
+        Redemption::Redeemed(redeemed) => redeemed,
+        Redemption::Replayed => {
+            tracing::warn!(client_id = %client.id, "authorization code replayed; refresh family revoked");
+            return Err(OAuthError::invalid_grant());
+        }
+        Redemption::Invalid => return Err(OAuthError::invalid_grant()),
+    };
     let grant = redeemed.grant;
     let verified = grant.client_id == client.id
         && request.redirect_uri.as_deref() == Some(grant.redirect_uri.as_str())
@@ -449,9 +457,10 @@ async fn exchange_code(
             scope: grant.scope.clone(),
             auth_time: grant.auth_time,
         };
-        state
+        let created = state
             .db
             .create_refresh_family(
+                &code_hash,
                 Uuid::from_bytes(token.family()),
                 &token.hash(),
                 &family,
@@ -459,6 +468,9 @@ async fn exchange_code(
             )
             .await
             .map_err(|error| OAuthError::unavailable(&error))?;
+        if !created {
+            return Err(OAuthError::invalid_grant());
+        }
         Some(token)
     } else {
         None

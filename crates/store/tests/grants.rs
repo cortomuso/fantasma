@@ -113,18 +113,6 @@ async fn revoking_withdraws_the_grant_its_refresh_tokens_and_pending_codes(pool:
             scope: "openid offline_access".into(),
             auth_time,
         };
-        let family = Uuid::from_bytes([seed; 16]);
-        db.create_refresh_family(
-            family,
-            &hash(1),
-            &refresh,
-            &RefreshLifetime {
-                idle: Duration::from_hours(1),
-                absolute: Duration::from_hours(2),
-            },
-        )
-        .await
-        .expect("family");
         let code = CodeGrant {
             client_id,
             account_id: mario,
@@ -137,6 +125,21 @@ async fn revoking_withdraws_the_grant_its_refresh_tokens_and_pending_codes(pool:
         db.create_authorization_code(&hash(seed), &code, Duration::from_mins(1))
             .await
             .expect("code");
+        let family = Uuid::from_bytes([seed; 16]);
+        let created = db
+            .create_refresh_family(
+                &hash(seed),
+                family,
+                &hash(1),
+                &refresh,
+                &RefreshLifetime {
+                    idle: Duration::from_hours(1),
+                    absolute: Duration::from_hours(2),
+                },
+            )
+            .await
+            .expect("family");
+        assert!(created);
     }
 
     assert!(db.revoke_grant(mario, app).await.expect("revoke"));

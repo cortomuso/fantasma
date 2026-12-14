@@ -43,19 +43,28 @@ pub struct ActiveRefresh {
 }
 
 impl Db {
+    /// Starts the family that redeeming `code_hash` grants and records it on the code, so presenting
+    /// the code again revokes the family. Returns false, creating nothing, when a second presentation
+    /// already deleted the code.
     pub async fn create_refresh_family(
         &self,
+        code_hash: &TokenHash,
         family_id: Uuid,
         token_hash: &TokenHash,
         grant: &RefreshGrant,
         lifetime: &RefreshLifetime,
-    ) -> Result<(), Error> {
-        sqlx::query!(
-            "INSERT INTO refresh_tokens
+    ) -> Result<bool, Error> {
+        let created = sqlx::query!(
+            "WITH code AS (
+                 UPDATE authorization_codes SET refresh_family_id = $1 WHERE code_hash = $2 RETURNING 1
+             )
+             INSERT INTO refresh_tokens
                  (family_id, token_hash, client_id, account_id, scope, auth_time, expires_at, absolute_expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6,
-                     now() + make_interval(secs => least($7::float8, $8::float8)), now() + make_interval(secs => $8))",
+             SELECT $1, $3, $4, $5, $6, $7,
+                    now() + make_interval(secs => least($8::float8, $9::float8)), now() + make_interval(secs => $9)
+             FROM code",
             family_id,
+            &code_hash[..],
             &token_hash[..],
             grant.client_id,
             grant.account_id,
@@ -65,8 +74,9 @@ impl Db {
             lifetime.absolute.as_secs_f64(),
         )
         .execute(self.write())
-        .await?;
-        Ok(())
+        .await?
+        .rows_affected();
+        Ok(created == 1)
     }
 
     /// Swaps the family's current secret `presented` for `next`. Concurrent rotations serialize on

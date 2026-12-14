@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use fantasma_store::{Ceremony, Db, RefreshGrant, RefreshLifetime, TokenHash};
+use fantasma_store::{Ceremony, CodeGrant, Db, RefreshGrant, RefreshLifetime, TokenHash};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -45,22 +45,38 @@ async fn populate(db: &Db, account_id: Uuid, seed: u8) {
     db.save_grant(account_id, client.id, &["openid".into()])
         .await
         .expect("grant");
-    db.create_refresh_family(
-        Uuid::from_bytes([seed; 16]),
-        &hash(seed),
-        &RefreshGrant {
-            client_id: client.id,
-            account_id,
-            scope: "openid offline_access".into(),
-            auth_time: OffsetDateTime::now_utc(),
-        },
-        &RefreshLifetime {
-            idle: Duration::from_hours(1),
-            absolute: Duration::from_hours(2),
-        },
-    )
-    .await
-    .expect("refresh");
+    let auth_time = OffsetDateTime::now_utc();
+    let code = CodeGrant {
+        client_id: client.id,
+        account_id,
+        redirect_uri: "https://app.example/callback".into(),
+        scope: "openid offline_access".into(),
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+        nonce: None,
+        auth_time,
+    };
+    db.create_authorization_code(&hash(seed), &code, Duration::from_mins(1))
+        .await
+        .expect("code");
+    let created = db
+        .create_refresh_family(
+            &hash(seed),
+            Uuid::from_bytes([seed; 16]),
+            &hash(seed),
+            &RefreshGrant {
+                client_id: client.id,
+                account_id,
+                scope: "openid offline_access".into(),
+                auth_time,
+            },
+            &RefreshLifetime {
+                idle: Duration::from_hours(1),
+                absolute: Duration::from_hours(2),
+            },
+        )
+        .await
+        .expect("refresh");
+    assert!(created);
     db.start_ceremony(
         Ceremony::Register,
         Some(account_id),
