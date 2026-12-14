@@ -12,12 +12,16 @@ use sqlx::PgPool;
 
 const OFFLINE: &str = "scope=openid%20email%20offline_access";
 
-/// Tokens from a code requested with `offline_access`; `secret` authenticates confidential clients.
-async fn offline_tokens(app: &App, client: &Client, secret: Option<&Token>) -> serde_json::Value {
+async fn offline_code(app: &App, client: &Client) -> String {
     let cookie = app.signed_in("mario@example.it").await;
     let uri = authorize_uri(client, "").replace("scope=openid%20email", OFFLINE);
     let response = authorize(app, &uri, &cookie).await;
-    let code = query(&location(&response), "code").expect("code");
+    query(&location(&response), "code").expect("code")
+}
+
+/// Tokens from a code requested with `offline_access`; `secret` authenticates confidential clients.
+async fn offline_tokens(app: &App, client: &Client, secret: Option<&Token>) -> serde_json::Value {
+    let code = offline_code(app, client).await;
     let mut request = form("/oauth/token", &token_request(client, &code, VERIFIER));
     if let Some(secret) = secret {
         request = basic(request, &client.id.to_string(), &secret.encode());
@@ -133,6 +137,36 @@ async fn replaying_an_old_refresh_token_revokes_the_family(pool: PgPool) {
         ))
         .await;
     assert_oauth_error(current, StatusCode::BAD_REQUEST, "invalid_grant").await;
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn presenting_a_code_twice_revokes_its_refresh_token(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let code = offline_code(&app, &client).await;
+    let first = app
+        .send(form(
+            "/oauth/token",
+            &token_request(&client, &code, VERIFIER),
+        ))
+        .await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = json(first).await;
+
+    let again = app
+        .send(form(
+            "/oauth/token",
+            &token_request(&client, &code, VERIFIER),
+        ))
+        .await;
+    assert_oauth_error(again, StatusCode::BAD_REQUEST, "invalid_grant").await;
+    let refreshed = app
+        .send(form(
+            "/oauth/token",
+            &refresh_body(&client, &refresh_token(&first)),
+        ))
+        .await;
+    assert_oauth_error(refreshed, StatusCode::BAD_REQUEST, "invalid_grant").await;
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
