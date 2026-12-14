@@ -5,7 +5,8 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{
-    App, ORIGIN, assert_problem, cookies, form, json, request_link, session_cookie, sign_in, text,
+    App, ORIGIN, assert_marked_fresh, assert_problem, cookies, form, json, request_link,
+    session_cookie, sign_in, text,
 };
 use fantasma_api::{MAGIC_LINK_COOLDOWN, SESSION_COOKIE};
 use fantasma_auth::{Mail, Mailer, Sending, Unconfigured};
@@ -353,6 +354,7 @@ async fn a_new_session_works_before_the_replica_has_it(pool: PgPool) {
     app.request_link("mario@example.it").await;
     let response = app.sign_in(&app.outbox.token()).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_marked_fresh(&response);
     let browser = cookies(&response);
     let session = session_cookie(&response).expect("session cookie");
 

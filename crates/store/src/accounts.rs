@@ -169,10 +169,21 @@ impl Db {
         }))
     }
 
-    /// The unexpired session behind a token, read from the replica only. Sign-in and sign-out
-    /// wait for the replica, so a miss is final and an unknown token costs the primary nothing.
+    /// The unexpired session behind a token, read from the replica only, so an unknown token costs
+    /// the primary nothing. Sign-out waits for the replica, so a miss after it is final; a sign-in
+    /// whose wait gave up can miss too, which [`Db::fresh_session`] covers.
     pub async fn session(&self, session: &TokenHash) -> Result<Option<Session>, Error> {
         session_on(self.read(), session).await
+    }
+
+    /// Like [`Db::session`], but a miss falls back to the primary: for a browser that signed in
+    /// moments ago, before the replica caught up. Sign-out deletes on the primary first, so the
+    /// fallback never revives an ended session.
+    pub async fn fresh_session(&self, session: &TokenHash) -> Result<Option<Session>, Error> {
+        match self.session(session).await? {
+            None => session_on(self.write(), session).await,
+            found => Ok(found),
+        }
     }
 
     /// Ends a session and waits until the replica, which `session()` reads, stops accepting it.
@@ -186,7 +197,7 @@ impl Db {
     }
 
     /// Failing after a sign-in commits would strand the user: what they signed in with is spent.
-    /// They can sign in again instead.
+    /// Until the replica catches up, [`Db::fresh_session`] finds the session on the primary.
     pub(crate) async fn await_sign_in(&self, session: &TokenHash) {
         if let Err(error) = self.await_replica(session, true).await {
             tracing::warn!(%error, "sign-in not yet on the replica");

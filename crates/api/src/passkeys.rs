@@ -19,7 +19,7 @@ use webauthn_rs::prelude::{
 
 use crate::auth::{
     ACCOUNT_PAGE, NO_STORE, SESSION_TTL, form_token, is_recent, is_return_to, same_origin,
-    same_token, session, session_cookie, session_token, unavailable,
+    same_token, session, session_cookies, session_token, unavailable,
 };
 use crate::pages::PASSKEYS_SCRIPT;
 use crate::{AppState, Problem, cached, etag};
@@ -236,7 +236,7 @@ pub async fn sign_in_options(
     tag = "auth",
     request_body = PasskeySignIn,
     responses(
-        (status = 200, description = "Signed in; the session cookie is set", body = SignedIn, headers(("set-cookie" = String, description = "The session"))),
+        (status = 200, description = "Signed in; the session cookie is set", body = SignedIn, headers(("set-cookie" = String, description = "The session, and a cookie marking it new for five minutes"))),
         (status = 400, description = "The challenge is unknown, used or expired, or the passkey did not verify", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Posted from another site", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "This server cannot use passkeys", body = Problem, content_type = "application/problem+json"),
@@ -293,10 +293,8 @@ pub async fn sign_in(
         .map_err(|error| unavailable(&error))?
         .ok_or_else(not_verified)?;
     Ok((
-        [
-            (header::SET_COOKIE, session_cookie(&session)?),
-            (header::CACHE_CONTROL, NO_STORE),
-        ],
+        session_cookies(&session)?,
+        [(header::CACHE_CONTROL, NO_STORE)],
         Json(SignedIn {
             redirect: return_to.unwrap_or_else(|| ACCOUNT_PAGE.to_owned()),
         }),

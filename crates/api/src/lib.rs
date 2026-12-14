@@ -35,7 +35,9 @@ use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-pub use auth::{MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, RECENT_SIGN_IN, SESSION_COOKIE, SESSION_TTL};
+pub use auth::{
+    FRESH_COOKIE, MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, RECENT_SIGN_IN, SESSION_COOKIE, SESSION_TTL,
+};
 pub use keys::{Keys, KeysError, ROTATION};
 pub use limits::Limits;
 pub use oidc::CODE_TTL;

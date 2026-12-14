@@ -10,7 +10,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use fantasma_api::{Config, Keys, Limits, SESSION_COOKIE, router};
+use fantasma_api::{Config, FRESH_COOKIE, Keys, Limits, SESSION_COOKIE, router};
 use fantasma_auth::{Kek, Mail, Mailer, Sending, Unconfigured};
 use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
@@ -252,6 +252,27 @@ pub fn cookies(response: &Response) -> String {
         .filter_map(|value| value.to_str().ok()?.split(';').next())
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// Asserts that `response` marks its sign-in fresh for five minutes, with a cookie that only
+/// this origin's requests carry.
+pub fn assert_marked_fresh(response: &Response) {
+    let fresh = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with(&format!("{FRESH_COOKIE}=")))
+        .expect("a fresh sign-in cookie");
+    for attribute in [
+        "Path=/",
+        "Secure",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Max-Age=300",
+    ] {
+        assert!(fresh.contains(attribute), "{fresh}");
+    }
 }
 
 pub fn location(response: &Response) -> Url {

@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Form, FromRequest, Json, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fantasma_auth::{Email, Mail, Token};
@@ -21,6 +21,11 @@ pub const MAGIC_LINK_COOLDOWN: Duration = Duration::from_mins(1);
 pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
 /// `__Host-` binds the cookie to this exact origin: Secure, no Domain, Path `/`.
 pub const SESSION_COOKIE: &str = "__Host-session";
+/// Set beside a new session for [`FRESH_SIGN_IN`]: while it lasts, a session the replica does not
+/// show yet is looked up on the primary.
+pub const FRESH_COOKIE: &str = "__Host-fresh";
+/// Far longer than the [`REPLICA_WAIT`](fantasma_store::REPLICA_WAIT) a sign-in gives up after.
+pub const FRESH_SIGN_IN: Duration = Duration::from_mins(5);
 
 /// How recently the user must have signed in to change how they sign in or to delete the account,
 /// so a session left open on a shared computer, or a stolen cookie, is not enough.
@@ -297,7 +302,7 @@ pub async fn confirm_magic_link(
     tag = "auth",
     request_body(content = MagicLink, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 303, description = "Signed in; the session cookie is set and the browser resumes the authorization request, or goes to /account", headers(("set-cookie" = String, description = "The session"))),
+        (status = 303, description = "Signed in; the session cookie is set and the browser resumes the authorization request, or goes to /account", headers(("set-cookie" = String, description = "The session, and a cookie marking it new for five minutes"))),
         (status = 400, description = "The link is invalid, used or expired", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "The form was posted from another site", body = Problem, content_type = "application/problem+json")
     )
@@ -321,16 +326,14 @@ pub async fn sign_in(
         .await
         .map_err(|error| unavailable(&error))?
         .ok_or_else(invalid_link)?;
-    let cookie = session_cookie(&session)?;
+    let cookies = session_cookies(&session)?;
     let destination = sign_in
         .return_to
         .filter(|path| is_return_to(path))
         .unwrap_or_else(|| ACCOUNT_PAGE.to_owned());
     Ok((
-        [
-            (header::SET_COOKIE, cookie),
-            (header::CACHE_CONTROL, NO_STORE),
-        ],
+        cookies,
+        [(header::CACHE_CONTROL, NO_STORE)],
         Redirect::to(&destination),
     )
         .into_response())
@@ -409,14 +412,27 @@ pub fn cleared_session_cookie() -> HeaderValue {
     HeaderValue::from_static("__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax")
 }
 
-/// The `Set-Cookie` value that hands a new session to the browser.
-pub fn session_cookie(session: &Token) -> Result<HeaderValue, Problem> {
-    let cookie = format!(
-        "{SESSION_COOKIE}={}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
-        session.encode(),
-        SESSION_TTL.as_secs()
-    );
-    HeaderValue::from_str(&cookie).map_err(|error| unavailable(&error))
+/// The `Set-Cookie` headers that hand a new session to the browser, and mark it fresh.
+pub fn session_cookies(
+    session: &Token,
+) -> Result<AppendHeaders<[(HeaderName, HeaderValue); 2]>, Problem> {
+    let cookie = |name: &str, value: &str, max_age: Duration| {
+        HeaderValue::from_str(&format!(
+            "{name}={value}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
+            max_age.as_secs()
+        ))
+        .map_err(|error| unavailable(&error))
+    };
+    Ok(AppendHeaders([
+        (
+            header::SET_COOKIE,
+            cookie(SESSION_COOKIE, &session.encode(), SESSION_TTL)?,
+        ),
+        (
+            header::SET_COOKIE,
+            cookie(FRESH_COOKIE, "1", FRESH_SIGN_IN)?,
+        ),
+    ]))
 }
 
 /// Whether `session` signed in within [`RECENT_SIGN_IN`].
@@ -429,20 +445,25 @@ pub async fn session(state: &AppState, headers: &HeaderMap) -> Result<Option<Ses
     let Some(token) = session_token(headers) else {
         return Ok(None);
     };
-    state
-        .db
-        .session(&token.hash())
-        .await
-        .map_err(|error| unavailable(&error))
+    let found = if cookie(headers, FRESH_COOKIE).is_some() {
+        state.db.fresh_session(&token.hash()).await
+    } else {
+        state.db.session(&token.hash()).await
+    };
+    found.map_err(|error| unavailable(&error))
 }
 
 pub fn session_token(headers: &HeaderMap) -> Option<Token> {
+    cookie(headers, SESSION_COOKIE).and_then(Token::parse)
+}
+
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SESSION_COOKIE)
-        .and_then(|(_, value)| Token::parse(value))
+        .find(|(found, _)| *found == name)
+        .map(|(_, value)| value)
 }
