@@ -552,8 +552,9 @@ pub struct TokenQuery {
     client_secret: Option<String>,
 }
 
-/// RFC 7009. Revoking a refresh token ends its whole family. Access tokens are self-contained
-/// and live 15 minutes, so they cannot be revoked; the response says so.
+/// RFC 7009. Revoking a refresh token ends its whole family, even when the token is a stale
+/// generation: holding one means the family leaked, as with replay detection on refresh. Access
+/// tokens are self-contained and live 15 minutes, so they cannot be revoked; the response says so.
 #[utoipa::path(
     post,
     path = "/oauth/revoke",
