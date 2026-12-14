@@ -9,8 +9,9 @@ CREATE TABLE external_ids (
     namespace text CHECK (namespace ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
     external_id text CHECK (external_id ~ '^[!-~]{1,64}$'),
     player_id uuid NOT NULL REFERENCES players ON DELETE CASCADE,
-    -- The registry writer that last changed the mapping.
-    client_id uuid NOT NULL REFERENCES clients ON DELETE CASCADE,
+    -- The registry writer that last changed the mapping. Every client reads the mapping, so it
+    -- outlives the writer.
+    client_id uuid REFERENCES clients ON DELETE SET NULL,
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (namespace, external_id)
 );

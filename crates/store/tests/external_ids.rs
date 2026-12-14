@@ -144,3 +144,24 @@ async fn writes_report_what_they_changed(pool: PgPool) {
         None
     );
 }
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn mappings_outlive_the_writer_that_made_them(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let lautaro = player(&pool, "Q1").await;
+    let client = writer(&db, 1).await;
+    let sportmonks = id("sportmonks:123");
+    db.map_external_id(&sportmonks, lautaro, client)
+        .await
+        .expect("map");
+
+    sqlx::query("DELETE FROM clients WHERE id = $1")
+        .bind(client)
+        .execute(&pool)
+        .await
+        .expect("delete the writer");
+    assert_eq!(
+        db.external_id_player(&sportmonks).await.expect("read"),
+        Some(lautaro)
+    );
+}
