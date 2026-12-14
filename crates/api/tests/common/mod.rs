@@ -10,7 +10,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use fantasma_api::{Config, Keys, Limits, SESSION_COOKIE, router};
+use fantasma_api::{Config, FRESH_COOKIE, Keys, Limits, SESSION_COOKIE, router};
 use fantasma_auth::{Kek, Mail, Mailer, Sending, Unconfigured};
 use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
@@ -80,7 +80,32 @@ pub struct App {
 
 impl App {
     pub async fn new(pool: PgPool) -> Self {
-        let db = Db::from_pool(pool);
+        Self::with_db(Db::from_pool(pool)).await
+    }
+
+    /// An app whose replica never catches up: the same database, but its accounts and sessions
+    /// are empty copies.
+    pub async fn with_stalled_replica(pool: PgPool) -> Self {
+        sqlx::raw_sql(
+            "CREATE SCHEMA stalled;
+             CREATE TABLE stalled.accounts (LIKE public.accounts);
+             CREATE TABLE stalled.sessions (LIKE public.sessions);",
+        )
+        .execute(&pool)
+        .await
+        .expect("schema");
+        let options = (*pool.connect_options())
+            .clone()
+            .options([("search_path", "stalled")]);
+        let replica = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .expect("replica");
+        Self::with_db(Db::with_replica(pool, replica)).await
+    }
+
+    async fn with_db(db: Db) -> Self {
         let keys = Keys::default();
         keys.refresh(&db, &kek()).await.expect("keys");
         Self {
@@ -216,6 +241,38 @@ pub fn session_cookie(response: &Response) -> Option<String> {
     let pair = set_cookie.split(';').next()?;
     pair.starts_with(&format!("{SESSION_COOKIE}="))
         .then(|| pair.to_owned())
+}
+
+/// Every cookie `response` set, as the browser sends them back.
+pub fn cookies(response: &Response) -> String {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok()?.split(';').next())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Asserts that `response` marks its sign-in fresh for five minutes, with a cookie that only
+/// this origin's requests carry.
+pub fn assert_marked_fresh(response: &Response) {
+    let fresh = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with(&format!("{FRESH_COOKIE}=")))
+        .expect("a fresh sign-in cookie");
+    for attribute in [
+        "Path=/",
+        "Secure",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Max-Age=300",
+    ] {
+        assert!(fresh.contains(attribute), "{fresh}");
+    }
 }
 
 pub fn location(response: &Response) -> Url {

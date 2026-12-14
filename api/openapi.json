@@ -737,7 +737,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "The session"
+                "description": "The session, and a cookie marking it new for five minutes"
               }
             }
           },
@@ -862,7 +862,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "The session"
+                "description": "The session, and a cookie marking it new for five minutes"
               }
             },
             "content": {

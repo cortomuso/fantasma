@@ -349,6 +349,13 @@ async fn sign_in_and_sign_out_stop_waiting_at_the_cap(pool: PgPool) {
     signed_in.expect("sign in").expect("valid");
     assert!(waited >= REPLICA_WAIT, "sign-in waited {waited:?}");
     assert_eq!(db.session(&hash(10)).await.expect("session"), None);
+    assert!(
+        db.fresh_session(&hash(10))
+            .await
+            .expect("session")
+            .is_some(),
+        "a fresh session falls back to the primary"
+    );
 
     replicate(&pool).await;
     let (ended, waited) = timed(db.end_session(&hash(10))).await;

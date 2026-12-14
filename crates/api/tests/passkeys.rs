@@ -7,7 +7,10 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::{App, ORIGIN, assert_problem, field, form, json, location, session_cookie, text};
+use common::{
+    App, ORIGIN, assert_marked_fresh, assert_problem, field, form, json, location, session_cookie,
+    text,
+};
 use fantasma_api::{Keys, Limits, router};
 use fantasma_auth::Unconfigured;
 use ring::rand::SystemRandom;
@@ -281,6 +284,7 @@ async fn a_registered_passkey_signs_in(pool: PgPool) {
     let response = finish_sign_in(&app, &ceremony, authenticator.get(&options)).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_marked_fresh(&response);
     let fresh = session_cookie(&response).expect("session cookie");
     assert_ne!(fresh, cookie);
     assert_eq!(json(response).await["redirect"], "/account");
