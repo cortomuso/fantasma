@@ -1,3 +1,4 @@
+mod account;
 mod auth;
 mod grants;
 mod keys;
@@ -121,7 +122,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
-        .routes(routes!(auth::account))
+        .routes(routes!(account::account))
+        .routes(routes!(account::withdraw))
         .routes(routes!(grants::list))
         .routes(routes!(grants::revoke))
         .routes(routes!(oidc::authorize))

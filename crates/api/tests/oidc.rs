@@ -706,12 +706,13 @@ async fn requests_too_long_to_resume_go_back_to_the_client(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn sign_in_only_returns_to_authorization_requests(pool: PgPool) {
+async fn sign_in_only_returns_to_authorization_requests_or_the_account(pool: PgPool) {
     let app = App::new(pool).await;
     for return_to in [
         "https://evil.example/",
         "//evil.example/oauth/authorize?",
-        "/account",
+        "/account/grants",
+        "/account?after=x",
         "/oauth/authorize?\nx",
     ] {
         let body = format!(

@@ -6,18 +6,18 @@ use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fantasma_auth::{Token, pkce, redirect};
 use fantasma_store::{Client, CodeGrant, Session};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{MAX_RETURN_LEN, session, session_token, unavailable};
+use crate::auth::{
+    MAX_RETURN_LEN, form_token, same_origin, same_token, session, session_token, sign_in_form,
+    unavailable,
+};
 use crate::pages::{escape, page};
 use crate::tokens::{AccessClaims, verify_access_token};
 use crate::{AppState, Problem, cached, scopes};
@@ -181,16 +181,12 @@ fn resume_after_sign_in(raw: &str, current: Option<&Session>) -> String {
 }
 
 fn login_page(client: &Client, return_to: &str) -> Response {
-    let body = format!(
-        "<h1>Sign in to continue to {}</h1>\n\
-         <form method=\"post\" action=\"/auth/email\">\n\
-         <label>Email <input type=\"email\" name=\"email\" autocomplete=\"email\" required></label>\n\
-         <input type=\"hidden\" name=\"return_to\" value=\"{}\">\n\
-         <button type=\"submit\">Email me a sign-in link</button>\n</form>",
-        escape(&client.name),
-        escape(return_to)
-    );
-    page(StatusCode::OK, "Sign in to Fantasma", &body)
+    let heading = format!("Sign in to continue to {}", client.name);
+    page(
+        StatusCode::OK,
+        "Sign in to Fantasma",
+        &sign_in_form(&heading, return_to),
+    )
 }
 
 /// An authorization request that passed every check that does not depend on the user.
@@ -318,15 +314,9 @@ impl AuthorizeRequest {
     }
 }
 
-/// Ties a consent form to the browser's session and to the one request it answers, so another
-/// site can neither forge it nor replay it for a different request. The session token is secret.
+/// A consent form answers one authorization request, for one browser.
 fn consent_token(session: &Token, raw: &str) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"fantasma consent\0");
-    digest.update(session.encode());
-    digest.update(b"\0");
-    digest.update(raw);
-    URL_SAFE_NO_PAD.encode(digest.finalize())
+    form_token(session, "consent", raw)
 }
 
 fn consent_page(request: &AuthorizeRequest, raw: &str, token: &str) -> Response {
@@ -452,9 +442,7 @@ pub async fn consent(
         Problem::new(StatusCode::FORBIDDEN)
             .with_detail("consent must come from this browser's consent page")
     };
-    if let Some(origin) = headers.get(header::ORIGIN)
-        && origin.as_bytes() != state.public_url.origin().ascii_serialization().as_bytes()
-    {
+    if !same_origin(&state, &headers) {
         return Err(forbidden());
     }
     let Ok(Form(form)) = form else {
@@ -466,13 +454,7 @@ pub async fn consent(
     };
     let token = session_token(&headers).ok_or_else(forbidden)?;
     let expected = consent_token(&token, &form.request);
-    let matches = expected.len() == form.token.len()
-        && expected
-            .bytes()
-            .zip(form.token.bytes())
-            .fold(0, |diff, (a, b)| diff | (a ^ b))
-            == 0;
-    if !matches {
+    if !same_token(&expected, &form.token) {
         return Err(forbidden());
     }
     let session = session(&state, &headers).await?.ok_or_else(forbidden)?;

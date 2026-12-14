@@ -53,20 +53,82 @@
         "tags": [
           "auth"
         ],
+        "summary": "The signed-in account as JSON, or for browsers a page to manage it.",
         "operationId": "account",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Pages only: the client id the previous page of connected apps ended at.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The signed-in account",
+            "description": "The signed-in account; browsers asking for `text/html` get a page listing connected apps, or a sign-in form when signed out",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AccountView"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a client id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "401": {
             "description": "No valid session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/apps/withdraw": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The account page's withdraw button: what `DELETE /account/grants/{client_id}` does, for a form.",
+        "operationId": "withdraw",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "303": {
+            "description": "Access withdrawn, or there was none; back to /account"
+          },
+          "403": {
+            "description": "Posted from another site or without this browser's session",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -334,6 +396,29 @@
         "responses": {
           "204": {
             "description": "Signed out; the session cookie is cleared"
+          },
+          "303": {
+            "description": "Form posts: signed out, and the browser goes to /account"
+          },
+          "403": {
+            "description": "The form was posted from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The sign-out could not be confirmed; retry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -1347,7 +1432,7 @@
               "string",
               "null"
             ],
-            "description": "The authorization request to resume after signing in; must start with `/oauth/authorize?`."
+            "description": "Where to go after signing in: an authorization request starting with `/oauth/authorize?`,\nor `/account`."
           }
         }
       },
@@ -1496,6 +1581,24 @@
           },
           "sub": {
             "type": "string"
+          }
+        }
+      },
+      "WithdrawForm": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "token"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The application to cut off."
+          },
+          "token": {
+            "type": "string",
+            "description": "The anti-forgery token the account page carried."
           }
         }
       }

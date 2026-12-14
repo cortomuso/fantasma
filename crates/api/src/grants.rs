@@ -1,6 +1,6 @@
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use fantasma_store::Grant;
 use serde::{Deserialize, Serialize};
@@ -8,11 +8,10 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{session, unavailable};
+use crate::auth::{NO_STORE, session, unavailable};
 use crate::{AppState, Problem};
 
-const PAGE: i64 = 50;
-const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
+pub const PAGE: i64 = 50;
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
