@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH code AS (\n                 DELETE FROM authorization_codes WHERE code_hash = $1 RETURNING *\n             )\n             SELECT code.client_id, code.account_id, code.redirect_uri, code.scope,\n                    code.code_challenge, code.nonce, code.auth_time, accounts.email\n             FROM code JOIN accounts ON accounts.id = code.account_id\n             WHERE code.expires_at > now()",
+  "query": "WITH code AS (\n                 UPDATE authorization_codes SET redeemed_at = now()\n                 WHERE code_hash = $1 AND redeemed_at IS NULL AND expires_at > now()\n                 RETURNING *\n             )\n             SELECT code.client_id, code.account_id, code.redirect_uri, code.scope,\n                    code.code_challenge, code.nonce, code.auth_time, accounts.email\n             FROM code JOIN accounts ON accounts.id = code.account_id",
   "describe": {
     "columns": [
       {
@@ -108,5 +108,5 @@
       false
     ]
   },
-  "hash": "cae26da48b90f5144743b4750c6065d74293de125634210a224b0e09438662ae"
+  "hash": "15c865fe9327f4e902635cbdb950bf54a9fac0a3e33e66ec7ccc49a096e84cd3"
 }

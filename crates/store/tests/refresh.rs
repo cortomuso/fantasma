@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use fantasma_store::{Db, RefreshGrant, RefreshLifetime, Rotation, TokenHash};
+use fantasma_store::{
+    CodeGrant, Db, Redemption, RefreshGrant, RefreshLifetime, Rotation, TokenHash,
+};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -12,6 +14,44 @@ const LIFETIME: RefreshLifetime = RefreshLifetime {
 
 fn hash(seed: u8) -> TokenHash {
     [seed; 32]
+}
+
+/// Issues the code `code` for `grant` and redeems it, as the token endpoint does before it starts a family.
+async fn redeemed_code(db: &Db, code: u8, grant: &RefreshGrant) {
+    let code_grant = CodeGrant {
+        client_id: grant.client_id,
+        account_id: grant.account_id,
+        redirect_uri: "https://app.example/callback".into(),
+        scope: grant.scope.clone(),
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+        nonce: None,
+        auth_time: grant.auth_time,
+    };
+    db.create_authorization_code(&hash(code), &code_grant, Duration::from_mins(1))
+        .await
+        .expect("code");
+    assert!(matches!(
+        db.redeem_authorization_code(&hash(code))
+            .await
+            .expect("redeem"),
+        Redemption::Redeemed(_)
+    ));
+}
+
+async fn start_family(
+    db: &Db,
+    code: u8,
+    family: Uuid,
+    token: u8,
+    grant: &RefreshGrant,
+    lifetime: &RefreshLifetime,
+) {
+    redeemed_code(db, code, grant).await;
+    assert!(
+        db.create_refresh_family(&hash(code), family, &hash(token), grant, lifetime)
+            .await
+            .expect("family")
+    );
 }
 
 struct Fixture {
@@ -49,9 +89,7 @@ async fn fixture(pool: PgPool) -> Fixture {
         auth_time: OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("time"),
     };
     let family = Uuid::from_bytes([1; 16]);
-    db.create_refresh_family(family, &hash(1), &grant, &LIFETIME)
-        .await
-        .expect("family");
+    start_family(&db, 100, family, 1, &grant, &LIFETIME).await;
     Fixture { db, grant, family }
 }
 
@@ -163,9 +201,7 @@ async fn idle_and_absolute_lifetimes_both_end_a_family(pool: PgPool) {
         idle: Duration::from_hours(24),
         absolute: Duration::from_hours(1),
     };
-    f.db.create_refresh_family(family, &hash(5), &f.grant, &short)
-        .await
-        .expect("family");
+    start_family(&f.db, 101, family, 5, &f.grant, &short).await;
     let rotation =
         f.db.rotate_refresh_token(
             family,
@@ -269,4 +305,101 @@ async fn deleting_the_account_ends_its_families(pool: PgPool) {
         .await
         .expect("delete");
     assert_eq!(f.rotate(1, 2).await, Rotation::Invalid);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn presenting_its_code_again_revokes_a_family(pool: PgPool) {
+    let f = fixture(pool).await;
+    assert_eq!(
+        f.db.redeem_authorization_code(&hash(100))
+            .await
+            .expect("replay"),
+        Redemption::Replayed
+    );
+    assert_eq!(f.rotate(1, 2).await, Rotation::Invalid);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn no_family_starts_from_a_code_presented_again(pool: PgPool) {
+    let f = fixture(pool).await;
+    redeemed_code(&f.db, 102, &f.grant).await;
+    assert_eq!(
+        f.db.redeem_authorization_code(&hash(102))
+            .await
+            .expect("replay"),
+        Redemption::Replayed
+    );
+
+    let family = Uuid::from_bytes([2; 16]);
+    assert!(
+        !f.db
+            .create_refresh_family(&hash(102), family, &hash(7), &f.grant, &LIFETIME)
+            .await
+            .expect("family")
+    );
+    assert_eq!(
+        f.db.active_refresh_token(family, &hash(7))
+            .await
+            .expect("active"),
+        None
+    );
+}
+
+/// Waits until `count` connections to the test database are blocked on a lock.
+async fn wait_for_lock_waiters(db: &Db, count: i64) {
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(db.write())
+        .await
+        .expect("waiters");
+        if waiting == count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_replay_queued_behind_the_family_being_created_still_revokes_it(pool: PgPool) {
+    let f = fixture(pool).await;
+    redeemed_code(&f.db, 102, &f.grant).await;
+    let family = Uuid::from_bytes([2; 16]);
+    let mut holder = f.db.write().begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM authorization_codes WHERE code_hash = $1 FOR UPDATE")
+        .bind(&hash(102)[..])
+        .execute(&mut *holder)
+        .await
+        .expect("lock the code");
+
+    let creating = {
+        let (db, grant) = (f.db.clone(), f.grant.clone());
+        tokio::spawn(async move {
+            db.create_refresh_family(&hash(102), family, &hash(7), &grant, &LIFETIME)
+                .await
+                .expect("family")
+        })
+    };
+    wait_for_lock_waiters(&f.db, 1).await;
+    let replaying = {
+        let db = f.db.clone();
+        tokio::spawn(async move {
+            db.redeem_authorization_code(&hash(102))
+                .await
+                .expect("replay")
+        })
+    };
+    wait_for_lock_waiters(&f.db, 2).await;
+    holder.commit().await.expect("release");
+
+    assert!(creating.await.expect("task"), "first in line, so created");
+    assert_eq!(replaying.await.expect("task"), Redemption::Replayed);
+    assert_eq!(
+        f.db.active_refresh_token(family, &hash(7))
+            .await
+            .expect("active"),
+        None
+    );
 }

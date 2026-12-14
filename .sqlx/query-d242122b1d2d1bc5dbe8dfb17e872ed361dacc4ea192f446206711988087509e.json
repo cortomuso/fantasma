@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM authorization_codes WHERE code_hash = $1\n               RETURNING redeemed_at IS NOT NULL AS \"redeemed!\", refresh_family_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "redeemed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "refresh_family_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "authorization_codes",
+            "name": "refresh_family_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      true
+    ]
+  },
+  "hash": "d242122b1d2d1bc5dbe8dfb17e872ed361dacc4ea192f446206711988087509e"
+}

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use fantasma_store::{CodeGrant, Db, RotationPolicy, TokenHash};
+use fantasma_store::{CodeGrant, Db, Redemption, RotationPolicy, TokenHash};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -78,7 +78,7 @@ async fn creates_and_finds_clients(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn a_code_redeems_once(pool: PgPool) {
+async fn a_code_redeems_once_and_a_second_presentation_is_a_replay(pool: PgPool) {
     let db = Db::from_pool(pool);
     let account_id = account(&db).await;
     let client = db
@@ -90,25 +90,27 @@ async fn a_code_redeems_once(pool: PgPool) {
         .await
         .expect("code");
 
-    let redeemed = db
+    let Redemption::Redeemed(redeemed) = db
         .redeem_authorization_code(&hash(1))
         .await
         .expect("redeem")
-        .expect("valid");
+    else {
+        panic!("a live code redeems");
+    };
     assert_eq!(redeemed.grant, grant);
     assert_eq!(redeemed.email, "mario@example.it");
-    assert_eq!(
-        db.redeem_authorization_code(&hash(1))
-            .await
-            .expect("redeem"),
-        None
-    );
-    assert_eq!(
-        db.redeem_authorization_code(&hash(2))
-            .await
-            .expect("redeem"),
-        None
-    );
+    for (seed, expected) in [
+        (1, Redemption::Replayed),
+        (1, Redemption::Invalid),
+        (2, Redemption::Invalid),
+    ] {
+        assert_eq!(
+            db.redeem_authorization_code(&hash(seed))
+                .await
+                .expect("redeem"),
+            expected
+        );
+    }
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -128,6 +130,12 @@ async fn expired_codes_do_not_redeem_and_are_swept(pool: PgPool) {
         .await
         .expect("code");
     }
+    assert!(matches!(
+        db.redeem_authorization_code(&hash(2))
+            .await
+            .expect("redeem"),
+        Redemption::Redeemed(_)
+    ));
     shift(
         &db,
         "UPDATE authorization_codes SET expires_at = expires_at - make_interval(secs => $1)",
@@ -138,12 +146,12 @@ async fn expired_codes_do_not_redeem_and_are_swept(pool: PgPool) {
         db.redeem_authorization_code(&hash(1))
             .await
             .expect("redeem"),
-        None
+        Redemption::Invalid
     );
     assert_eq!(
         db.sweep_expired().await.expect("sweep"),
         1,
-        "the code not yet redeemed"
+        "the spent code, kept only until it expired"
     );
 }
 

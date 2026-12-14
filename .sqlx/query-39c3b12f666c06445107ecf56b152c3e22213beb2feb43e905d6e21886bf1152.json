@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH code AS (\n                 UPDATE authorization_codes SET refresh_family_id = $1 WHERE code_hash = $2 RETURNING 1\n             )\n             INSERT INTO refresh_tokens\n                 (family_id, token_hash, client_id, account_id, scope, auth_time, expires_at, absolute_expires_at)\n             SELECT $1, $3, $4, $5, $6, $7,\n                    now() + make_interval(secs => least($8::float8, $9::float8)), now() + make_interval(secs => $9)\n             FROM code",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "39c3b12f666c06445107ecf56b152c3e22213beb2feb43e905d6e21886bf1152"
+}
