@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{
-    App, ORIGIN, assert_problem, form, json, request_link, session_cookie, sign_in, text,
+    App, ORIGIN, assert_problem, cookies, form, json, request_link, session_cookie, sign_in, text,
 };
 use fantasma_api::{MAGIC_LINK_COOLDOWN, SESSION_COOKIE};
 use fantasma_auth::{Mail, Mailer, Sending, Unconfigured};
@@ -345,6 +345,29 @@ async fn signing_out_ends_the_session(pool: PgPool) {
         .body(Body::empty())
         .expect("request");
     assert_eq!(app.send(anonymous).await.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_new_session_works_before_the_replica_has_it(pool: PgPool) {
+    let app = App::with_stalled_replica(pool).await;
+    app.request_link("mario@example.it").await;
+    let response = app.sign_in(&app.outbox.token()).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let browser = cookies(&response);
+    let session = session_cookie(&response).expect("session cookie");
+
+    let account = app.account(Some(&browser)).await;
+    assert_eq!(account.status(), StatusCode::OK);
+    assert_eq!(json(account).await["email"], "mario@example.it");
+    // A session cookie alone still reads only the replica.
+    assert_problem(app.account(Some(&session)).await, StatusCode::UNAUTHORIZED).await;
+
+    let logout = Request::post("/auth/logout")
+        .header(header::COOKIE, &browser)
+        .body(Body::empty())
+        .expect("request");
+    assert_eq!(app.send(logout).await.status(), StatusCode::NO_CONTENT);
+    assert_problem(app.account(Some(&browser)).await, StatusCode::UNAUTHORIZED).await;
 }
 
 #[tokio::test]
