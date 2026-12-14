@@ -17,7 +17,7 @@ pub const SWEEP_BATCH: i64 = 1_000;
 
 /// How long sign-in and sign-out wait for the replica to catch up. They look again after
 /// `REPLICA_POLL`, doubling the gap up to `REPLICA_POLL_MAX`: at most about 15 looks per wait.
-const REPLICA_WAIT: Duration = Duration::from_secs(2);
+pub const REPLICA_WAIT: Duration = Duration::from_secs(2);
 const REPLICA_POLL: Duration = Duration::from_millis(10);
 const REPLICA_POLL_MAX: Duration = Duration::from_millis(200);
 
