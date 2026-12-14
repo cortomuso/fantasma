@@ -4,3 +4,5 @@ extend-ignore-re = ["\\b[0-9a-f]{16,}\\b"]
 [default.extend-words]
 # COSE_Key, the key format WebAuthn credentials carry (RFC 9052).
 cose = "cose"
+# Serie A, the Italian top-flight competition the registry imports.
+serie = "serie"

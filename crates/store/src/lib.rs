@@ -5,6 +5,7 @@ mod grants;
 mod oidc;
 mod passkeys;
 mod refresh;
+mod registry;
 
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ pub use grants::Grant;
 pub use oidc::{CodeGrant, RedeemedCode, Redemption, RotationPolicy, StoredKey};
 pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
+pub use registry::{Licence, Position, Source};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 
