@@ -74,18 +74,29 @@ impl Keys {
             .clone()
     }
 
-    /// Mints a successor if rotation is due, then reloads the published keys.
+    /// Mints a successor if rotation is due, then reloads the published keys if they changed.
     pub async fn refresh(&self, db: &Db, kek: &Kek) -> Result<(), KeysError> {
-        let (candidate, pkcs8) = SigningKey::generate();
-        let sealed = kek.seal(candidate.kid(), &pkcs8);
-        if db
-            .rotate_signing_key(candidate.kid(), &sealed, ROTATION)
-            .await?
+        if db.rotation_due(ROTATION).await? {
+            let (candidate, pkcs8) = SigningKey::generate();
+            let sealed = kek.seal(candidate.kid(), &pkcs8);
+            if db
+                .rotate_signing_key(candidate.kid(), &sealed, ROTATION)
+                .await?
+            {
+                tracing::info!(kid = candidate.kid(), "minted a signing key");
+            }
+        }
+        let stored_keys = db.signing_keys().await?;
+        if self
+            .current()
+            .keys
+            .iter()
+            .map(|(_, key)| key.kid())
+            .eq(stored_keys.iter().map(|stored| stored.kid.as_str()))
         {
-            tracing::info!(kid = candidate.kid(), "minted a signing key");
+            return Ok(());
         }
         let mut keys = Vec::new();
-        let stored_keys = db.signing_keys().await?;
         let now = OffsetDateTime::now_utc();
         for stored in stored_keys {
             let key = SigningKey::from_pkcs8(&kek.open(&stored.kid, &stored.sealed_pkcs8)?)?;

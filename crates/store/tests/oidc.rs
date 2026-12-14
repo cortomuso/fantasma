@@ -151,11 +151,13 @@ async fn expired_codes_do_not_redeem_and_are_swept(pool: PgPool) {
 async fn the_first_key_signs_at_once_and_successors_wait(pool: PgPool) {
     let db = Db::from_pool(pool);
     assert_eq!(db.signing_keys().await.expect("keys"), []);
+    assert!(db.rotation_due(POLICY).await.expect("due"));
     assert!(
         db.rotate_signing_key("k1", b"sealed-1", POLICY)
             .await
             .expect("rotate")
     );
+    assert!(!db.rotation_due(POLICY).await.expect("due"));
     assert!(
         !db.rotate_signing_key("k2", b"sealed-2", POLICY)
             .await
@@ -175,11 +177,13 @@ async fn the_first_key_signs_at_once_and_successors_wait(pool: PgPool) {
         POLICY.rotate_after,
     )
     .await;
+    assert!(db.rotation_due(POLICY).await.expect("due"));
     assert!(
         db.rotate_signing_key("k2", b"sealed-2", POLICY)
             .await
             .expect("rotate")
     );
+    assert!(!db.rotation_due(POLICY).await.expect("due"));
     let keys = db.signing_keys().await.expect("keys");
     assert_eq!(
         keys.iter().map(|key| key.kid.as_str()).collect::<Vec<_>>(),
@@ -246,6 +250,10 @@ async fn a_lapsed_keyring_restarts_at_once(pool: PgPool) {
         .execute(db.write())
         .await
         .expect("retire");
+    assert!(
+        db.rotation_due(POLICY).await.expect("due"),
+        "a fresh key that no longer publishes"
+    );
     assert!(
         db.rotate_signing_key("k2", b"sealed-2", POLICY)
             .await

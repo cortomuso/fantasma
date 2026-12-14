@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT NOT (coalesce(bool_or(created_at > now() - make_interval(secs => $1)), false)\n                       AND count(*) FILTER (WHERE retires_at IS NULL OR retires_at > now()) > 0) AS \"due!\"\n               FROM signing_keys",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "due!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7fef73b4a97d502e8956955f94b44455bf883f1ef3aa3d3c04cb21b320feee8b"
+}
