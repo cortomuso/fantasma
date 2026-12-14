@@ -4,12 +4,13 @@ use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Form, FromRequest, Json, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fantasma_auth::{Email, Mail, Token};
-use fantasma_store::{Account, Session};
-use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use fantasma_store::Session;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
-use uuid::Uuid;
 
 use crate::pages::{escape, page};
 use crate::{AppState, Problem};
@@ -21,9 +22,11 @@ pub const SESSION_TTL: Duration = Duration::from_hours(30 * 24);
 /// `__Host-` binds the cookie to this exact origin: Secure, no Domain, Path `/`.
 pub const SESSION_COOKIE: &str = "__Host-session";
 
-const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
-/// The only place sign-in may hand the browser back to: an authorization request it interrupted.
+pub const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
+/// Where sign-in may hand the browser back to: an authorization request it interrupted,
+/// or the account page.
 const RETURN_PREFIX: &str = "/oauth/authorize?";
+pub const ACCOUNT_PAGE: &str = "/account";
 pub const MAX_RETURN_LEN: usize = 4096;
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -31,7 +34,8 @@ pub struct SignInRequest {
     /// Where to send the sign-in link. The account is created on first sign-in.
     #[schema(example = "mario.rossi@example.it")]
     email: String,
-    /// The authorization request to resume after signing in; must start with `/oauth/authorize?`.
+    /// Where to go after signing in: an authorization request starting with `/oauth/authorize?`,
+    /// or `/account`.
     #[serde(default)]
     return_to: Option<String>,
 }
@@ -41,26 +45,6 @@ pub struct SignInRequest {
 pub struct MagicLink {
     /// The single-use token from the emailed link.
     token: String,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct AccountView {
-    #[schema(value_type = String, format = "uuid")]
-    id: Uuid,
-    email: String,
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    created_at: OffsetDateTime,
-}
-
-impl From<Account> for AccountView {
-    fn from(account: Account) -> Self {
-        Self {
-            id: account.id,
-            email: account.email,
-            created_at: account.created_at,
-        }
-    }
 }
 
 pub fn unavailable(error: &impl std::fmt::Display) -> Problem {
@@ -74,9 +58,54 @@ fn invalid_link() -> Problem {
 }
 
 fn is_return_to(path: &str) -> bool {
-    path.starts_with(RETURN_PREFIX)
-        && path.len() <= MAX_RETURN_LEN
-        && !path.bytes().any(|byte| byte.is_ascii_control())
+    path == ACCOUNT_PAGE
+        || (path.starts_with(RETURN_PREFIX)
+            && path.len() <= MAX_RETURN_LEN
+            && !path.bytes().any(|byte| byte.is_ascii_control()))
+}
+
+/// The form that emails a sign-in link and comes back to `return_to` afterwards.
+pub fn sign_in_form(heading: &str, return_to: &str) -> String {
+    format!(
+        "<h1>{}</h1>\n\
+         <form method=\"post\" action=\"/auth/email\">\n\
+         <label>Email <input type=\"email\" name=\"email\" autocomplete=\"email\" required></label>\n\
+         <input type=\"hidden\" name=\"return_to\" value=\"{}\">\n\
+         <button type=\"submit\">Email me a sign-in link</button>\n</form>",
+        escape(heading),
+        escape(return_to)
+    )
+}
+
+/// Whether a request came from our own pages. Browsers send `Origin` with every form POST;
+/// requests without one are not from a browser, so they carry no ambient cookie to abuse.
+pub fn same_origin(state: &AppState, headers: &HeaderMap) -> bool {
+    headers.get(header::ORIGIN).is_none_or(|origin| {
+        origin.as_bytes() == state.public_url.origin().ascii_serialization().as_bytes()
+    })
+}
+
+/// Ties a form to the browser's session, to what it does and to what it acts on, so another
+/// site can neither forge it nor replay it for something else. The session token is secret.
+pub fn form_token(session: &Token, purpose: &str, subject: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"fantasma ");
+    digest.update(purpose);
+    digest.update(b"\0");
+    digest.update(session.encode());
+    digest.update(b"\0");
+    digest.update(subject);
+    URL_SAFE_NO_PAD.encode(digest.finalize())
+}
+
+/// Compares a submitted form token with the expected one in constant time.
+pub fn same_token(expected: &str, submitted: &str) -> bool {
+    expected.len() == submitted.len()
+        && expected
+            .bytes()
+            .zip(submitted.bytes())
+            .fold(0, |diff, (a, b)| diff | (a ^ b))
+            == 0
 }
 
 fn is_form(headers: &HeaderMap) -> bool {
@@ -173,7 +202,7 @@ async fn request_magic_link(
     let return_to = request.return_to.filter(|path| !path.is_empty());
     if return_to.as_deref().is_some_and(|path| !is_return_to(path)) {
         return Err(Problem::new(StatusCode::UNPROCESSABLE_ENTITY)
-            .with_detail("return_to must be an authorization request"));
+            .with_detail("return_to must be an authorization request or /account"));
     }
     let token = Token::generate();
     let hash = token.hash();
@@ -257,9 +286,7 @@ pub async fn sign_in(
     headers: HeaderMap,
     form: Result<Form<MagicLink>, FormRejection>,
 ) -> Result<Response, Problem> {
-    if let Some(origin) = headers.get(header::ORIGIN)
-        && origin.as_bytes() != state.public_url.origin().ascii_serialization().as_bytes()
-    {
+    if !same_origin(&state, &headers) {
         return Err(Problem::new(StatusCode::FORBIDDEN).with_detail("cross-origin sign-in"));
     }
     let link = form
@@ -282,7 +309,7 @@ pub async fn sign_in(
     let destination = sign_in
         .return_to
         .filter(|path| is_return_to(path))
-        .unwrap_or_else(|| "/account".to_owned());
+        .unwrap_or_else(|| ACCOUNT_PAGE.to_owned());
     Ok((
         [
             (header::SET_COOKIE, cookie),
@@ -294,38 +321,23 @@ pub async fn sign_in(
 }
 
 #[utoipa::path(
-    get,
-    path = "/account",
-    tag = "auth",
-    responses(
-        (status = 200, description = "The signed-in account", body = AccountView),
-        (status = 401, description = "No valid session", body = Problem, content_type = "application/problem+json")
-    )
-)]
-pub async fn account(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Response, Problem> {
-    let session = session(&state, &headers)
-        .await?
-        .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED))?;
-    Ok((
-        [(header::CACHE_CONTROL, NO_STORE)],
-        Json(AccountView::from(session.account)),
-    )
-        .into_response())
-}
-
-#[utoipa::path(
     post,
     path = "/auth/logout",
     tag = "auth",
-    responses((status = 204, description = "Signed out; the session cookie is cleared"))
+    responses(
+        (status = 204, description = "Signed out; the session cookie is cleared"),
+        (status = 303, description = "Form posts: signed out, and the browser goes to /account"),
+        (status = 403, description = "The form was posted from another site", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The sign-out could not be confirmed; retry", body = Problem, content_type = "application/problem+json")
+    )
 )]
 pub async fn sign_out(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, Problem> {
+    if !same_origin(&state, &headers) {
+        return Err(Problem::new(StatusCode::FORBIDDEN).with_detail("cross-origin sign-out"));
+    }
     if let Some(session) = session_token(&headers) {
         state
             .db
@@ -335,6 +347,9 @@ pub async fn sign_out(
     }
     let clear = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax");
     let clear = HeaderValue::from_str(&clear).map_err(|error| unavailable(&error))?;
+    if is_form(&headers) {
+        return Ok(([(header::SET_COOKIE, clear)], Redirect::to(ACCOUNT_PAGE)).into_response());
+    }
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
 }
 

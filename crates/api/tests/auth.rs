@@ -168,7 +168,7 @@ async fn the_login_form_gets_errors_as_pages(pool: PgPool) {
         ),
         ("nothing=here", StatusCode::UNPROCESSABLE_ENTITY, "email"),
         (
-            "email=mario%40example.it&return_to=%2Faccount",
+            "email=mario%40example.it&return_to=%2Faccount%2Fgrants",
             StatusCode::UNPROCESSABLE_ENTITY,
             "return_to must be an authorization request",
         ),
