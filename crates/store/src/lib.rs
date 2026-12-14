@@ -23,6 +23,9 @@ pub enum Error {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Migrate(#[from] MigrateError),
+    /// A write committed on the primary but the replica did not show it within `REPLICA_WAIT`.
+    #[error("the replica did not catch up")]
+    ReplicaBehind,
 }
 
 #[derive(Debug, Clone)]

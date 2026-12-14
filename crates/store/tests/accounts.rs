@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use fantasma_store::{Db, REPLICA_WAIT, SWEEP_BATCH, TokenHash};
+use fantasma_store::{Db, Error, REPLICA_WAIT, SWEEP_BATCH, TokenHash};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -316,7 +316,7 @@ async fn sign_in_and_sign_out_wait_for_the_replica(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn a_failing_replica_does_not_fail_sign_in_or_sign_out(pool: PgPool) {
+async fn a_failing_replica_fails_sign_out_but_not_sign_in(pool: PgPool) {
     let replica = lagging_replica(&pool).await;
     replica.close().await;
     let db = Db::with_replica(pool.clone(), replica);
@@ -329,7 +329,7 @@ async fn a_failing_replica_does_not_fail_sign_in_or_sign_out(pool: PgPool) {
         .expect("valid");
     db.end_session(&hash(10))
         .await
-        .expect("ended on the primary");
+        .expect_err("the replica cannot confirm the sign-out");
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
         .fetch_one(&pool)
         .await
@@ -352,7 +352,10 @@ async fn sign_in_and_sign_out_stop_waiting_at_the_cap(pool: PgPool) {
 
     replicate(&pool).await;
     let (ended, waited) = timed(db.end_session(&hash(10))).await;
-    ended.expect("end");
+    assert!(
+        matches!(ended, Err(Error::ReplicaBehind)),
+        "sign-out fails rather than report a revocation the replica ignores"
+    );
     assert!(waited >= REPLICA_WAIT, "sign-out waited {waited:?}");
     assert!(
         db.session(&hash(10)).await.expect("session").is_some(),

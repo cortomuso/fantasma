@@ -146,7 +146,10 @@ impl Db {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.await_replica(session, true).await;
+        // Failing here would strand the user: the link is spent. They can sign in again instead.
+        if let Err(error) = self.await_replica(session, true).await {
+            tracing::warn!(%error, "sign-in not yet on the replica");
+        }
         Ok(Some(SignIn {
             account,
             return_to: link.return_to,
@@ -159,36 +162,30 @@ impl Db {
         session_on(self.read(), session).await
     }
 
+    /// Ends a session and waits until the replica, which `session()` reads, stops accepting it.
+    /// Fails when the replica does not confirm, so a caller never reports a sign-out that a
+    /// lagging replica would still honour. Ending again is harmless, so the caller can retry.
     pub async fn end_session(&self, session: &TokenHash) -> Result<(), Error> {
         sqlx::query!("DELETE FROM sessions WHERE token_hash = $1", &session[..])
             .execute(self.write())
             .await?;
-        self.await_replica(session, false).await;
-        Ok(())
+        self.await_replica(session, false).await
     }
 
     /// Waits until the replica sees the session as live or ended, so the request after a sign-in
-    /// or sign-out sees it too. The write has already committed, so a replica error or
-    /// `REPLICA_WAIT` ends the wait with a warning rather than fail it.
-    async fn await_replica(&self, session: &TokenHash, live: bool) {
+    /// or sign-out sees it too. Fails on a replica error or after `REPLICA_WAIT`.
+    async fn await_replica(&self, session: &TokenHash, live: bool) -> Result<(), Error> {
         let Some(replica) = &self.replica else {
-            return;
+            return Ok(());
         };
-        let write = if live { "sign-in" } else { "sign-out" };
         let deadline = Instant::now() + REPLICA_WAIT;
         let mut poll = REPLICA_POLL;
         loop {
-            match session_on(replica, session).await {
-                Ok(found) if found.is_some() == live => return,
-                Ok(_) if Instant::now() >= deadline => {
-                    tracing::warn!(write, wait = ?REPLICA_WAIT, "replica did not catch up");
-                    return;
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(write, %error, "replica unavailable");
-                    return;
-                }
+            if session_on(replica, session).await?.is_some() == live {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::ReplicaBehind);
             }
             tokio::time::sleep(poll.min(deadline.saturating_duration_since(Instant::now()))).await;
             poll = (poll * 2).min(REPLICA_POLL_MAX);
