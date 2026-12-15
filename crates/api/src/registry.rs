@@ -42,6 +42,27 @@ impl TryFrom<u16> for Limit {
     }
 }
 
+/// A Wikidata item id such as `Q20010812`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "String")]
+struct WikidataId(String);
+
+impl TryFrom<String> for WikidataId {
+    type Error = &'static str;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        let digits = id.strip_prefix('Q').unwrap_or_default();
+        if !digits.is_empty()
+            && !digits.starts_with('0')
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            Ok(Self(id))
+        } else {
+            Err("wikidata must be an item id like Q20010812")
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PlayersQuery {
@@ -51,6 +72,10 @@ pub struct PlayersQuery {
     #[serde(default)]
     #[param(value_type = Option<u16>, minimum = 1, maximum = 500, default = 100)]
     limit: Limit,
+    /// Only the player Wikidata knows by this item id, for clients that map their own ids to
+    /// Wikidata. The page then holds at most one player.
+    #[param(value_type = Option<String>, example = "Q20010812")]
+    wikidata: Option<WikidataId>,
 }
 
 fn source_name(source: Source) -> &'static str {
@@ -400,7 +425,7 @@ pub async fn club(
     responses(
         (status = 200, description = "A page of players in id order", body = PlayersPage),
         (status = 304, description = "The cached copy is current"),
-        (status = 400, description = "`after` is not a uuid, or `limit` is not 1 to 500", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`after` is not a uuid, `limit` is not 1 to 500, or `wikidata` is not an item id or comes with `after`", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The registry is unavailable", body = Problem, content_type = "application/problem+json")
     )
 )]
@@ -412,9 +437,30 @@ pub async fn players(
     let Query(PlayersQuery {
         after,
         limit: Limit(limit),
+        wikidata,
     }) = query.map_err(|rejection| {
         Problem::new(StatusCode::BAD_REQUEST).with_detail(rejection.body_text())
     })?;
+    if let Some(WikidataId(qid)) = wikidata {
+        if after.is_some() {
+            return Err(Problem::new(StatusCode::BAD_REQUEST)
+                .with_detail("wikidata names one player, so it takes no after"));
+        }
+        let players = db
+            .player_by_source_id(Source::Wikidata, &qid)
+            .await
+            .map_err(|error| unavailable(&error))?
+            .into_iter()
+            .map(PlayerView::from)
+            .collect();
+        return Ok(reply(
+            &headers,
+            &PlayersPage {
+                players,
+                next: None,
+            },
+        ));
+    }
     // One row past the page tells whether another page follows.
     let mut players = db
         .players(after, i64::from(limit) + 1)

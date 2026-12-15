@@ -341,6 +341,25 @@ impl Db {
         .await?;
         Ok(rows.into_iter().map(Stored::from).collect())
     }
+
+    /// The player a source knows by `source_id`, such as a Wikidata QID.
+    pub async fn player_by_source_id(
+        &self,
+        source: Source,
+        source_id: &str,
+    ) -> Result<Option<Stored<Player>>, Error> {
+        let row = sqlx::query_as!(
+            PlayerRow,
+            r#"SELECT id, name, date_of_birth, position AS "position: Position",
+                      source AS "source: Source", source_id, licence AS "licence: Licence"
+               FROM players WHERE source = $1 AND source_id = $2"#,
+            source as Source,
+            source_id,
+        )
+        .fetch_optional(self.read())
+        .await?;
+        Ok(row.map(Stored::from))
+    }
 }
 
 async fn upsert_competition(

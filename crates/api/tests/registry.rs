@@ -420,6 +420,40 @@ async fn an_import_that_renames_a_player_changes_its_etag(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_client_finds_a_player_by_wikidata_id(pool: PgPool) {
+    let app = App::new(pool).await;
+    import(
+        &app.db,
+        &serie_a(
+            2026,
+            vec![inter()],
+            vec![lautaro("Lautaro Martínez"), unknown(1)],
+        ),
+    )
+    .await;
+
+    let page = get(&app, "/v1/players?wikidata=Q28034977").await;
+    let players = page["players"].as_array().expect("players");
+    assert_eq!(players.len(), 1);
+    assert_eq!(players[0]["attribution"], wikidata("Q28034977"));
+    assert_eq!(page["next"], Value::Null);
+    assert_eq!(
+        get(&app, "/v1/players?wikidata=Q1").await,
+        json!({ "players": [], "next": null })
+    );
+
+    for uri in [
+        "/v1/players?wikidata=28034977",
+        "/v1/players?wikidata=Q",
+        "/v1/players?wikidata=Q028034977",
+        "/v1/players?wikidata=Q1x",
+        &format!("/v1/players?wikidata=Q28034977&after={MISSING}"),
+    ] {
+        assert_problem(app.get(uri, None).await, StatusCode::BAD_REQUEST).await;
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn unknown_ids_are_not_found_and_malformed_ones_are_bad_requests(pool: PgPool) {
     let app = App::new(pool).await;
     import(&app.db, &serie_a(2026, vec![inter()], vec![unknown(1)])).await;

@@ -1674,6 +1674,16 @@
               "maximum": 500,
               "minimum": 1
             }
+          },
+          {
+            "name": "wikidata",
+            "in": "query",
+            "description": "Only the player Wikidata knows by this item id, for clients that map their own ids to\nWikidata. The page then holds at most one player.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "Q20010812"
           }
         ],
         "responses": {
@@ -1691,7 +1701,7 @@
             "description": "The cached copy is current"
           },
           "400": {
-            "description": "`after` is not a uuid, or `limit` is not 1 to 500",
+            "description": "`after` is not a uuid, `limit` is not 1 to 500, or `wikidata` is not an item id or comes with `after`",
             "content": {
               "application/problem+json": {
                 "schema": {
