@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id FROM seasons s JOIN competitions c ON c.id = s.competition_id\n             WHERE c.source = $1 AND c.source_id = $2 AND s.name = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        },
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "333e1b167a2be2846d63f1ee8645f76833317ce4c91ad2ded910b66a43d90d63"
+}

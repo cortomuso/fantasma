@@ -1,13 +1,19 @@
 //! The football registry, imported only from openly licensed sources.
 
+mod http;
+pub mod itwiki;
+mod mediawiki;
 mod provenance;
 mod sparql;
 pub mod wikidata;
+mod wikitext;
 
 use std::fmt;
 use std::str::FromStr;
 
-pub use sparql::{Endpoint, Sparql};
+pub use http::Endpoint;
+pub use mediawiki::MediaWiki;
+pub use sparql::Sparql;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -15,9 +21,9 @@ pub enum Error {
     SeasonName(String),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
-    #[error("the SPARQL endpoint answered {0}")]
+    #[error("the server answered {0}")]
     Status(reqwest::StatusCode),
-    #[error("malformed SPARQL results: {0}")]
+    #[error("malformed response: {0}")]
     Malformed(String),
     #[error("Wikidata has no Serie A season {0}")]
     NoSeason(SeasonName),
@@ -34,8 +40,22 @@ pub enum Error {
         listed: usize,
         participants: usize,
     },
-    #[error("{0} has neither an Italian nor an English label")]
+    #[error("{0} has no Italian, English or language-independent label")]
     Unnamed(wikidata::Qid),
+    #[error(
+        "the registry has no clubs in Serie A {0}: run `fantasma import wikidata --season {0}` first"
+    )]
+    NotImported(SeasonName),
+    #[error("{0} has no Italian Wikipedia article")]
+    NoArticle(wikidata::Qid),
+    #[error("Italian Wikipedia has no page {0:?}")]
+    NoPage(String),
+    #[error("{0:?} has no revision that has stood unreverted for 48 hours")]
+    Unsettled(String),
+    #[error("{page:?} has a squad row with no name or an unknown role: {row}")]
+    Row { page: String, row: String },
+    #[error("{page:?} lists {listed} players with the club, outside the 18 to 45 a squad has")]
+    SquadSize { page: String, listed: usize },
     #[error(transparent)]
     Store(#[from] fantasma_store::Error),
 }

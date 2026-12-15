@@ -1,0 +1,5 @@
+{"head":{"vars":["subject", "it", "en"]},"results":{"bindings":[
+{"en": {"type": "literal", "value": "Francesco Pio Esposito", "xml:lang": "en"}, "it": {"type": "literal", "value": "Pio Esposito", "xml:lang": "it"}, "subject": {"type": "uri", "value": "http://www.wikidata.org/entity/Q119237165"}},
+{"en": {"type": "literal", "value": "John Stones", "xml:lang": "en"}, "it": {"type": "literal", "value": "John Stones", "xml:lang": "it"}, "subject": {"type": "uri", "value": "http://www.wikidata.org/entity/Q2025900"}},
+{"en": {"type": "literal", "value": "Lautaro Martínez", "xml:lang": "en"}, "it": {"type": "literal", "value": "Lautaro Martínez", "xml:lang": "it"}, "subject": {"type": "uri", "value": "http://www.wikidata.org/entity/Q21484126"}}
+]}}

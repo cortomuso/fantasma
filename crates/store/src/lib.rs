@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgPool, PgPoolOptions};
+use uuid::Uuid;
 
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
@@ -20,8 +21,8 @@ pub use oidc::{CodeGrant, RedeemedCode, Redemption, RotationPolicy, StoredKey};
 pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
 pub use registry::{
-    Club, Competition, Licence, Player, Position, SavedSeason, Season, SeasonImport, Source,
-    Written,
+    Club, Competition, Licence, Member, Player, PlayerKey, Position, SavedSeason, SavedSquads,
+    Season, SeasonClub, SeasonImport, Source, Squad, SquadImport, Written,
 };
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
@@ -35,6 +36,9 @@ pub enum Error {
     /// A write committed on the primary but the replica did not show it within `REPLICA_WAIT`.
     #[error("the replica did not catch up")]
     ReplicaBehind,
+    /// A squad names a club the season does not have, so nothing was written.
+    #[error("club {club_id} is not entered in season {season_id}")]
+    NotInSeason { club_id: Uuid, season_id: Uuid },
 }
 
 #[derive(Debug, Clone)]

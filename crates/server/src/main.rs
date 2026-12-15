@@ -7,7 +7,7 @@ use clap::{Args, Parser, Subcommand};
 use fantasma_api::{Keys, Limits};
 use fantasma_auth::redirect::{self, ApplicationType};
 use fantasma_auth::{Kek, Mailer, SmtpMailer, Token, Unconfigured};
-use fantasma_registry::{Endpoint, SeasonName, Sparql, wikidata};
+use fantasma_registry::{Endpoint, MediaWiki, SeasonName, Sparql, itwiki, wikidata};
 use fantasma_store::Db;
 use telemetry::LogFormat;
 use time::OffsetDateTime;
@@ -144,6 +144,13 @@ enum ImportSource {
         #[arg(long)]
         season: SeasonName,
     },
+    /// Serie A squads from Italian Wikipedia's club-season pages (CC BY-SA 4.0), after the
+    /// Wikidata import of the same season.
+    Itwiki {
+        /// The season, like `2026-27`.
+        #[arg(long)]
+        season: SeasonName,
+    },
 }
 
 #[tokio::main]
@@ -162,6 +169,12 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
             import_wikidata(&cli.database.connect().await?, season).await?;
+        }
+        Command::Import {
+            source: ImportSource::Itwiki { season },
+        } => {
+            let _telemetry = telemetry::init(cli.log_format)?;
+            import_itwiki(&cli.database.connect().await?, season).await?;
         }
         Command::CreateClient {
             name,
@@ -261,6 +274,26 @@ async fn import_wikidata(db: &Db, season: SeasonName) -> anyhow::Result<()> {
         players.unnamed = imported.players_unnamed,
         statements.dropped_by_provenance = ?imported.dropped,
         "imported Serie A from Wikidata"
+    );
+    Ok(())
+}
+
+async fn import_itwiki(db: &Db, season: SeasonName) -> anyhow::Result<()> {
+    let sparql = Sparql::new(Endpoint::wikidata())?;
+    let wiki = MediaWiki::new(Endpoint::itwiki())?;
+    let imported =
+        itwiki::import_squads(db, &sparql, &wiki, season, OffsetDateTime::now_utc()).await?;
+    let saved = imported.saved;
+    tracing::info!(
+        %season,
+        memberships.added = saved.added,
+        memberships.changed = saved.changed,
+        memberships.closed = saved.closed,
+        memberships.unchanged = saved.unchanged,
+        players.created = imported.players_created,
+        players.unnamed = imported.players_unnamed,
+        statements.dropped_by_provenance = ?imported.dropped,
+        "imported Serie A squads from Italian Wikipedia"
     );
     Ok(())
 }
