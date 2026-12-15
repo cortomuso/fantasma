@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 fantasma-api = { path = "crates/api" }
 fantasma-auth = { path = "crates/auth" }
+fantasma-registry = { path = "crates/registry" }
 fantasma-store = { path = "crates/store" }
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "matched-path", "tokio", "tracing"] }

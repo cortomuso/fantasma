@@ -6,3 +6,5 @@ extend-ignore-re = ["\\b[0-9a-f]{16,}\\b"]
 cose = "cose"
 # Serie A, the Italian top-flight competition the registry imports.
 serie = "serie"
+# FotMob, a football data provider the registry refuses as a source.
+fot = "fot"

@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO clubs (source, source_id, name, licence)\n         SELECT $1, source_id, name, $2\n         FROM UNNEST($3::text[], $4::text[]) AS input (source_id, name)\n         ON CONFLICT (source, source_id) DO UPDATE\n         SET name = EXCLUDED.name, licence = EXCLUDED.licence, updated_at = now()\n         WHERE (clubs.name, clubs.licence) IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.licence)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0"
+              ]
+            }
+          }
+        },
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f773358ee94a2dcdb7d5676bda7ed1095d276a310c0b15e397be63d73e5f59d"
+}

@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH upserted AS (\n               INSERT INTO competitions (source, source_id, name, licence)\n               VALUES ($1, $2, $3, $4)\n               ON CONFLICT (source, source_id) DO UPDATE\n               SET name = EXCLUDED.name, licence = EXCLUDED.licence, updated_at = now()\n               WHERE (competitions.name, competitions.licence)\n                     IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.licence)\n               RETURNING id\n           )\n           SELECT id AS \"id!\", true AS \"changed!\" FROM upserted\n           UNION ALL\n           SELECT id, false FROM competitions\n           WHERE source = $1 AND source_id = $2 AND NOT EXISTS (SELECT FROM upserted)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "changed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball"
+              ]
+            }
+          }
+        },
+        "Text",
+        "Text",
+        {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "1ac22502c8ab3f082eba022d791db97a8cc85322dd4617cee70bc9ac6ed80eb7"
+}
