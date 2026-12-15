@@ -8,6 +8,7 @@ mod pages;
 mod passkeys;
 mod problem;
 mod registration;
+mod registry;
 mod scopes;
 mod telemetry;
 mod tokens;
@@ -124,6 +125,12 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(healthz))
         .routes(routes!(readyz))
         .routes(routes!(spec))
+        .routes(routes!(registry::seasons))
+        .routes(routes!(registry::season_clubs))
+        .routes(routes!(registry::season_matchdays))
+        .routes(routes!(registry::club))
+        .routes(routes!(registry::players))
+        .routes(routes!(registry::player))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))

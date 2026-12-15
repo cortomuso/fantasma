@@ -1580,6 +1580,366 @@
           }
         }
       }
+    },
+    "/v1/clubs/{id}": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "operationId": "read_club",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The club",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The club",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "The id is not a uuid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such club",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/players": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "operationId": "list_players",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The last player of the previous page; follow `next` rather than building it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of players in id order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayersPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "`after` is not a uuid, or `limit` is not 1 to 500",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/players/{id}": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "operationId": "read_player",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The player",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The player",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "The id is not a uuid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such player",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/seasons": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "operationId": "list_seasons",
+        "responses": {
+          "200": {
+            "description": "Every season with its competition, the latest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Seasons"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "503": {
+            "description": "The registry is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/seasons/{id}/clubs": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "operationId": "list_season_clubs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The season",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The clubs entered in the season, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Clubs"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "The id is not a uuid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such season",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/seasons/{id}/matchdays": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "operationId": "list_season_matchdays",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The season",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The season's matchdays in order; empty until its calendar is imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Matchdays"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "The id is not a uuid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such season",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1665,6 +2025,31 @@
           }
         }
       },
+      "Attribution": {
+        "type": "object",
+        "description": "Who published a row and under which licence, so clients can honour its provenance.",
+        "required": [
+          "source",
+          "source_id",
+          "licence"
+        ],
+        "properties": {
+          "licence": {
+            "type": "string",
+            "description": "The SPDX id of the licence the source published the row under.",
+            "example": "CC0-1.0"
+          },
+          "source": {
+            "type": "string",
+            "example": "wikidata"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "The source's own id for the row.",
+            "example": "Q631"
+          }
+        }
+      },
       "Challenge": {
         "type": "object",
         "required": [
@@ -1680,6 +2065,62 @@
           "options": {
             "type": "object",
             "description": "`{\"publicKey\": …}` for `navigator.credentials`, binary fields as unpadded base64url."
+          }
+        }
+      },
+      "ClubView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/Attribution"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Inter"
+          }
+        }
+      },
+      "Clubs": {
+        "type": "object",
+        "required": [
+          "clubs"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubView"
+            }
+          }
+        }
+      },
+      "CompetitionView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/Attribution"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Serie A"
           }
         }
       },
@@ -1862,6 +2303,76 @@
           }
         }
       },
+      "MatchdayAttribution": {
+        "type": "object",
+        "description": "A matchday's attribution. Sources know matchdays by season and number, not by an id.",
+        "required": [
+          "source",
+          "licence"
+        ],
+        "properties": {
+          "licence": {
+            "type": "string",
+            "example": "CC0-1.0"
+          },
+          "source": {
+            "type": "string",
+            "example": "openfootball"
+          }
+        }
+      },
+      "MatchdayView": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/MatchdayAttribution"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The last kickoff, once the calendar has it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1
+          },
+          "starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The first kickoff, once the calendar has it."
+          }
+        }
+      },
+      "Matchdays": {
+        "type": "object",
+        "required": [
+          "matchdays"
+        ],
+        "properties": {
+          "matchdays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchdayView"
+            }
+          }
+        }
+      },
       "NewPasskey": {
         "type": "object",
         "required": [
@@ -1966,6 +2477,75 @@
             }
           }
         }
+      },
+      "PlayerView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/Attribution"
+          },
+          "date_of_birth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Lautaro Martínez"
+          },
+          "position": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Position"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PlayersPage": {
+        "type": "object",
+        "required": [
+          "players"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next page, or null on the last one.",
+            "example": "/v1/players?after=01a276f3-8119-7034-859e-f616a38255da&limit=100"
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlayerView"
+            }
+          }
+        }
+      },
+      "Position": {
+        "type": "string",
+        "enum": [
+          "goalkeeper",
+          "defender",
+          "midfielder",
+          "forward"
+        ]
       },
       "Problem": {
         "type": "object",
@@ -2198,6 +2778,55 @@
           "token": {
             "type": "string",
             "description": "The anti-forgery token the account page carried."
+          }
+        }
+      },
+      "SeasonView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "starts_on",
+          "ends_on",
+          "competition",
+          "attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/Attribution"
+          },
+          "competition": {
+            "$ref": "#/components/schemas/CompetitionView"
+          },
+          "ends_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "2026-27"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "Seasons": {
+        "type": "object",
+        "required": [
+          "seasons"
+        ],
+        "properties": {
+          "seasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeasonView"
+            }
           }
         }
       },

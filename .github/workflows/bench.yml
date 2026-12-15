@@ -36,7 +36,11 @@ jobs:
         run: nix develop --command cargo codspeed build --workspace
       - name: Put the devshell on PATH for the instrumented run
         run: echo "PATH=$(nix develop --command printenv PATH)" >> "$GITHUB_ENV"
+      - name: Postgres for the benches that read a database
+        run: nix develop --command just pg
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        env:
+          DATABASE_URL: postgres://fantasma@localhost:5433/fantasma
         with:
           mode: ${{ matrix.mode }}
           run: cargo codspeed run --workspace
