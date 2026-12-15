@@ -161,6 +161,7 @@ impl Wikidata {
             timeout: Duration::from_secs(2),
             attempts: 3,
             backoff: Duration::from_millis(1),
+            max_wait: Duration::from_secs(60),
         };
         Self { stub, endpoint }
     }
@@ -444,6 +445,30 @@ async fn retries_rate_limits_server_errors_and_timeouts(pool: PgPool) {
         "{:?}",
         requests.user_agents
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn waits_no_longer_than_max_wait_whatever_retry_after_asks(pool: PgPool) {
+    let mut wikidata = Wikidata::start().await;
+    wikidata.endpoint.max_wait = Duration::from_millis(200);
+    wikidata.stub.route(
+        SEASON_QUERY,
+        vec![
+            Reply::Status(StatusCode::TOO_MANY_REQUESTS, Some("86400")),
+            // The HTTP-date form is not read, so the doubling backoff applies alone.
+            Reply::Status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some("Wed, 21 Oct 2099 07:28:00 GMT"),
+            ),
+            Reply::Json(SEASON.to_owned()),
+        ],
+    );
+
+    wikidata.import(&pool).await.expect("import");
+    let season = wikidata.stub.arrivals(SEASON_QUERY);
+    assert_eq!(season.len(), 3);
+    assert!(season[1] - season[0] >= Duration::from_millis(200));
+    assert!(season[2] - season[0] < Duration::from_secs(5));
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

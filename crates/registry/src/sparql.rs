@@ -23,6 +23,8 @@ pub struct Endpoint {
     pub attempts: u32,
     /// The wait before the second attempt, doubling after each one; a longer `Retry-After` wins.
     pub backoff: Duration,
+    /// The longest wait between attempts, so a server asking for hours cannot stall an import.
+    pub max_wait: Duration,
 }
 
 impl Endpoint {
@@ -38,6 +40,7 @@ impl Endpoint {
             timeout: Duration::from_secs(90),
             attempts: 5,
             backoff: Duration::from_secs(5),
+            max_wait: Duration::from_secs(300),
         }
     }
 }
@@ -98,7 +101,7 @@ impl Sparql {
             match self.send(&form).await {
                 Ok(rows) => return Ok(rows),
                 Err(Failure::Transient { error, wait }) if attempt < self.endpoint.attempts => {
-                    let wait = wait.max(backoff);
+                    let wait = wait.max(backoff).min(self.endpoint.max_wait);
                     tracing::warn!(%error, attempt, ?wait, "SPARQL query failed, retrying");
                     tokio::time::sleep(wait).await;
                     backoff *= 2;
