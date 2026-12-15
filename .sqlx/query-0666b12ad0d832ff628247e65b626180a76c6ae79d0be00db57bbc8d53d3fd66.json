@@ -1,0 +1,196 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT seasons.id, seasons.name, seasons.starts_on, seasons.ends_on,\n                      seasons.source AS \"source: Source\", seasons.source_id,\n                      seasons.licence AS \"licence: Licence\",\n                      competitions.id AS competition_id, competitions.name AS competition_name,\n                      competitions.source AS \"competition_source: Source\",\n                      competitions.source_id AS competition_source_id,\n                      competitions.licence AS \"competition_licence: Licence\"\n               FROM seasons JOIN competitions ON competitions.id = seasons.competition_id\n               ORDER BY seasons.starts_on DESC, seasons.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "starts_on"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ends_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "ends_on"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source: Source",
+        "type_info": {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "source_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "source_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "licence: Licence",
+        "type_info": {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "licence"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "competition_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "competitions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "competition_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "competitions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "competition_source: Source",
+        "type_info": {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "competitions",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "competition_source_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "competitions",
+            "name": "source_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "competition_licence: Licence",
+        "type_info": {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "competitions",
+            "name": "licence"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0666b12ad0d832ff628247e65b626180a76c6ae79d0be00db57bbc8d53d3fd66"
+}

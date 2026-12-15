@@ -1,5 +1,5 @@
 use sqlx::PgConnection;
-use time::Date;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{Db, Error};
@@ -65,6 +65,23 @@ pub struct Player {
     pub position: Option<Position>,
 }
 
+/// A season's round of fixtures. Kickoff times are unknown until the calendar is published.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Matchday {
+    pub number: i16,
+    pub starts_at: Option<OffsetDateTime>,
+    pub ends_at: Option<OffsetDateTime>,
+}
+
+/// A registry row as read back: Fantasma's id for it, and who published it under which licence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored<T> {
+    pub id: Uuid,
+    pub source: Source,
+    pub licence: Licence,
+    pub value: T,
+}
+
 /// A season as one source publishes it: its competition, the clubs entered and the players listed.
 /// A `source_id` appears at most once among the clubs and once among the players.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +144,221 @@ impl Db {
             season_clubs_removed,
             players,
         })
+    }
+}
+
+struct PlayerRow {
+    id: Uuid,
+    name: String,
+    date_of_birth: Option<Date>,
+    position: Option<Position>,
+    source: Source,
+    source_id: String,
+    licence: Licence,
+}
+
+impl From<PlayerRow> for Stored<Player> {
+    fn from(row: PlayerRow) -> Self {
+        Self {
+            id: row.id,
+            source: row.source,
+            licence: row.licence,
+            value: Player {
+                source_id: row.source_id,
+                name: row.name,
+                date_of_birth: row.date_of_birth,
+                position: row.position,
+            },
+        }
+    }
+}
+
+/// Reads go to the replica, whose lag matters little: registry rows change only when an import runs.
+impl Db {
+    /// Every season with its competition, the latest first.
+    pub async fn seasons(&self) -> Result<Vec<(Stored<Season>, Stored<Competition>)>, Error> {
+        let rows = sqlx::query!(
+            r#"SELECT seasons.id, seasons.name, seasons.starts_on, seasons.ends_on,
+                      seasons.source AS "source: Source", seasons.source_id,
+                      seasons.licence AS "licence: Licence",
+                      competitions.id AS competition_id, competitions.name AS competition_name,
+                      competitions.source AS "competition_source: Source",
+                      competitions.source_id AS competition_source_id,
+                      competitions.licence AS "competition_licence: Licence"
+               FROM seasons JOIN competitions ON competitions.id = seasons.competition_id
+               ORDER BY seasons.starts_on DESC, seasons.id"#
+        )
+        .fetch_all(self.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let season = Stored {
+                    id: row.id,
+                    source: row.source,
+                    licence: row.licence,
+                    value: Season {
+                        source_id: row.source_id,
+                        name: row.name,
+                        starts_on: row.starts_on,
+                        ends_on: row.ends_on,
+                    },
+                };
+                let competition = Stored {
+                    id: row.competition_id,
+                    source: row.competition_source,
+                    licence: row.competition_licence,
+                    value: Competition {
+                        source_id: row.competition_source_id,
+                        name: row.competition_name,
+                    },
+                };
+                (season, competition)
+            })
+            .collect())
+    }
+
+    /// The clubs entered in a season, by name, or `None` when there is no such season.
+    pub async fn season_clubs(&self, season_id: Uuid) -> Result<Option<Vec<Stored<Club>>>, Error> {
+        let rows = sqlx::query!(
+            r#"SELECT clubs.id AS "id?", clubs.name AS "name?", clubs.source AS "source?: Source",
+                      clubs.source_id AS "source_id?", clubs.licence AS "licence?: Licence"
+               FROM seasons
+               LEFT JOIN (season_clubs JOIN clubs ON clubs.id = season_clubs.club_id)
+                      ON season_clubs.season_id = seasons.id
+               WHERE seasons.id = $1
+               ORDER BY clubs.name, clubs.id"#,
+            season_id,
+        )
+        .fetch_all(self.read())
+        .await?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(
+            rows.into_iter()
+                .filter_map(|row| {
+                    Some(Stored {
+                        id: row.id?,
+                        source: row.source?,
+                        licence: row.licence?,
+                        value: Club {
+                            source_id: row.source_id?,
+                            name: row.name?,
+                        },
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    /// A season's matchdays in order, or `None` when there is no such season.
+    pub async fn season_matchdays(
+        &self,
+        season_id: Uuid,
+    ) -> Result<Option<Vec<Stored<Matchday>>>, Error> {
+        let rows = sqlx::query!(
+            r#"SELECT matchdays.id AS "id?", matchdays.number AS "number?",
+                      matchdays.starts_at, matchdays.ends_at,
+                      matchdays.source AS "source?: Source", matchdays.licence AS "licence?: Licence"
+               FROM seasons LEFT JOIN matchdays ON matchdays.season_id = seasons.id
+               WHERE seasons.id = $1
+               ORDER BY matchdays.number"#,
+            season_id,
+        )
+        .fetch_all(self.read())
+        .await?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(
+            rows.into_iter()
+                .filter_map(|row| {
+                    Some(Stored {
+                        id: row.id?,
+                        source: row.source?,
+                        licence: row.licence?,
+                        value: Matchday {
+                            number: row.number?,
+                            starts_at: row.starts_at,
+                            ends_at: row.ends_at,
+                        },
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    pub async fn club(&self, id: Uuid) -> Result<Option<Stored<Club>>, Error> {
+        let row = sqlx::query!(
+            r#"SELECT id, name, source AS "source: Source", source_id, licence AS "licence: Licence"
+               FROM clubs WHERE id = $1"#,
+            id,
+        )
+        .fetch_optional(self.read())
+        .await?;
+        Ok(row.map(|row| Stored {
+            id: row.id,
+            source: row.source,
+            licence: row.licence,
+            value: Club {
+                source_id: row.source_id,
+                name: row.name,
+            },
+        }))
+    }
+
+    pub async fn player(&self, id: Uuid) -> Result<Option<Stored<Player>>, Error> {
+        let row = sqlx::query_as!(
+            PlayerRow,
+            r#"SELECT id, name, date_of_birth, position AS "position: Position",
+                      source AS "source: Source", source_id, licence AS "licence: Licence"
+               FROM players WHERE id = $1"#,
+            id,
+        )
+        .fetch_optional(self.read())
+        .await?;
+        Ok(row.map(Stored::from))
+    }
+
+    /// Up to `limit` players in id order, after `after` when given.
+    pub async fn players(
+        &self,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<Stored<Player>>, Error> {
+        // Every uuidv7 sorts after the nil uuid, so the first page is the same index range scan as
+        // the others rather than a plan that must also handle a null bound.
+        let rows = sqlx::query_as!(
+            PlayerRow,
+            r#"SELECT id, name, date_of_birth, position AS "position: Position",
+                      source AS "source: Source", source_id, licence AS "licence: Licence"
+               FROM players WHERE id > $1 ORDER BY id LIMIT $2"#,
+            after.unwrap_or(Uuid::nil()),
+            limit,
+        )
+        .fetch_all(self.read())
+        .await?;
+        Ok(rows.into_iter().map(Stored::from).collect())
+    }
+
+    /// The player a source knows by `source_id`, such as a Wikidata QID.
+    pub async fn player_by_source_id(
+        &self,
+        source: Source,
+        source_id: &str,
+    ) -> Result<Option<Stored<Player>>, Error> {
+        let row = sqlx::query_as!(
+            PlayerRow,
+            r#"SELECT id, name, date_of_birth, position AS "position: Position",
+                      source AS "source: Source", source_id, licence AS "licence: Licence"
+               FROM players WHERE source = $1 AND source_id = $2"#,
+            source as Source,
+            source_id,
+        )
+        .fetch_optional(self.read())
+        .await?;
+        Ok(row.map(Stored::from))
     }
 }
 

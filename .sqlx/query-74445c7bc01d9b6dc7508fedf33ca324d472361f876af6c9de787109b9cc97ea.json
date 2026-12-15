@@ -1,0 +1,107 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT matchdays.id AS \"id?\", matchdays.number AS \"number?\",\n                      matchdays.starts_at, matchdays.ends_at,\n                      matchdays.source AS \"source?: Source\", matchdays.licence AS \"licence?: Licence\"\n               FROM seasons LEFT JOIN matchdays ON matchdays.season_id = seasons.id\n               WHERE seasons.id = $1\n               ORDER BY matchdays.number",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "matchdays",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "number?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "matchdays",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matchdays",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matchdays",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source?: Source",
+        "type_info": {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matchdays",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "licence?: Licence",
+        "type_info": {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "matchdays",
+            "name": "licence"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "74445c7bc01d9b6dc7508fedf33ca324d472361f876af6c9de787109b9cc97ea"
+}

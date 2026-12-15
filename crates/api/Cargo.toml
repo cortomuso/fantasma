@@ -21,7 +21,8 @@ serde_json.workspace = true
 serde_urlencoded = "0.7.1"
 sha2.workspace = true
 thiserror.workspace = true
-time.workspace = true
+# Dates serialize as ISO 8601 strings rather than (year, ordinal) pairs.
+time = { workspace = true, features = ["serde-human-readable"] }
 tokio.workspace = true
 tower.workspace = true
 tower-http = { workspace = true, features = ["cors"] }

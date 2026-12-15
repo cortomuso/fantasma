@@ -42,7 +42,7 @@ run *args: pg
 
 ci: lint test coverage audit secrets workflows
 
-bench:
+bench: pg
     cargo bench --workspace
 
 # Refresh .sqlx/ after changing a query! so offline builds (image, benches) keep compiling.
