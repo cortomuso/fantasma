@@ -16,6 +16,7 @@ use crate::auth::{
     session, session_token, sign_in_form, unavailable,
 };
 use crate::grants::{GrantView, PAGE};
+use crate::leagues::Role;
 use crate::pages::{escape, page, page_with_passkeys};
 use crate::passkeys::{PasskeyView, remove_token};
 use crate::{AppState, Problem, scopes};
@@ -299,6 +300,28 @@ pub struct RefreshExport {
     expires_at: OffsetDateTime,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MembershipExport {
+    #[schema(value_type = String, format = "uuid")]
+    league_id: Uuid,
+    league_name: String,
+    #[schema(value_type = String, format = "uuid")]
+    member_id: Uuid,
+    /// What the other members see.
+    display_name: String,
+    role: Role,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    joined_at: OffsetDateTime,
+    /// Absent while the account is still a member.
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    left_at: Option<OffsetDateTime>,
+}
+
 /// Everything Fantasma keeps about the account. Secrets are never stored, so none appear.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AccountExport {
@@ -317,6 +340,8 @@ pub struct AccountExport {
     grants: Vec<GrantView>,
     /// Applications that can keep acting without the user present.
     refresh_tokens: Vec<RefreshExport>,
+    /// Every league the account has been in, past memberships too, oldest first.
+    memberships: Vec<MembershipExport>,
 }
 
 impl From<AccountData> for AccountExport {
@@ -345,6 +370,19 @@ impl From<AccountData> for AccountExport {
                     scope: refresh.scope,
                     created_at: refresh.created_at,
                     expires_at: refresh.expires_at,
+                })
+                .collect(),
+            memberships: data
+                .memberships
+                .into_iter()
+                .map(|membership| MembershipExport {
+                    league_id: membership.league_id,
+                    league_name: membership.league_name,
+                    member_id: membership.member_id,
+                    display_name: membership.display_name,
+                    role: membership.role.into(),
+                    joined_at: membership.joined_at,
+                    left_at: membership.left_at,
                 })
                 .collect(),
         }
@@ -388,6 +426,8 @@ pub async fn export(
 
 /// Deletes the signed-in account and everything Fantasma keeps about it. Applications lose
 /// access at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.
+/// Leagues keep the account's past as "Deleted user"; a league it owned passes to its
+/// longest-standing admin, else member, or is deleted when nobody is left.
 #[utoipa::path(
     delete,
     path = "/account",

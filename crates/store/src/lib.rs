@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
-pub use export::{AccountData, RefreshRecord, SessionRecord};
+pub use export::{AccountData, DELETED_MEMBER, MembershipRecord, RefreshRecord, SessionRecord};
 pub use grants::Grant;
 pub use leagues::{
     AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Refusal, Role,

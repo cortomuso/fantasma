@@ -109,7 +109,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.",
+        "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.\nLeagues keep the account's past as \"Deleted user\"; a league it owned passes to its\nlongest-standing admin, else member, or is deleted when nobody is left.",
         "operationId": "delete",
         "responses": {
           "204": {
@@ -3054,7 +3054,8 @@
           "sessions",
           "passkeys",
           "grants",
-          "refresh_tokens"
+          "refresh_tokens",
+          "memberships"
         ],
         "properties": {
           "account": {
@@ -3074,6 +3075,13 @@
               "$ref": "#/components/schemas/GrantView"
             },
             "description": "What each application is allowed to do."
+          },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipExport"
+            },
+            "description": "Every league the account has been in, past memberships too, oldest first."
           },
           "passkeys": {
             "type": "array",
@@ -3684,6 +3692,49 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "MembershipExport": {
+        "type": "object",
+        "required": [
+          "league_id",
+          "league_name",
+          "member_id",
+          "display_name",
+          "role",
+          "joined_at"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "What the other members see."
+          },
+          "joined_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "league_name": {
+            "type": "string"
+          },
+          "left_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Absent while the account is still a member."
+          },
+          "member_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
           }
         }
       },

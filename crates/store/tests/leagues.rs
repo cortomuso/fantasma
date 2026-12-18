@@ -634,3 +634,216 @@ async fn a_league_never_passes_to_a_deleted_account(pool: PgPool) {
         Some(Role::Owner)
     );
 }
+
+async fn delete_account(db: &Db, account_id: Uuid) {
+    assert!(
+        db.delete_account(account_id, &hash(0))
+            .await
+            .expect("delete account")
+    );
+}
+
+/// (display name, role, still a member) of every membership row in the league, oldest first.
+async fn roster(pool: &PgPool, league_id: Uuid) -> Vec<(String, Role, bool)> {
+    sqlx::query_as(
+        "SELECT display_name, role, left_at IS NULL FROM league_members
+         WHERE league_id = $1 ORDER BY joined_at, id",
+    )
+    .bind(league_id)
+    .fetch_all(pool)
+    .await
+    .expect("roster")
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_owner_hands_the_league_to_the_longest_standing_admin(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    join(&db, mario, &owned, luigi, 1).await;
+    let admin = join(&db, mario, &owned, peach, 2).await;
+    db.set_role(mario, owned.id, admin.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+
+    delete_account(&db, mario).await;
+    assert_eq!(
+        roster(&pool, owned.id).await,
+        [
+            ("Deleted user".into(), Role::Owner, false),
+            ("Luigi".into(), Role::Member, true),
+            ("Luigi".into(), Role::Owner, true),
+        ]
+    );
+    assert_eq!(
+        db.my_league(peach, owned.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Owner)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn without_admins_the_longest_standing_member_takes_over(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let toad = account(&pool, "toad@example.it").await;
+    let owned = league(&db, mario).await;
+    let gone = join(&db, mario, &owned, toad, 1).await;
+    join(&db, mario, &owned, luigi, 2).await;
+    join(&db, mario, &owned, peach, 3).await;
+    // Toad joined first but no longer has an account, so cannot take over.
+    sqlx::query("DELETE FROM accounts WHERE id = $1")
+        .bind(toad)
+        .execute(&pool)
+        .await
+        .expect("delete toad");
+    assert!(
+        db.member(owned.id, gone.member_id)
+            .await
+            .expect("member")
+            .is_some()
+    );
+
+    delete_account(&db, mario).await;
+    assert_eq!(
+        db.my_league(luigi, owned.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Owner)
+    );
+    assert_eq!(
+        db.my_league(peach, owned.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Member)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_league_with_nobody_left_goes_with_its_owner(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let alone = league(&db, mario).await;
+    let shared = db
+        .create_league(luigi, "Lega di Luigi", "Luigi")
+        .await
+        .expect("create")
+        .expect("account");
+    let departed = join(&db, mario, &alone, luigi, 1).await;
+    db.remove_member(luigi, alone.id, departed.member_id)
+        .await
+        .expect("leave")
+        .expect("allowed");
+    join(&db, luigi, &shared, mario, 2).await;
+
+    delete_account(&db, mario).await;
+    let leagues: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM leagues")
+        .fetch_all(&pool)
+        .await
+        .expect("leagues");
+    assert_eq!(
+        leagues,
+        [shared.id],
+        "only a league with members left stays"
+    );
+    assert_eq!(
+        roster(&pool, shared.id).await,
+        [
+            ("Luigi".into(), Role::Owner, true),
+            ("Deleted user".into(), Role::Member, false),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_account_leaves_no_name_behind(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let owned = league(&db, mario).await;
+    let first = join(&db, mario, &owned, luigi, 1).await;
+    db.remove_member(mario, owned.id, first.member_id)
+        .await
+        .expect("remove")
+        .expect("allowed");
+    join(&db, mario, &owned, luigi, 2).await;
+
+    delete_account(&db, luigi).await;
+    assert_eq!(
+        roster(&pool, owned.id).await,
+        [
+            ("Mario".into(), Role::Owner, true),
+            ("Deleted user".into(), Role::Member, false),
+            ("Deleted user".into(), Role::Member, false),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_admins_invites_lapse(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    let admin = join(&db, mario, &owned, luigi, 1).await;
+    db.set_role(mario, owned.id, admin.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    invite(&db, luigi, owned.id, 2, WEEK, None).await;
+
+    delete_account(&db, luigi).await;
+    assert_eq!(
+        db.accept_invite(&hash(2), peach, "Peach")
+            .await
+            .expect("accept"),
+        Joined::Invalid
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_successor_leaving_mid_deletion_hands_the_league_to_the_next(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    let admin = join(&db, mario, &owned, luigi, 1).await;
+    db.set_role(mario, owned.id, admin.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    join(&db, mario, &owned, peach, 2).await;
+
+    // Luigi, first in line, is leaving in a transaction still open while Mario's account goes.
+    let mut leaving = pool.begin().await.expect("begin");
+    sqlx::query("UPDATE league_members SET left_at = now() WHERE id = $1")
+        .bind(admin.member_id)
+        .execute(&mut *leaving)
+        .await
+        .expect("leave");
+    let session = hash(0);
+    let (deleted, ()) = tokio::join!(db.delete_account(mario, &session), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        leaving.commit().await.expect("commit");
+    });
+    assert!(deleted.expect("delete account"));
+    assert_eq!(
+        db.my_league(peach, owned.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Owner)
+    );
+}
