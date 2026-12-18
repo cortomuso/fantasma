@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_invites SET revoked_at = now()\n             WHERE league_id = $1 AND id = $2 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc13adc8e25915c4d5847a31380ec54d0cdcfdfd5054b686f2457e47fea5af44"
+}

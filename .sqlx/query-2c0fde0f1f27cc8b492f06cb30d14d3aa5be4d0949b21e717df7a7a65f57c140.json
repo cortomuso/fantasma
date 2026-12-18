@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_members SET role = 'owner' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2c0fde0f1f27cc8b492f06cb30d14d3aa5be4d0949b21e717df7a7a65f57c140"
+}

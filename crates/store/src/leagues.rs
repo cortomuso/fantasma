@@ -1,0 +1,646 @@
+use std::time::Duration;
+
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use sqlx::PgConnection;
+
+use crate::{Db, Error, TokenHash};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "league_role", rename_all = "lowercase")]
+pub enum Role {
+    /// Exactly one per league: deletes it, hands it over, appoints admins.
+    Owner,
+    /// Runs the league day to day: name, seasons, invites, removing members.
+    Admin,
+    Member,
+}
+
+impl Role {
+    #[must_use]
+    pub fn runs_the_league(self) -> bool {
+        matches!(self, Self::Owner | Self::Admin)
+    }
+
+    /// Whether a member in this role may end `target`'s membership, someone else's.
+    fn may_remove(self, target: Self) -> bool {
+        matches!(
+            (self, target),
+            (Self::Owner, _) | (Self::Admin, Self::Member)
+        )
+    }
+}
+
+/// Why a league write was refused; nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The caller is not a current member, so the league is none of their business.
+    NotMember,
+    /// The caller's role does not allow it.
+    NotAllowed,
+    /// No such current member, invite or season in the league.
+    NotFound,
+    /// The write would change the owner, who leaves or steps down only by handing the league
+    /// over.
+    Owner,
+}
+
+/// A league as one of its members sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MyLeague {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: OffsetDateTime,
+    pub member_id: Uuid,
+    pub role: Role,
+}
+
+/// A current member. `account_id` is `None` once the account behind it is deleted: the member
+/// stays, so the league's history does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeagueMember {
+    pub id: Uuid,
+    pub account_id: Option<Uuid>,
+    pub display_name: String,
+    pub role: Role,
+    pub joined_at: OffsetDateTime,
+}
+
+/// An invite that still admits people. Its code is never stored, only its hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invite {
+    pub id: Uuid,
+    pub created_by: Uuid,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub max_uses: Option<i32>,
+    pub uses: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Joined {
+    Joined(MyLeague),
+    /// The account is already a member; the invite was not used up.
+    AlreadyMember,
+    /// No such code, or it expired, was revoked or ran out of uses.
+    Invalid,
+}
+
+/// A registry season a league plays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeagueSeason {
+    pub id: Uuid,
+    pub season_id: Uuid,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddedSeason {
+    Added(LeagueSeason),
+    AlreadyAdded,
+    NoSuchSeason,
+}
+
+/// A current membership, locked until its transaction ends so its role cannot change under a
+/// write that depends on it.
+#[derive(Debug, Clone, Copy)]
+struct Locked {
+    id: Uuid,
+    account_id: Option<Uuid>,
+    role: Role,
+}
+
+/// Locks the caller's membership of the league and, when given, `member_id`'s, in id order so
+/// two writes locking the same pair cannot deadlock. Returns (caller, member); the caller is
+/// `None` when not a current member.
+async fn lock(
+    connection: &mut PgConnection,
+    league_id: Uuid,
+    account_id: Uuid,
+    member_id: Option<Uuid>,
+) -> Result<(Option<Locked>, Option<Locked>), Error> {
+    let rows = sqlx::query_as!(
+        Locked,
+        r#"SELECT id, account_id, role AS "role: Role" FROM league_members
+           WHERE league_id = $1 AND left_at IS NULL AND (account_id = $2 OR id = $3)
+           ORDER BY id
+           FOR UPDATE"#,
+        league_id,
+        account_id,
+        member_id,
+    )
+    .fetch_all(connection)
+    .await?;
+    let caller = rows
+        .iter()
+        .copied()
+        .find(|row| row.account_id == Some(account_id));
+    let member = rows.iter().copied().find(|row| Some(row.id) == member_id);
+    Ok((caller, member))
+}
+
+/// The caller, when a current member whose role passes `allowed`.
+fn permitted(caller: Option<Locked>, allowed: fn(Role) -> bool) -> Result<Locked, Refusal> {
+    let caller = caller.ok_or(Refusal::NotMember)?;
+    if allowed(caller.role) {
+        Ok(caller)
+    } else {
+        Err(Refusal::NotAllowed)
+    }
+}
+
+fn is_owner(role: Role) -> bool {
+    role == Role::Owner
+}
+
+impl Db {
+    /// A league owned by `account_id`, known in it as `display_name`. `None` when the account
+    /// no longer exists.
+    pub async fn create_league(
+        &self,
+        account_id: Uuid,
+        name: &str,
+        display_name: &str,
+    ) -> Result<Option<MyLeague>, Error> {
+        Ok(sqlx::query_as!(
+            MyLeague,
+            r#"WITH league AS (
+                   INSERT INTO leagues (name) SELECT $2 FROM accounts WHERE id = $1
+                   RETURNING id, name, created_at
+               ), owner AS (
+                   INSERT INTO league_members (league_id, account_id, display_name, role)
+                   SELECT id, $1, $3, 'owner' FROM league
+                   RETURNING id
+               )
+               SELECT league.id AS "id!", league.name AS "name!",
+                      league.created_at AS "created_at!", owner.id AS "member_id!",
+                      'owner'::league_role AS "role!: Role"
+               FROM league, owner"#,
+            account_id,
+            name,
+            display_name,
+        )
+        .fetch_optional(self.write())
+        .await?)
+    }
+
+    /// The league as `account_id` sees it, if they are a member.
+    pub async fn my_league(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+    ) -> Result<Option<MyLeague>, Error> {
+        Ok(sqlx::query_as!(
+            MyLeague,
+            r#"SELECT leagues.id, leagues.name, leagues.created_at,
+                      league_members.id AS member_id, league_members.role AS "role: Role"
+               FROM league_members JOIN leagues ON leagues.id = league_members.league_id
+               WHERE league_members.account_id = $1 AND league_members.league_id = $2
+                 AND league_members.left_at IS NULL"#,
+            account_id,
+            league_id,
+        )
+        .fetch_optional(self.write())
+        .await?)
+    }
+
+    /// A page of the leagues `account_id` belongs to, ordered by league, after `after`.
+    pub async fn my_leagues(
+        &self,
+        account_id: Uuid,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<MyLeague>, Error> {
+        Ok(sqlx::query_as!(
+            MyLeague,
+            r#"SELECT leagues.id, leagues.name, leagues.created_at,
+                      league_members.id AS member_id, league_members.role AS "role: Role"
+               FROM league_members JOIN leagues ON leagues.id = league_members.league_id
+               WHERE league_members.account_id = $1 AND league_members.left_at IS NULL
+                 AND ($2::uuid IS NULL OR league_members.league_id > $2)
+               ORDER BY league_members.league_id
+               LIMIT $3"#,
+            account_id,
+            after,
+            limit,
+        )
+        .fetch_all(self.write())
+        .await?)
+    }
+
+    /// Renames the league. Owner and admins.
+    pub async fn rename_league(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        name: &str,
+    ) -> Result<Result<MyLeague, Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        let caller = match permitted(caller, Role::runs_the_league) {
+            Ok(caller) => caller,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let league = sqlx::query_as!(
+            MyLeague,
+            r#"UPDATE leagues SET name = $2 WHERE id = $1
+               RETURNING id, name, created_at, $3::uuid AS "member_id!", $4::league_role AS "role!: Role""#,
+            league_id,
+            name,
+            caller.id,
+            caller.role as Role,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ok(league))
+    }
+
+    /// Deletes the league with its members, seasons and invites. Owner only.
+    pub async fn delete_league(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+    ) -> Result<Result<(), Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        if let Err(refusal) = permitted(caller, is_owner) {
+            return Ok(Err(refusal));
+        }
+        sqlx::query!("DELETE FROM leagues WHERE id = $1", league_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(Ok(()))
+    }
+
+    /// A page of the league's current members, ordered by member id, after `after`.
+    pub async fn members(
+        &self,
+        league_id: Uuid,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<LeagueMember>, Error> {
+        Ok(sqlx::query_as!(
+            LeagueMember,
+            r#"SELECT id, account_id, display_name, role AS "role: Role", joined_at
+               FROM league_members
+               WHERE league_id = $1 AND left_at IS NULL AND ($2::uuid IS NULL OR id > $2)
+               ORDER BY id
+               LIMIT $3"#,
+            league_id,
+            after,
+            limit,
+        )
+        .fetch_all(self.write())
+        .await?)
+    }
+
+    pub async fn member(
+        &self,
+        league_id: Uuid,
+        member_id: Uuid,
+    ) -> Result<Option<LeagueMember>, Error> {
+        Ok(sqlx::query_as!(
+            LeagueMember,
+            r#"SELECT id, account_id, display_name, role AS "role: Role", joined_at
+               FROM league_members WHERE league_id = $1 AND id = $2 AND left_at IS NULL"#,
+            league_id,
+            member_id,
+        )
+        .fetch_optional(self.write())
+        .await?)
+    }
+
+    /// Makes another current member an admin or a plain member. Owner only; ownership itself
+    /// moves only by `transfer_ownership`.
+    pub async fn set_role(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        member_id: Uuid,
+        role: Role,
+    ) -> Result<Result<LeagueMember, Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, member) = lock(&mut tx, league_id, account_id, Some(member_id)).await?;
+        if let Err(refusal) = permitted(caller, is_owner) {
+            return Ok(Err(refusal));
+        }
+        let Some(member) = member else {
+            return Ok(Err(Refusal::NotFound));
+        };
+        if role == Role::Owner || member.role == Role::Owner {
+            return Ok(Err(Refusal::Owner));
+        }
+        let member = sqlx::query_as!(
+            LeagueMember,
+            r#"UPDATE league_members SET role = $2 WHERE id = $1
+               RETURNING id, account_id, display_name, role AS "role: Role", joined_at"#,
+            member.id,
+            role as Role,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ok(member))
+    }
+
+    /// Ends a membership, keeping its row for the league's history. Members may leave, except
+    /// the owner; admins remove plain members and the owner removes anyone.
+    pub async fn remove_member(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        member_id: Uuid,
+    ) -> Result<Result<(), Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, member) = lock(&mut tx, league_id, account_id, Some(member_id)).await?;
+        let Some(caller) = caller else {
+            return Ok(Err(Refusal::NotMember));
+        };
+        let Some(member) = member else {
+            return Ok(Err(Refusal::NotFound));
+        };
+        let refusal = if member.id == caller.id {
+            (member.role == Role::Owner).then_some(Refusal::Owner)
+        } else {
+            (!caller.role.may_remove(member.role)).then_some(Refusal::NotAllowed)
+        };
+        if let Some(refusal) = refusal {
+            return Ok(Err(refusal));
+        }
+        sqlx::query!(
+            "UPDATE league_members SET left_at = now() WHERE id = $1",
+            member.id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ok(()))
+    }
+
+    /// Hands the league from its owner, the caller, to another current member who still has an
+    /// account; the old owner stays on as admin.
+    pub async fn transfer_ownership(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        member_id: Uuid,
+    ) -> Result<Result<(), Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, member) = lock(&mut tx, league_id, account_id, Some(member_id)).await?;
+        let caller = match permitted(caller, is_owner) {
+            Ok(caller) => caller,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        // A member whose account is gone could never act as owner.
+        let Some(member) =
+            member.filter(|member| member.id != caller.id && member.account_id.is_some())
+        else {
+            return Ok(Err(Refusal::NotFound));
+        };
+        // The owner steps down first: the league may never have two.
+        sqlx::query!(
+            "UPDATE league_members SET role = 'admin' WHERE id = $1",
+            caller.id
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "UPDATE league_members SET role = 'owner' WHERE id = $1",
+            member.id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ok(()))
+    }
+
+    /// An invite to the league, good for `ttl` and, when given, `max_uses` accounts. Owner and
+    /// admins; the invite admits people only while its creator stays one.
+    pub async fn create_invite(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        token_hash: &TokenHash,
+        ttl: Duration,
+        max_uses: Option<i32>,
+    ) -> Result<Result<Invite, Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        let caller = match permitted(caller, Role::runs_the_league) {
+            Ok(caller) => caller,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let invite = sqlx::query_as!(
+            Invite,
+            "INSERT INTO league_invites (token_hash, league_id, created_by, expires_at, max_uses)
+             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5)
+             RETURNING id, created_by, created_at, expires_at, max_uses, uses",
+            token_hash.as_slice(),
+            league_id,
+            caller.id,
+            ttl.as_secs_f64(),
+            max_uses,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ok(invite))
+    }
+
+    /// A page of the league's invites that still admit someone, after `after`: not revoked,
+    /// expired or used up, and made by a member who is still owner or admin.
+    pub async fn invites(
+        &self,
+        league_id: Uuid,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<Invite>, Error> {
+        Ok(sqlx::query_as!(
+            Invite,
+            "SELECT league_invites.id, league_invites.created_by, league_invites.created_at,
+                    league_invites.expires_at, league_invites.max_uses, league_invites.uses
+             FROM league_invites JOIN league_members ON league_members.id = league_invites.created_by
+             WHERE league_invites.league_id = $1 AND league_invites.revoked_at IS NULL
+               AND league_invites.expires_at > now()
+               AND (league_invites.max_uses IS NULL OR league_invites.uses < league_invites.max_uses)
+               AND league_members.left_at IS NULL AND league_members.role IN ('owner', 'admin')
+               AND ($2::uuid IS NULL OR league_invites.id > $2)
+             ORDER BY league_invites.id
+             LIMIT $3",
+            league_id,
+            after,
+            limit,
+        )
+        .fetch_all(self.write())
+        .await?)
+    }
+
+    /// Revokes an invite. Owner and admins.
+    pub async fn revoke_invite(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        invite_id: Uuid,
+    ) -> Result<Result<(), Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        if let Err(refusal) = permitted(caller, Role::runs_the_league) {
+            return Ok(Err(refusal));
+        }
+        let revoked = sqlx::query!(
+            "UPDATE league_invites SET revoked_at = now()
+             WHERE league_id = $1 AND id = $2 AND revoked_at IS NULL",
+            league_id,
+            invite_id,
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(if revoked == 1 {
+            Ok(())
+        } else {
+            Err(Refusal::NotFound)
+        })
+    }
+
+    /// Spends one use of the invite and makes `account_id` a member as `display_name`. Row locks
+    /// on the invite serialize concurrent accepts, so `max_uses` holds; the lock on its creator
+    /// keeps them owner or admin until the member is in.
+    pub async fn accept_invite(
+        &self,
+        token_hash: &TokenHash,
+        account_id: Uuid,
+        display_name: &str,
+    ) -> Result<Joined, Error> {
+        let mut tx = self.write().begin().await?;
+        let Some(invite) = sqlx::query!(
+            "UPDATE league_invites SET uses = uses + 1
+             WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
+               AND (max_uses IS NULL OR uses < max_uses)
+             RETURNING league_id, created_by",
+            token_hash.as_slice(),
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            return Ok(Joined::Invalid);
+        };
+        let creator = sqlx::query_scalar!(
+            r#"SELECT role AS "role: Role" FROM league_members
+               WHERE id = $1 AND left_at IS NULL
+               FOR SHARE"#,
+            invite.created_by,
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if !creator.is_some_and(Role::runs_the_league) {
+            return Ok(Joined::Invalid);
+        }
+        let Some(member_id) = sqlx::query_scalar!(
+            "INSERT INTO league_members (league_id, account_id, display_name, role)
+             SELECT $1, id, $3, 'member' FROM accounts WHERE id = $2
+             ON CONFLICT (account_id, league_id) WHERE left_at IS NULL DO NOTHING
+             RETURNING id",
+            invite.league_id,
+            account_id,
+            display_name,
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            let member = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT FROM league_members
+                                  WHERE league_id = $1 AND account_id = $2 AND left_at IS NULL)
+                   AS "exists!""#,
+                invite.league_id,
+                account_id,
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            return Ok(if member {
+                Joined::AlreadyMember
+            } else {
+                Joined::Invalid
+            });
+        };
+        let league = sqlx::query_as!(
+            MyLeague,
+            r#"SELECT id, name, created_at, $2::uuid AS "member_id!",
+                      'member'::league_role AS "role!: Role"
+               FROM leagues WHERE id = $1"#,
+            invite.league_id,
+            member_id,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Joined::Joined(league))
+    }
+
+    /// Enters the league in a registry season. Owner and admins.
+    pub async fn add_season(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        season_id: Uuid,
+    ) -> Result<Result<AddedSeason, Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        if let Err(refusal) = permitted(caller, Role::runs_the_league) {
+            return Ok(Err(refusal));
+        }
+        let added = sqlx::query_as!(
+            LeagueSeason,
+            "INSERT INTO league_seasons (league_id, season_id)
+             SELECT $1, id FROM seasons WHERE id = $2
+             ON CONFLICT (league_id, season_id) DO NOTHING
+             RETURNING id, season_id, created_at",
+            league_id,
+            season_id,
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let added = if let Some(added) = added {
+            AddedSeason::Added(added)
+        } else {
+            let exists = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT FROM seasons WHERE id = $1) AS "exists!""#,
+                season_id
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if exists {
+                AddedSeason::AlreadyAdded
+            } else {
+                AddedSeason::NoSuchSeason
+            }
+        };
+        tx.commit().await?;
+        Ok(Ok(added))
+    }
+
+    /// A page of the seasons the league plays, ordered by id, after `after`.
+    pub async fn league_seasons(
+        &self,
+        league_id: Uuid,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<LeagueSeason>, Error> {
+        Ok(sqlx::query_as!(
+            LeagueSeason,
+            "SELECT id, season_id, created_at FROM league_seasons
+             WHERE league_id = $1 AND ($2::uuid IS NULL OR id > $2)
+             ORDER BY id
+             LIMIT $3",
+            league_id,
+            after,
+            limit,
+        )
+        .fetch_all(self.write())
+        .await?)
+    }
+}
