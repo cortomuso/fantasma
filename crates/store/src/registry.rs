@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::PgConnection;
 use time::{Date, OffsetDateTime};
@@ -233,6 +233,35 @@ impl Db {
             season_clubs_kept,
             players,
         })
+    }
+
+    /// The newest revision of each club's page that a squad or the calendar was read at, by club.
+    /// Read from the primary, which the imports write to.
+    pub async fn read_revisions(
+        &self,
+        source: Source,
+        season_id: Uuid,
+    ) -> Result<BTreeMap<Uuid, i64>, Error> {
+        let rows = sqlx::query!(
+            r#"SELECT club_id AS "club_id!", max(revision_id) AS "revision_id!" FROM (
+                   SELECT club_id, revision_id FROM squad_members
+                   WHERE season_id = $1 AND source = $2
+                   UNION ALL
+                   SELECT home_club_id, home_revision_id FROM fixtures
+                   WHERE season_id = $1 AND source = $2
+                   UNION ALL
+                   SELECT away_club_id, away_revision_id FROM fixtures
+                   WHERE season_id = $1 AND source = $2
+               ) read GROUP BY club_id"#,
+            season_id,
+            source as Source,
+        )
+        .fetch_all(self.write())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.club_id, row.revision_id))
+            .collect())
     }
 
     /// Which of `source_ids` the registry holds as players from `source`.

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT club_id AS \"club_id!\", max(revision_id) AS \"revision_id!\" FROM (\n                   SELECT club_id, revision_id FROM squad_members\n                   WHERE season_id = $1 AND source = $2\n                   UNION ALL\n                   SELECT home_club_id, home_revision_id FROM fixtures\n                   WHERE season_id = $1 AND source = $2\n                   UNION ALL\n                   SELECT away_club_id, away_revision_id FROM fixtures\n                   WHERE season_id = $1 AND source = $2\n               ) read GROUP BY club_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "club_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "revision_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "71f20f914ca0e36f93b148159adedd9b86238de9eabd567e9309bc22d61025e8"
+}

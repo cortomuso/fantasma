@@ -295,13 +295,33 @@ fn time(ora: &str) -> Option<Time> {
     })
 }
 
-/// `day` at `time` in Italy, which keeps summer time from the last Sunday of March to the last
-/// Sunday of October, switching at 01:00 UTC. Pages label the zone, but the rule is surer.
+/// `day` at `time` in Italy. Pages label the zone, but the rule is surer.
 fn italian(day: Date, time: Time) -> OffsetDateTime {
     let local = PrimitiveDateTime::new(day, time);
+    let as_summer = local.assume_offset(SUMMER);
+    if italian_offset(as_summer) == SUMMER {
+        as_summer
+    } else {
+        local.assume_offset(WINTER)
+    }
+}
+
+const SUMMER: UtcOffset = match UtcOffset::from_hms(2, 0, 0) {
+    Ok(offset) => offset,
+    Err(_) => panic!("UTC+2"),
+};
+const WINTER: UtcOffset = match UtcOffset::from_hms(1, 0, 0) {
+    Ok(offset) => offset,
+    Err(_) => panic!("UTC+1"),
+};
+
+/// Italy's offset at `at`: summer time from the last Sunday of March to the last Sunday of
+/// October, switching at 01:00 UTC.
+pub(crate) fn italian_offset(at: OffsetDateTime) -> UtcOffset {
+    let at = at.to_offset(UtcOffset::UTC);
     let switch = |month| {
-        let last = Date::from_calendar_date(day.year(), month, 31)
-            .expect("March and October have 31 days");
+        let last =
+            Date::from_calendar_date(at.year(), month, 31).expect("March and October have 31 days");
         let back = last.weekday().number_days_from_sunday();
         PrimitiveDateTime::new(
             last - time::Duration::days(back.into()),
@@ -309,13 +329,10 @@ fn italian(day: Date, time: Time) -> OffsetDateTime {
         )
         .assume_utc()
     };
-    let summer = UtcOffset::from_hms(2, 0, 0).expect("UTC+2");
-    let winter = UtcOffset::from_hms(1, 0, 0).expect("UTC+1");
-    let as_summer = local.assume_offset(summer);
-    if as_summer >= switch(Month::March) && as_summer < switch(Month::October) {
-        as_summer
+    if at >= switch(Month::March) && at < switch(Month::October) {
+        SUMMER
     } else {
-        local.assume_offset(winter)
+        WINTER
     }
 }
 

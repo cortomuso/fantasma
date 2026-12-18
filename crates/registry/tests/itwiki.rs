@@ -11,8 +11,8 @@ use fantasma_registry::itwiki::{self, Imported, ImportedCalendar};
 use fantasma_registry::wikidata::Property;
 use fantasma_registry::{Endpoint, Error, MediaWiki, SeasonName, Sparql};
 use fantasma_store::{
-    Club, Competition, Db, Member, Player, PlayerKey, Position, SavedSquads, Season, SeasonImport,
-    Source, Squad, SquadImport, Written,
+    CalendarImport, Club, Competition, Db, Matchday, Member, Player, PlayerKey, Position,
+    SavedSquads, Season, SeasonImport, Source, Squad, SquadImport, Written,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -138,7 +138,7 @@ async fn api(State(stub): State<Stub>, headers: HeaderMap, uri: Uri) -> Response
     wiki.requests
         .push((params.clone(), Instant::now(), user_agent));
     let reply = wiki.replies.pop_front().unwrap_or_else(|| {
-        let query = if params.contains_key("rvstart") {
+        let query = if params.contains_key("rvstart") || params.contains_key("rvstartid") {
             history(&wiki, &params)
         } else if let Some(ids) = params.get("revids") {
             contents(&wiki, ids)
@@ -161,7 +161,7 @@ async fn api(State(stub): State<Stub>, headers: HeaderMap, uri: Uri) -> Response
     }
 }
 
-/// The page's revisions from `rvstart` back, newest first, as `rvlimit` allows.
+/// The page's revisions from `rvstart` or `rvstartid` back, newest first, as `rvlimit` allows.
 fn history(wiki: &Wiki, params: &BTreeMap<String, String>) -> Value {
     let title = &params["titles"];
     let Some(revisions) = wiki.histories.get(title) else {
@@ -171,7 +171,13 @@ fn history(wiki: &Wiki, params: &BTreeMap<String, String>) -> Value {
     let listed: Vec<&Value> = revisions
         .iter()
         .rev()
-        .filter(|revision| revision["timestamp"].as_str() <= Some(params["rvstart"].as_str()))
+        .filter(
+            |revision| match (params.get("rvstart"), params.get("rvstartid")) {
+                (Some(start), _) => revision["timestamp"].as_str() <= Some(start.as_str()),
+                (None, Some(id)) => revision["revid"].as_i64() <= id.parse().ok(),
+                (None, None) => true,
+            },
+        )
         .take(limit)
         .collect();
     json!({"pages": [{"pageid": 1, "ns": 0, "title": title, "revisions": listed}]})
@@ -497,6 +503,13 @@ async fn a_rerun_changes_nothing(pool: PgPool) {
 async fn reads_the_newest_revision_that_stood_48_hours_and_links_in_batches(pool: PgPool) {
     seed(&pool).await;
     let itwiki = Itwiki::start().await;
+    // A day old by `NOW`, so not yet settled.
+    itwiki.stub.revise(
+        INTER,
+        153_840_000,
+        "2026-12-15T00:00:00Z",
+        page(INTER).to_owned(),
+    );
     itwiki.import(&pool, NOW).await.expect("import");
 
     let histories = itwiki.stub.requests("rvstart");
@@ -846,7 +859,7 @@ async fn refuses_a_squad_it_cannot_read_and_writes_nothing(pool: PgPool) {
                     stub.tag(INTER, revid, "mw-reverted");
                 }
             },
-            |error| matches!(error, Error::Unsettled(page) if page == INTER),
+            |error| matches!(error, Error::Unsettled { page, hours: 48 } if page == INTER),
         ),
         (
             |stub| {
@@ -1342,4 +1355,127 @@ async fn a_season_keeps_a_club_wikidata_drops_while_it_has_fixtures(pool: PgPool
 
 fn written(changed: u64, unchanged: u64) -> Written {
     Written { changed, unchanged }
+}
+
+/// The registry after Inter's page gains a revision at `revised_at` giving Lautaro Martínez shirt
+/// 9, and a matchday starting at `starts_at`.
+async fn revised_before_a_matchday(pool: &PgPool, starts_at: &str, revised_at: &str) -> Itwiki {
+    let db = seed(pool).await;
+    let (season, _) = db
+        .seasons()
+        .await
+        .expect("read")
+        .into_iter()
+        .next()
+        .expect("a season");
+    db.save_calendar(&CalendarImport {
+        source: Source::Itwiki,
+        season_id: season.id,
+        matchdays: vec![Matchday {
+            number: 16,
+            starts_at: Some(at(starts_at)),
+            ends_at: Some(at(starts_at)),
+        }],
+        fixtures: Vec::new(),
+    })
+    .await
+    .expect("save");
+    let itwiki = Itwiki::start().await;
+    let nine = edit_row(INTER, "Lautaro Martínez", |row| row.replace("n=10", "n=9"));
+    assert_ne!(nine, page(INTER), "the row names shirt 10");
+    itwiki.stub.revise(INTER, 153_830_000, revised_at, nine);
+    itwiki
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn on_a_day_a_matchday_starts_in_italy_a_day_old_revision_is_settled(pool: PgPool) {
+    // 00:30 on 16 December in Italy, the day `NOW` falls on there.
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-15T23:30:00Z", "2026-12-14T12:00:00Z").await;
+    itwiki.import(&pool, NOW).await.expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(9), 153_830_000)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn on_other_days_a_revision_stands_48_hours(pool: PgPool) {
+    // 00:30 on 17 December in Italy.
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T23:30:00Z", "2026-12-14T12:00:00Z").await;
+    itwiki.import(&pool, NOW).await.expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(10), 153_816_895)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_squad_read_on_a_matchday_stays_when_the_window_widens_again(pool: PgPool) {
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T19:45:00Z", "2026-12-15T12:00:00Z").await;
+    // 22:00 on the matchday in Italy: the revision has stood 33 hours.
+    itwiki
+        .import(&pool, "2026-12-16T21:00:00Z")
+        .await
+        .expect("import");
+    let read = memberships(&pool).await;
+    assert_eq!(read["Lautaro Martínez"].shirt_number, Some(9));
+
+    // 00:30 the next day in Italy, when 48 hours apply again and the revision has stood 35.
+    let again = itwiki
+        .import(&pool, "2026-12-16T23:30:00Z")
+        .await
+        .expect("import");
+    assert_eq!(again.saved, saved(0, 0, 0, LISTED));
+    assert_eq!(memberships(&pool).await, read);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_revision_read_and_later_reverted_gives_way_to_the_one_before(pool: PgPool) {
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T19:45:00Z", "2026-12-15T12:00:00Z").await;
+    itwiki
+        .import(&pool, "2026-12-16T21:00:00Z")
+        .await
+        .expect("import");
+    itwiki.stub.tag(INTER, 153_830_000, "mw-reverted");
+    itwiki
+        .import(&pool, "2026-12-16T23:30:00Z")
+        .await
+        .expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(10), 153_816_895)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_busy_page_still_finds_its_settled_and_its_last_read_revision(pool: PgPool) {
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T19:45:00Z", "2026-12-15T12:00:00Z").await;
+    itwiki
+        .import(&pool, "2026-12-16T21:00:00Z")
+        .await
+        .expect("import");
+    // Sixty unsettled edits after the one read, more than one history request returns.
+    for (revid, minute) in (153_850_000..).zip(0..60) {
+        let at = format!("2026-12-16T22:{minute:02}:00Z");
+        itwiki
+            .stub
+            .revise(INTER, revid, &at, page(INTER).to_owned());
+    }
+    itwiki
+        .import(&pool, "2026-12-16T23:30:00Z")
+        .await
+        .expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(9), 153_830_000)
+    );
 }
