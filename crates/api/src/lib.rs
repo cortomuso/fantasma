@@ -174,13 +174,38 @@ const CROSS_ORIGIN_PATHS: &[&str] = &[
     "/oauth/userinfo",
 ];
 
+/// The registry's collections, whose reads are public and use no cookies. Only those reads, and
+/// the preflights for them, are open to every origin: other `/v1/` routes stay same-origin.
+const REGISTRY_READS: &[&str] = &["/v1/seasons", "/v1/clubs", "/v1/players"];
+
+fn registry_read(request: &axum::http::request::Parts) -> bool {
+    let path = request.uri.path();
+    let read = match request.method {
+        Method::GET | Method::HEAD => true,
+        Method::OPTIONS => request
+            .headers
+            .get(header::ACCESS_CONTROL_REQUEST_METHOD)
+            .is_some_and(|method| method == "GET" || method == "HEAD"),
+        _ => false,
+    };
+    read && REGISTRY_READS.iter().any(|collection| {
+        path.strip_prefix(collection)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 fn cors() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|_, request| {
-            CROSS_ORIGIN_PATHS.contains(&request.uri.path())
+            CROSS_ORIGIN_PATHS.contains(&request.uri.path()) || registry_read(request)
         }))
         .allow_methods([Method::GET, Method::POST])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::IF_NONE_MATCH,
+        ])
+        .expose_headers([header::ETAG])
         .max_age(Duration::from_hours(24))
 }
 
