@@ -386,7 +386,7 @@ async fn every_read_revalidates_with_its_etag(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn browser_apps_on_any_origin_read_and_revalidate(pool: PgPool) {
+async fn browser_apps_on_any_origin_read_the_registry_and_nothing_else(pool: PgPool) {
     let app = App::new(pool).await;
     import(
         &app.db,
@@ -431,6 +431,32 @@ async fn browser_apps_on_any_origin_read_and_revalidate(pool: PgPool) {
         response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
         "etag"
     );
+
+    for (method, uri, wanted) in [
+        ("POST", "/v1/players", "POST"),
+        ("OPTIONS", "/v1/players", "POST"),
+        ("GET", "/v1/leagues", "GET"),
+        ("OPTIONS", "/v1/leagues", "GET"),
+        ("GET", "/v1/playersearch", "GET"),
+    ] {
+        let response = app
+            .send(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(header::ORIGIN, "https://app.example")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, wanted)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await;
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            "{method} {uri} stays same-origin"
+        );
+    }
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
