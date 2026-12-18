@@ -811,3 +811,39 @@ async fn a_deleted_admins_invites_lapse(pool: PgPool) {
         Joined::Invalid
     );
 }
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_successor_leaving_mid_deletion_hands_the_league_to_the_next(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    let admin = join(&db, mario, &owned, luigi, 1).await;
+    db.set_role(mario, owned.id, admin.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    join(&db, mario, &owned, peach, 2).await;
+
+    // Luigi, first in line, is leaving in a transaction still open while Mario's account goes.
+    let mut leaving = pool.begin().await.expect("begin");
+    sqlx::query("UPDATE league_members SET left_at = now() WHERE id = $1")
+        .bind(admin.member_id)
+        .execute(&mut *leaving)
+        .await
+        .expect("leave");
+    let session = hash(0);
+    let (deleted, ()) = tokio::join!(db.delete_account(mario, &session), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        leaving.commit().await.expect("commit");
+    });
+    assert!(deleted.expect("delete account"));
+    assert_eq!(
+        db.my_league(peach, owned.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Owner)
+    );
+}
