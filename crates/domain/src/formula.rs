@@ -1,0 +1,444 @@
+//! League formulas in CEL. A formula fills one hook of the scoring pipeline and sees only that
+//! hook's variables; Fantasma adds `sum()` on lists and `goals(total, threshold, step)`.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, LazyLock};
+
+use cel::objects::{Key, Map};
+use cel::{Context, Env, ExecutionError, Program, RuntimeOptions, Value};
+
+/// Longer formulas are refused before parsing.
+pub const MAX_SOURCE: usize = 4096;
+/// Stack for compiling a formula; only touched as deep as the formula nests.
+const COMPILE_STACK: usize = 64 * 1024 * 1024;
+/// Comprehension iterations one evaluation may run, across every `map`, `filter` and `all`.
+pub const MAX_ITERATIONS: u64 = 10_000;
+
+/// Where a formula plugs into scoring, and so what it can see and must return.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hook {
+    /// One player's fantavoto from their match. Clients evaluate it; Fantasma never holds the
+    /// inputs, which come from licensed data.
+    Fantavoto,
+    /// A team's total from the eleven who count after substitutions.
+    TeamScore,
+    /// A head-to-head result from the two totals: goals for each side.
+    MatchResult,
+}
+
+impl Hook {
+    /// The variables a formula of this hook may use.
+    #[must_use]
+    pub fn variables(self) -> &'static [&'static str] {
+        match self {
+            Self::Fantavoto => &[
+                "vote",
+                "goals",
+                "assists",
+                "penalties_scored",
+                "penalties_missed",
+                "penalties_saved",
+                "own_goals",
+                "yellow_cards",
+                "red_cards",
+                "goals_conceded",
+                "clean_sheet",
+                "role",
+            ],
+            Self::TeamScore => &["players", "home"],
+            Self::MatchResult => &["home_total", "away_total"],
+        }
+    }
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Fantavoto => "fantavoto",
+            Self::TeamScore => "team_score",
+            Self::MatchResult => "match_result",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormulaError {
+    TooLong,
+    Syntax(String),
+    UnknownVariable(String),
+    /// Evaluation failed, or returned something other than what the hook needs.
+    Evaluation(String),
+}
+
+impl fmt::Display for FormulaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLong => write!(f, "longer than {MAX_SOURCE} bytes"),
+            Self::Syntax(error) => write!(f, "does not parse: {error}"),
+            Self::UnknownVariable(name) => {
+                write!(f, "uses `{name}`, which this formula cannot see")
+            }
+            Self::Evaluation(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for FormulaError {}
+
+/// One player of a team's eleven, as `team_score` sees them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counted {
+    pub role: crate::Role,
+    /// The rating, in hundredths.
+    pub vote: i64,
+    pub fantavoto: i64,
+}
+
+/// One player's match, as `fantavoto` sees it. Fantasma only builds this to check a formula on
+/// sample values; clients fill it from their own data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Performance {
+    pub vote: i64,
+    pub goals: i64,
+    pub assists: i64,
+    pub penalties_scored: i64,
+    pub penalties_missed: i64,
+    pub penalties_saved: i64,
+    pub own_goals: i64,
+    pub yellow_cards: i64,
+    pub red_cards: i64,
+    pub goals_conceded: i64,
+    pub clean_sheet: bool,
+    pub role: Option<crate::Role>,
+}
+
+static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
+    let mut env = Env::stdlib();
+    env.set_options(RuntimeOptions::default().with_max_iterations(MAX_ITERATIONS));
+    Arc::new(env)
+});
+
+/// The goals a total is worth: none under `threshold`, then one more every `step`.
+fn goals(total: i64, threshold: i64, step: i64) -> Result<i64, ExecutionError> {
+    if step <= 0 {
+        return Err(ExecutionError::function_error(
+            "goals",
+            "step must be positive",
+        ));
+    }
+    Ok(if total < threshold {
+        0
+    } else {
+        (total - threshold) / step + 1
+    })
+}
+
+fn sum(
+    cel::extractors::This(items): cel::extractors::This<Arc<Vec<Value>>>,
+) -> Result<i64, ExecutionError> {
+    items.iter().try_fold(0_i64, |total, item| match item {
+        Value::Int(n) => total
+            .checked_add(*n)
+            .ok_or_else(|| ExecutionError::function_error("sum", "overflow")),
+        other => Err(ExecutionError::function_error(
+            "sum",
+            format!("sums integers, not {:?}", other.type_of()),
+        )),
+    })
+}
+
+/// A root context with Fantasma's functions; evaluations bind their variables in a child scope.
+fn root() -> Context<'static, 'static> {
+    let mut context = Context::with_env(Arc::clone(&ENV));
+    context
+        .add_function("goals", goals)
+        .expect("goals is not a standard function");
+    context
+        .add_function("sum", sum)
+        .expect("sum is not a standard function");
+    context
+}
+
+/// A compiled formula, checked to use only its hook's variables.
+#[derive(Debug)]
+pub struct Formula {
+    hook: Hook,
+    program: Program,
+}
+
+impl Formula {
+    /// Compiles and checks `source` on a thread of its own: cel's parser recurses once per level
+    /// of nesting, up to 96, and unoptimized builds need far more stack per level than the
+    /// 2 MiB an async worker has. Saving rules is rare enough for a thread each time.
+    pub fn compile(hook: Hook, source: &str) -> Result<Self, FormulaError> {
+        if source.len() > MAX_SOURCE {
+            return Err(FormulaError::TooLong);
+        }
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("formula".into())
+                .stack_size(COMPILE_STACK)
+                .spawn_scoped(scope, || Self::compile_here(hook, source))
+                .map_err(|error| FormulaError::Evaluation(format!("cannot compile now: {error}")))?
+                .join()
+                .unwrap_or_else(|_| Err(FormulaError::Evaluation("the compiler failed".into())))
+        })
+    }
+
+    fn compile_here(hook: Hook, source: &str) -> Result<Self, FormulaError> {
+        let program = ENV
+            .compile(source)
+            .map_err(|error| FormulaError::Syntax(error.to_string()))?;
+        if let Some(unknown) = program
+            .references()
+            .variables()
+            .into_iter()
+            .find(|name| !hook.variables().contains(name))
+        {
+            return Err(FormulaError::UnknownVariable(unknown.to_owned()));
+        }
+        let formula = Self { hook, program };
+        formula.check()?;
+        Ok(formula)
+    }
+
+    #[must_use]
+    pub fn hook(&self) -> Hook {
+        self.hook
+    }
+
+    /// Evaluates on sample inputs, so a formula that cannot produce the hook's result is refused
+    /// when the rules are saved rather than when a matchday is scored.
+    fn check(&self) -> Result<(), FormulaError> {
+        match self.hook {
+            Hook::Fantavoto => self
+                .fantavoto(&Performance {
+                    vote: 600,
+                    role: Some(crate::Role::Midfielder),
+                    ..Performance::default()
+                })
+                .map(drop),
+            Hook::TeamScore => {
+                let player = Counted {
+                    role: crate::Role::Midfielder,
+                    vote: 600,
+                    fantavoto: 600,
+                };
+                self.team_score(&[player; 11], true).map(drop)
+            }
+            Hook::MatchResult => self.match_result(6600, 6600).map(drop),
+        }
+    }
+
+    fn run(&self, bind: impl FnOnce(&mut Context<'_, 'static>)) -> Result<Value, FormulaError> {
+        thread_local! {
+            static ROOT: Context<'static, 'static> = root();
+        }
+        ROOT.with(|root| {
+            let mut scope = root.new_inner_scope();
+            bind(&mut scope);
+            self.program
+                .execute(&scope)
+                .map_err(|error| FormulaError::Evaluation(error.to_string()))
+        })
+    }
+
+    fn integer(&self, value: Value) -> Result<i64, FormulaError> {
+        match value {
+            Value::Int(n) => Ok(n),
+            other => Err(FormulaError::Evaluation(format!(
+                "{} must return an integer, not {:?}",
+                self.hook.name(),
+                other.type_of()
+            ))),
+        }
+    }
+
+    pub fn fantavoto(&self, performance: &Performance) -> Result<i64, FormulaError> {
+        debug_assert_eq!(self.hook, Hook::Fantavoto);
+        let value = self.run(|scope| {
+            let p = performance;
+            for (name, value) in [
+                ("vote", p.vote),
+                ("goals", p.goals),
+                ("assists", p.assists),
+                ("penalties_scored", p.penalties_scored),
+                ("penalties_missed", p.penalties_missed),
+                ("penalties_saved", p.penalties_saved),
+                ("own_goals", p.own_goals),
+                ("yellow_cards", p.yellow_cards),
+                ("red_cards", p.red_cards),
+                ("goals_conceded", p.goals_conceded),
+            ] {
+                scope.add_variable_from_value(name, value);
+            }
+            scope.add_variable_from_value("clean_sheet", p.clean_sheet);
+            scope.add_variable_from_value("role", p.role.map_or("", crate::Role::name));
+        })?;
+        self.integer(value)
+    }
+
+    /// The team's total from `players`, the eleven who count.
+    pub fn team_score(&self, players: &[Counted], home: bool) -> Result<i64, FormulaError> {
+        debug_assert_eq!(self.hook, Hook::TeamScore);
+        let players: Vec<Value> = players
+            .iter()
+            .map(|player| {
+                let fields: HashMap<Key, Value> = [
+                    (Key::from("role"), Value::from(player.role.name())),
+                    (Key::from("vote"), Value::Int(player.vote)),
+                    (Key::from("fantavoto"), Value::Int(player.fantavoto)),
+                ]
+                .into();
+                Value::Map(Map::from(fields))
+            })
+            .collect();
+        let value = self.run(|scope| {
+            scope.add_variable_from_value("players", players);
+            scope.add_variable_from_value("home", home);
+        })?;
+        self.integer(value)
+    }
+
+    /// Goals for the home and away side from the two totals.
+    pub fn match_result(
+        &self,
+        home_total: i64,
+        away_total: i64,
+    ) -> Result<(i64, i64), FormulaError> {
+        debug_assert_eq!(self.hook, Hook::MatchResult);
+        let value = self.run(|scope| {
+            scope.add_variable_from_value("home_total", home_total);
+            scope.add_variable_from_value("away_total", away_total);
+        })?;
+        let wrong = || {
+            FormulaError::Evaluation(
+                "match_result must return {'home': int, 'away': int}".to_owned(),
+            )
+        };
+        let Value::Map(result) = value else {
+            return Err(wrong());
+        };
+        let side = |name: &str| match result.get(&Key::from(name)) {
+            Some(Value::Int(goals)) if *goals >= 0 => Ok(*goals),
+            _ => Err(wrong()),
+        };
+        Ok((side("home")?, side("away")?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Role;
+
+    fn eleven(fantavoto: i64) -> Vec<Counted> {
+        vec![
+            Counted {
+                role: Role::Defender,
+                vote: 600,
+                fantavoto,
+            };
+            11
+        ]
+    }
+
+    #[test]
+    fn team_score_sums_the_eleven() {
+        let formula = Formula::compile(
+            Hook::TeamScore,
+            "players.map(p, p.fantavoto).sum() + (home ? 100 : 0)",
+        )
+        .expect("compile");
+        assert_eq!(formula.team_score(&eleven(650), true), Ok(7250));
+        assert_eq!(formula.team_score(&eleven(650), false), Ok(7150));
+    }
+
+    #[test]
+    fn match_result_counts_goals_by_threshold() {
+        let formula = Formula::compile(
+            Hook::MatchResult,
+            "{'home': goals(home_total, 6600, 600), 'away': goals(away_total, 6600, 600)}",
+        )
+        .expect("compile");
+        assert_eq!(formula.match_result(6550, 6600), Ok((0, 1)));
+        assert_eq!(formula.match_result(7800, 7199), Ok((3, 1)));
+        assert_eq!(formula.match_result(7200, 6599), Ok((2, 0)));
+    }
+
+    #[test]
+    fn fantavoto_sees_the_match() {
+        let formula = Formula::compile(
+            Hook::Fantavoto,
+            "vote + goals * 300 - yellow_cards * 50 + (clean_sheet && role == 'goalkeeper' ? 100 : 0)",
+        )
+        .expect("compile");
+        let performance = Performance {
+            vote: 650,
+            goals: 1,
+            yellow_cards: 1,
+            clean_sheet: true,
+            role: Some(Role::Goalkeeper),
+            ..Performance::default()
+        };
+        assert_eq!(formula.fantavoto(&performance), Ok(1000));
+    }
+
+    #[test]
+    fn formulas_see_only_their_hook() {
+        assert_eq!(
+            Formula::compile(Hook::TeamScore, "players.map(p, p.vote).sum() + goals").err(),
+            Some(FormulaError::UnknownVariable("goals".into()))
+        );
+        assert_eq!(
+            Formula::compile(Hook::MatchResult, "{'home': secret, 'away': 0}").err(),
+            Some(FormulaError::UnknownVariable("secret".into()))
+        );
+    }
+
+    #[test]
+    fn refuses_what_cannot_be_a_result() {
+        for (hook, source) in [
+            (Hook::TeamScore, "'many points'"),
+            (Hook::TeamScore, "players.map(p, p.role).sum()"),
+            (Hook::MatchResult, "{'home': 1}"),
+            (Hook::MatchResult, "{'home': -1, 'away': 0}"),
+            (
+                Hook::MatchResult,
+                "{'home': goals(home_total, 6600, 0), 'away': 0}",
+            ),
+            (Hook::Fantavoto, "vote / 0"),
+        ] {
+            assert!(
+                matches!(
+                    Formula::compile(hook, source),
+                    Err(FormulaError::Evaluation(_))
+                ),
+                "{source}"
+            );
+        }
+        assert!(matches!(
+            Formula::compile(Hook::TeamScore, "players.map("),
+            Err(FormulaError::Syntax(_))
+        ));
+    }
+
+    #[test]
+    fn hostile_formulas_are_bounded() {
+        assert_eq!(
+            Formula::compile(Hook::TeamScore, &"1".repeat(MAX_SOURCE + 1)).err(),
+            Some(FormulaError::TooLong)
+        );
+        let nested = format!("{}1{}", "(".repeat(500), ")".repeat(500));
+        assert!(matches!(
+            Formula::compile(Hook::TeamScore, &nested),
+            Err(FormulaError::Syntax(_))
+        ));
+        let hundred = format!("[{}]", vec!["0"; 100].join(","));
+        let explosive = format!("{hundred}.map(a, {hundred}.map(b, {hundred}.map(c, a))).size()");
+        assert!(matches!(
+            Formula::compile(Hook::TeamScore, &explosive),
+            Err(FormulaError::Evaluation(_))
+        ));
+    }
+}

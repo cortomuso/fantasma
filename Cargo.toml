@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 fantasma-api = { path = "crates/api" }
 fantasma-auth = { path = "crates/auth" }
+fantasma-domain = { path = "crates/domain" }
 fantasma-registry = { path = "crates/registry" }
 fantasma-store = { path = "crates/store" }
 anyhow = "1.0.105"
