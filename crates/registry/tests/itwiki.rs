@@ -908,6 +908,44 @@ async fn retries_the_api_after_a_rate_limit(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_season_keeps_a_club_wikidata_drops_while_it_has_a_squad(pool: PgPool) {
+    let db = seed(&pool).await;
+    Itwiki::start()
+        .await
+        .import(&pool, NOW)
+        .await
+        .expect("import");
+    let before = memberships(&pool).await;
+
+    let fiorentina = [CLUBS[0], CLUBS[1], ("Q2052", "ACF Fiorentina")];
+    let saved = db
+        .save_season(&season_import(&fiorentina, Vec::new()))
+        .await
+        .expect("save");
+    assert_eq!(saved.season_clubs_removed, 0);
+    assert_eq!(saved.season_clubs_kept, ["Q1893"]);
+
+    let (season, _) = db
+        .seasons()
+        .await
+        .expect("read")
+        .into_iter()
+        .next()
+        .expect("a season");
+    let mut clubs: Vec<String> = db
+        .season_clubs(season.id)
+        .await
+        .expect("read")
+        .expect("a season")
+        .into_iter()
+        .map(|club| club.value.source_id)
+        .collect();
+    clubs.sort_unstable();
+    assert_eq!(clubs, ["Q1893", "Q2052", "Q2798", "Q631"]);
+    assert_eq!(memberships(&pool).await, before);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_club_that_left_the_season_fails_before_writing(pool: PgPool) {
     let db = seed(&pool).await;
     let (season, _) = db
