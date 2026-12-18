@@ -1,0 +1,111 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT leagues.id AS league_id, leagues.name AS league_name,\n                      league_members.id AS member_id, league_members.display_name,\n                      league_members.role AS \"role: Role\", league_members.joined_at,\n                      league_members.left_at\n               FROM league_members JOIN leagues ON leagues.id = league_members.league_id\n               WHERE league_members.account_id = $1\n               ORDER BY league_members.joined_at, league_members.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "league_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "leagues",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "league_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "leagues",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "member_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "role: Role",
+        "type_info": {
+          "Custom": {
+            "name": "league_role",
+            "kind": {
+              "Enum": [
+                "owner",
+                "admin",
+                "member"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "joined_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "joined_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "left_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "left_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "6016b52bc67a6488ea7707b0281aa62ae167fb70fa9f10d4f531d5a93b481a93"
+}

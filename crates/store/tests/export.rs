@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use fantasma_store::{Ceremony, CodeGrant, Db, RefreshGrant, RefreshLifetime, TokenHash};
+use fantasma_store::{
+    Ceremony, CodeGrant, Db, Joined, RefreshGrant, RefreshLifetime, Role, TokenHash,
+};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -120,6 +122,31 @@ async fn exports_live_data_only(pool: PgPool) {
         .await
         .expect("expire");
     account(&db, "mario@example.it", 5).await;
+    let owned = db
+        .create_league(mario, "Fantacalcio del bar", "Mario")
+        .await
+        .expect("league")
+        .expect("account");
+    let other = db
+        .create_league(luigi, "Lega di Luigi", "Luigi")
+        .await
+        .expect("league")
+        .expect("account");
+    db.create_invite(luigi, other.id, &hash(40), Duration::from_hours(1), None)
+        .await
+        .expect("invite")
+        .expect("allowed");
+    let Joined::Joined(joined) = db
+        .accept_invite(&hash(40), mario, "Supermario")
+        .await
+        .expect("join")
+    else {
+        panic!("not joined");
+    };
+    db.remove_member(mario, other.id, joined.member_id)
+        .await
+        .expect("leave")
+        .expect("allowed");
 
     let data = db
         .account_data(mario)
@@ -134,6 +161,42 @@ async fn exports_live_data_only(pool: PgPool) {
     assert_eq!(data.grants[0].client_name, "App 10");
     assert_eq!(data.refresh_tokens.len(), 1);
     assert_eq!(data.refresh_tokens[0].scope, "openid offline_access");
+    let memberships: Vec<_> = data
+        .memberships
+        .iter()
+        .map(|membership| {
+            (
+                membership.league_id,
+                membership.league_name.as_str(),
+                membership.member_id,
+                membership.display_name.as_str(),
+                membership.role,
+                membership.left_at.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        memberships,
+        [
+            (
+                owned.id,
+                "Fantacalcio del bar",
+                owned.member_id,
+                "Mario",
+                Role::Owner,
+                false
+            ),
+            (
+                other.id,
+                "Lega di Luigi",
+                joined.member_id,
+                "Supermario",
+                Role::Member,
+                true
+            ),
+        ],
+        "every membership, past ones too, oldest first"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -185,7 +248,7 @@ async fn deleting_an_account_takes_everything_it_owns(pool: PgPool) {
             .expect("members");
     assert_eq!(
         members,
-        [(Some(luigi), "Luigi".into()), (None, "Mario".into())],
+        [(None, "Deleted user".into()), (Some(luigi), "Luigi".into())],
         "other members' leagues keep the departed member"
     );
     assert!(!db.delete_account(mario, &hash(2)).await.expect("delete"));

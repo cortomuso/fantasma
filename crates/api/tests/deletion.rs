@@ -4,11 +4,12 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use common::{
-    App, ORIGIN, VERIFIER, assert_problem, authorize, authorize_uri, field, form, json, location,
-    query, text, token_request,
+    App, ORIGIN, VERIFIER, access_token, assert_problem, authorize, authorize_uri, claims, field,
+    form, json, location, query, text, token_request,
 };
 use fantasma_api::{RECENT_SIGN_IN, SESSION_COOKIE};
 use fantasma_store::Client;
+use serde_json::json;
 use sqlx::PgPool;
 
 const OFFLINE: &str = "scope=openid%20email%20offline_access";
@@ -26,6 +27,11 @@ async fn connect(app: &App, client: &Client, cookie: &str) -> serde_json::Value 
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     json(response).await
+}
+
+async fn account_id(app: &App, cookie: &str) -> uuid::Uuid {
+    let account = json(app.account(Some(cookie)).await).await;
+    uuid::Uuid::parse_str(account["id"].as_str().expect("id")).expect("uuid")
 }
 
 /// Makes every session look as if it signed in `RECENT_SIGN_IN` and a minute ago.
@@ -105,6 +111,16 @@ async fn exports_everything_but_secrets(pool: PgPool) {
         )
         .await
         .expect("passkey");
+    let league = app
+        .db
+        .create_league(
+            uuid::Uuid::parse_str(account_id.as_str().expect("id")).expect("uuid"),
+            "Fantacalcio del bar",
+            "Mario",
+        )
+        .await
+        .expect("league")
+        .expect("account");
 
     let response = app.get("/account/export", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -125,6 +141,17 @@ async fn exports_everything_but_secrets(pool: PgPool) {
     assert_eq!(
         export["refresh_tokens"][0]["scope"],
         "openid email offline_access"
+    );
+    assert_eq!(
+        export["memberships"],
+        json!([{
+            "league_id": league.id,
+            "league_name": "Fantacalcio del bar",
+            "member_id": league.member_id,
+            "display_name": "Mario",
+            "role": "owner",
+            "joined_at": export["memberships"][0]["joined_at"],
+        }])
     );
     let session = cookie.split_once('=').expect("cookie").1;
     let refresh = tokens["refresh_token"].as_str().expect("refresh");
@@ -180,6 +207,58 @@ async fn deleting_the_account_cuts_everything_off(pool: PgPool) {
     // The address is free again, for a new account.
     let fresh = app.signed_in("mario@example.it").await;
     assert_ne!(json(app.account(Some(&fresh)).await).await["id"], old_id);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_owner_leaves_the_league_to_its_members(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let mario = account_id(&app, &cookie).await;
+    let luigi_token = access_token(&app, &client, "luigi@example.it", "leagues:read").await;
+    let luigi =
+        uuid::Uuid::parse_str(claims(&luigi_token)["sub"].as_str().expect("sub")).expect("uuid");
+    let league = app
+        .db
+        .create_league(mario, "Fantacalcio del bar", "Mario")
+        .await
+        .expect("league")
+        .expect("account");
+    app.db
+        .create_invite(
+            mario,
+            league.id,
+            &[7; 32],
+            std::time::Duration::from_hours(1),
+            None,
+        )
+        .await
+        .expect("invite")
+        .expect("allowed");
+    app.db
+        .accept_invite(&[7; 32], luigi, "Luigi")
+        .await
+        .expect("join");
+
+    let response = app.send(delete(Some(&cookie), Some(ORIGIN))).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let bearer = format!("Bearer {luigi_token}");
+    let get = |uri: String| {
+        Request::get(uri)
+            .header(header::AUTHORIZATION, &bearer)
+            .body(Body::empty())
+            .expect("request")
+    };
+    let seen = json(app.send(get(format!("/v1/leagues/{}", league.id))).await).await;
+    assert_eq!(seen["role"], "owner");
+    let members = json(
+        app.send(get(format!("/v1/leagues/{}/members", league.id)))
+            .await,
+    )
+    .await;
+    assert_eq!(members["members"].as_array().expect("members").len(), 1);
+    assert_eq!(members["members"][0]["display_name"], "Luigi");
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

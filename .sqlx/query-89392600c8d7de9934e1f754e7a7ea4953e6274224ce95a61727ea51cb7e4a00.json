@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM league_members\n                 WHERE league_id = $1 AND left_at IS NULL AND account_id IS NOT NULL\n                 ORDER BY role = 'admin' DESC, joined_at, id\n                 LIMIT 1\n                 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "89392600c8d7de9934e1f754e7a7ea4953e6274224ce95a61727ea51cb7e4a00"
+}

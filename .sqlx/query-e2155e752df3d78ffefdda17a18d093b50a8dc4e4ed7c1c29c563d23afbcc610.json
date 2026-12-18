@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_members SET display_name = $2, left_at = coalesce(left_at, now())\n             WHERE account_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2155e752df3d78ffefdda17a18d093b50a8dc4e4ed7c1c29c563d23afbcc610"
+}
