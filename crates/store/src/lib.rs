@@ -21,8 +21,9 @@ pub use oidc::{CodeGrant, RedeemedCode, Redemption, RotationPolicy, StoredKey};
 pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
 pub use registry::{
-    Club, Competition, Licence, Matchday, Member, Player, PlayerKey, Position, SavedSeason,
-    SavedSquads, Season, SeasonImport, Source, Squad, SquadImport, Stored, Written,
+    CalendarImport, Club, Competition, Fixture, Licence, Matchday, Member, Player, PlayerKey,
+    Position, SavedCalendar, SavedSeason, SavedSquads, Season, SeasonImport, Source, Squad,
+    SquadImport, Stored, Written,
 };
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
@@ -36,7 +37,7 @@ pub enum Error {
     /// A write committed on the primary but the replica did not show it within `REPLICA_WAIT`.
     #[error("the replica did not catch up")]
     ReplicaBehind,
-    /// A squad names a club the season does not have, so nothing was written.
+    /// A squad or a fixture names a club the season does not have, so nothing was written.
     #[error("club {club_id} is not entered in season {season_id}")]
     NotInSeason { club_id: Uuid, season_id: Uuid },
 }

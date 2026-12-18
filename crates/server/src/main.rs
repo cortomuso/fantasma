@@ -151,6 +151,13 @@ enum ImportSource {
         #[arg(long)]
         season: SeasonName,
     },
+    /// The Serie A calendar from Italian Wikipedia's club-season pages (CC BY-SA 4.0), after the
+    /// Wikidata import of the same season. Rerun it until every kickoff is announced.
+    ItwikiCalendar {
+        /// The season, like `2026-27`.
+        #[arg(long)]
+        season: SeasonName,
+    },
 }
 
 #[tokio::main]
@@ -164,17 +171,16 @@ async fn main() -> anyhow::Result<()> {
             let _telemetry = telemetry::init(cli.log_format)?;
             cli.database.connect().await?.migrate().await?;
         }
-        Command::Import {
-            source: ImportSource::Wikidata { season },
-        } => {
+        Command::Import { source } => {
             let _telemetry = telemetry::init(cli.log_format)?;
-            import_wikidata(&cli.database.connect().await?, season).await?;
-        }
-        Command::Import {
-            source: ImportSource::Itwiki { season },
-        } => {
-            let _telemetry = telemetry::init(cli.log_format)?;
-            import_itwiki(&cli.database.connect().await?, season).await?;
+            let db = cli.database.connect().await?;
+            match source {
+                ImportSource::Wikidata { season } => import_wikidata(&db, season).await?,
+                ImportSource::Itwiki { season } => import_itwiki(&db, season).await?,
+                ImportSource::ItwikiCalendar { season } => {
+                    import_itwiki_calendar(&db, season).await?;
+                }
+            }
         }
         Command::CreateClient {
             name,
@@ -279,7 +285,7 @@ async fn import_wikidata(db: &Db, season: SeasonName) -> anyhow::Result<()> {
         tracing::warn!(
             %season,
             clubs = ?saved.season_clubs_kept,
-            "Wikidata no longer lists clubs that have squads this season; kept them in the season"
+            "Wikidata no longer lists clubs that have squads or fixtures this season; kept them in the season"
         );
     }
     Ok(())
@@ -301,6 +307,25 @@ async fn import_itwiki(db: &Db, season: SeasonName) -> anyhow::Result<()> {
         players.unnamed = imported.players_unnamed,
         statements.dropped_by_provenance = ?imported.dropped,
         "imported Serie A squads from Italian Wikipedia"
+    );
+    Ok(())
+}
+
+async fn import_itwiki_calendar(db: &Db, season: SeasonName) -> anyhow::Result<()> {
+    let sparql = Sparql::new(Endpoint::wikidata())?;
+    let wiki = MediaWiki::new(Endpoint::itwiki())?;
+    let imported =
+        itwiki::import_calendar(db, &sparql, &wiki, season, OffsetDateTime::now_utc()).await?;
+    let saved = imported.saved;
+    tracing::info!(
+        %season,
+        matchdays.changed = saved.matchdays.changed,
+        matchdays.unchanged = saved.matchdays.unchanged,
+        fixtures.changed = saved.fixtures.changed,
+        fixtures.unchanged = saved.fixtures.unchanged,
+        fixtures.removed = saved.fixtures_removed,
+        kickoffs.disputed = imported.kickoffs_disputed,
+        "imported the Serie A calendar from Italian Wikipedia"
     );
     Ok(())
 }

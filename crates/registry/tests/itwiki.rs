@@ -7,12 +7,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use fantasma_registry::itwiki::{self, Imported};
+use fantasma_registry::itwiki::{self, Imported, ImportedCalendar};
 use fantasma_registry::wikidata::Property;
 use fantasma_registry::{Endpoint, Error, MediaWiki, SeasonName, Sparql};
 use fantasma_store::{
     Club, Competition, Db, Member, Player, PlayerKey, Position, SavedSquads, Season, SeasonImport,
-    Source, Squad, SquadImport,
+    Source, Squad, SquadImport, Written,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1005,4 +1005,341 @@ async fn a_club_that_left_the_season_fails_before_writing(pool: PgPool) {
         "{error}"
     );
     assert_eq!(rows(&pool).await, before);
+}
+
+const FIORENTINA: &str = "ACF Fiorentina 2026-2027";
+/// The four clubs of the calendar tests, by the name each page gives its own club.
+const TEAMS: [(&str, &str); 4] = [
+    (INTER, "Inter"),
+    (UDINESE, "Udinese"),
+    (BOLOGNA, "Bologna"),
+    (FIORENTINA, "Fiorentina"),
+];
+/// A double round robin of the four: matchday, home, away, day and time. Inter and Bologna's pages
+/// disagree on matchday 2's kickoff, and Fiorentina's page has not heard of matchday 6's.
+#[rustfmt::skip]
+const SCHEDULE: [(i16, &str, &str, &str, &str); 12] = [
+    (1, "Inter", "Udinese", "22 agosto", "18:30 [[CEST]]"),
+    (1, "Bologna", "Fiorentina", "24 agosto", "20:45 [[Central European Summer Time|CEST]]"),
+    (2, "Inter", "Bologna", "30 agosto", "20:45 [[CEST]]"),
+    (2, "Udinese", "Fiorentina", "29 agosto", "18:00 [[CEST]]"),
+    (3, "Inter", "Fiorentina", "24 ottobre", "18:00 [[CEST]]"),
+    (3, "Udinese", "Bologna", "1º novembre", "15:00 [[CET]]"),
+    (4, "Udinese", "Inter", "8 novembre", "--:-- [[CET]]"),
+    (4, "Fiorentina", "Bologna", "novembre", ""),
+    (5, "Bologna", "Inter", "29 novembre", "20:45 [[CET]]"),
+    (5, "Fiorentina", "Udinese", "29 novembre", "15:00 [[CET]]"),
+    (6, "Fiorentina", "Inter", "6 dicembre", "20:45 [[CET]]"),
+    (6, "Bologna", "Udinese", "6 dicembre", "18:00 [[CET]]"),
+];
+/// Revised after every fixture revision, and settled by `NOW`.
+const CALENDAR_REVISED: &str = "2026-12-13T23:59:00Z";
+
+fn incontro(turno: &str, home: &str, away: &str, giornomese: &str, ora: &str) -> String {
+    format!(
+        "{{{{Incontro di club\n|Sport = calcio\n|Giornomese = {giornomese}\n|Anno = 2026\n\
+         |Ora = {ora}\n|Turno = {turno}\n|Squadra 1 = {home}\n|Squadra 2 = {away}\n\
+         |Punteggio 1 = 1\n|Punteggio 2 = 0\n}}}}\n"
+    )
+}
+
+/// The results section of `team`'s page: its league matches as `SCHEDULE` lists them, through
+/// `edit`, between a cup tie and a European league-phase match the import leaves out.
+fn calendar(team: &str, edit: impl Fn(&mut (i16, String, String, String, String))) -> String {
+    let mut text = String::from("== Risultati ==\n=== Serie A ===\n");
+    for &(matchday, home, away, day, time) in &SCHEDULE {
+        if team != home && team != away {
+            continue;
+        }
+        let mut row = (
+            matchday,
+            home.to_owned(),
+            away.to_owned(),
+            day.to_owned(),
+            time.to_owned(),
+        );
+        if team == "Bologna" && matchday == 2 && home == "Inter" {
+            "21:00 [[CEST]]".clone_into(&mut row.4);
+        }
+        if team == "Fiorentina" && matchday == 6 {
+            "--:-- [[CET]]".clone_into(&mut row.4);
+        }
+        edit(&mut row);
+        let (matchday, home, away, day, time) = row;
+        text.push_str(&incontro(
+            &format!("{matchday}ª giornata"),
+            &home,
+            &away,
+            &day,
+            &time,
+        ));
+    }
+    text.push_str("=== Coppa Italia ===\n");
+    text.push_str(&incontro(
+        "Ottavi di finale",
+        team,
+        "Pisa",
+        "3 dicembre",
+        "21:00 [[CET]]",
+    ));
+    text.push_str("=== UEFA Champions League ===\n");
+    text.push_str(&incontro(
+        "2ª giornata",
+        team,
+        "Bayern",
+        "1º ottobre",
+        "21:00 [[CEST]]",
+    ));
+    text
+}
+
+/// The itwiki API with a fourth club, Fiorentina, and every page revised to list its calendar
+/// through `edit`, after the squad import's fixtures.
+async fn with_calendars(
+    pool: &PgPool,
+    edit: impl Fn(&str, &mut (i16, String, String, String, String)),
+) -> (Itwiki, Db) {
+    let db = seed(pool).await;
+    let four = [CLUBS[0], CLUBS[1], CLUBS[2], ("Q2052", "ACF Fiorentina")];
+    db.save_season(&season_import(&four, Vec::new()))
+        .await
+        .expect("seed");
+    let itwiki = Itwiki::start().await;
+    {
+        let mut wiki = itwiki.stub.wiki();
+        let mut articles: Value = serde_json::from_str(ARTICLES).expect("JSON");
+        articles["results"]["bindings"]
+            .as_array_mut()
+            .expect("bindings")
+            .push(json!({
+                "subject": {"type": "uri", "value": "http://www.wikidata.org/entity/Q2052"},
+                "title": {"type": "literal", "value": "ACF Fiorentina", "xml:lang": "it"},
+            }));
+        wiki.sparql[0] = ("schema:isPartOf", articles.to_string());
+        wiki.histories.insert(FIORENTINA.to_owned(), Vec::new());
+    }
+    for (revid, (page, team)) in (153_900_000..).zip(TEAMS) {
+        let text = calendar(team, |row| edit(team, row));
+        itwiki.stub.revise(page, revid, CALENDAR_REVISED, text);
+    }
+    (itwiki, db)
+}
+
+impl Itwiki {
+    async fn import_calendar(&self, pool: &PgPool) -> Result<ImportedCalendar, Error> {
+        itwiki::import_calendar(
+            &Db::from_pool(pool.clone()),
+            &Sparql::new(self.sparql.clone()).expect("client"),
+            &MediaWiki::new(self.wiki.clone()).expect("client"),
+            season(),
+            OffsetDateTime::parse(NOW, &Rfc3339).expect("a time"),
+        )
+        .await
+    }
+}
+
+/// Every fixture as matchday, home and away club, and kickoff, in matchday order.
+async fn fixtures(pool: &PgPool) -> Vec<(i16, String, String, Option<OffsetDateTime>)> {
+    let others: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM fixtures WHERE (source, licence) <> ('itwiki', 'CC-BY-SA-4.0')",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("count");
+    assert_eq!(others, 0);
+    sqlx::query_as(
+        "SELECT f.matchday, h.source_id, a.source_id, f.kicks_off_at
+         FROM fixtures f JOIN clubs h ON h.id = f.home_club_id JOIN clubs a ON a.id = f.away_club_id
+         ORDER BY f.matchday, h.source_id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("fixtures")
+}
+
+async fn matchdays(pool: &PgPool) -> Vec<(i16, Option<OffsetDateTime>, Option<OffsetDateTime>)> {
+    sqlx::query_as("SELECT number, starts_at, ends_at FROM matchdays ORDER BY number")
+        .fetch_all(pool)
+        .await
+        .expect("matchdays")
+}
+
+fn at(rfc3339: &str) -> OffsetDateTime {
+    OffsetDateTime::parse(rfc3339, &Rfc3339).expect("a time")
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_calendar_takes_the_kickoffs_both_clubs_pages_agree_on(pool: PgPool) {
+    let (itwiki, _) = with_calendars(&pool, |_, _| {}).await;
+    let imported = itwiki.import_calendar(&pool).await.expect("import");
+    assert_eq!(imported.saved.matchdays, written(6, 0));
+    assert_eq!(imported.saved.fixtures, written(12, 0));
+    assert_eq!(imported.kickoffs_disputed, 1);
+
+    let fixtures = fixtures(&pool).await;
+    assert_eq!(fixtures.len(), 12);
+    assert_eq!(
+        fixtures[..4],
+        [
+            (
+                1,
+                "Q1893".to_owned(),
+                "Q2052".to_owned(),
+                Some(at("2026-08-24T18:45:00Z"))
+            ),
+            (
+                1,
+                "Q631".to_owned(),
+                "Q2798".to_owned(),
+                Some(at("2026-08-22T16:30:00Z"))
+            ),
+            (
+                2,
+                "Q2798".to_owned(),
+                "Q2052".to_owned(),
+                Some(at("2026-08-29T16:00:00Z"))
+            ),
+            (2, "Q631".to_owned(), "Q1893".to_owned(), None),
+        ]
+    );
+    // Italy leaves summer time on 25 October 2026, whatever a page labels the zone.
+    assert_eq!(fixtures[4].3, Some(at("2026-11-01T14:00:00Z")));
+    assert_eq!(fixtures[5].3, Some(at("2026-10-24T16:00:00Z")));
+    assert_eq!(
+        fixtures[6].3, None,
+        "a month, a weekend or --:-- is no kickoff"
+    );
+    assert_eq!(fixtures[7].3, None);
+
+    assert_eq!(
+        matchdays(&pool).await,
+        [
+            (
+                1,
+                Some(at("2026-08-22T16:30:00Z")),
+                Some(at("2026-08-24T18:45:00Z"))
+            ),
+            (2, None, None),
+            (
+                3,
+                Some(at("2026-10-24T16:00:00Z")),
+                Some(at("2026-11-01T14:00:00Z"))
+            ),
+            (4, None, None),
+            (
+                5,
+                Some(at("2026-11-29T14:00:00Z")),
+                Some(at("2026-11-29T19:45:00Z"))
+            ),
+            (6, None, None),
+        ]
+    );
+
+    let before = rows(&pool).await;
+    let again = itwiki.import_calendar(&pool).await.expect("import");
+    assert_eq!(again.saved.matchdays, written(0, 6));
+    assert_eq!(again.saved.fixtures, written(0, 12));
+    assert_eq!(rows(&pool).await, before);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_reshuffled_round_replaces_its_old_pairings(pool: PgPool) {
+    let (itwiki, _) = with_calendars(&pool, |_, _| {}).await;
+    itwiki.import_calendar(&pool).await.expect("import");
+
+    // Matchdays 3 and 5 swap their pairings.
+    let swap = |team: &str, row: &mut (i16, String, String, String, String)| {
+        let _ = team;
+        row.0 = match row.0 {
+            3 => 5,
+            5 => 3,
+            other => other,
+        };
+    };
+    for (revid, (page, team)) in (153_910_000..).zip(TEAMS) {
+        let text = calendar(team, |row| swap(team, row));
+        itwiki
+            .stub
+            .revise(page, revid, "2026-12-13T23:59:30Z", text);
+    }
+    let imported = itwiki.import_calendar(&pool).await.expect("import");
+    assert_eq!(imported.saved.fixtures_removed, 4);
+    let fixtures = fixtures(&pool).await;
+    assert_eq!(fixtures.len(), 12);
+    assert_eq!(
+        fixtures
+            .iter()
+            .filter(|(matchday, ..)| *matchday == 3)
+            .map(|(_, home, away, _)| (home.as_str(), away.as_str()))
+            .collect::<Vec<_>>(),
+        [("Q1893", "Q631"), ("Q2052", "Q2798")]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_match_on_one_clubs_page_only_writes_nothing(pool: PgPool) {
+    let (itwiki, _) = with_calendars(&pool, |team, row| {
+        if team == "Udinese" && row.0 == 1 {
+            std::mem::swap(&mut row.1, &mut row.2);
+        }
+    })
+    .await;
+    let before = rows(&pool).await;
+    let error = itwiki.import_calendar(&pool).await.expect_err("a refusal");
+    assert!(
+        matches!(&error, Error::Unpaired { matchday: 1, .. }),
+        "{error}"
+    );
+    assert_eq!(rows(&pool).await, before);
+    assert_eq!(fixtures(&pool).await, []);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_page_missing_a_matchday_writes_nothing(pool: PgPool) {
+    let (itwiki, _) = with_calendars(&pool, |team, row| {
+        if team == "Bologna" && row.0 == 4 {
+            row.0 = 3;
+        }
+    })
+    .await;
+    let error = itwiki.import_calendar(&pool).await.expect_err("a refusal");
+    assert!(
+        matches!(
+            &error,
+            Error::Matchdays { page, listed, rounds: 6 }
+                if page == BOLOGNA && listed[..] == [1, 2, 3, 3, 5, 6]
+        ),
+        "{error}"
+    );
+    assert_eq!(fixtures(&pool).await, []);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn two_pages_naming_their_club_alike_write_nothing(pool: PgPool) {
+    let (itwiki, _) = with_calendars(&pool, |_, _| {}).await;
+    let renamed = calendar("Fiorentina", |_| {}).replace("Fiorentina", "Udinese");
+    itwiki
+        .stub
+        .revise(FIORENTINA, 153_920_000, "2026-12-13T23:59:30Z", renamed);
+    let error = itwiki.import_calendar(&pool).await.expect_err("a refusal");
+    assert!(
+        matches!(&error, Error::SameName { name, .. } if name == "Udinese"),
+        "{error}"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_season_keeps_a_club_wikidata_drops_while_it_has_fixtures(pool: PgPool) {
+    let (itwiki, db) = with_calendars(&pool, |_, _| {}).await;
+    itwiki.import_calendar(&pool).await.expect("import");
+    let saved = db
+        .save_season(&season_import(&CLUBS, Vec::new()))
+        .await
+        .expect("save");
+    assert_eq!(saved.season_clubs_kept, ["Q2052"]);
+    assert_eq!(fixtures(&pool).await.len(), 12);
+}
+
+fn written(changed: u64, unchanged: u64) -> Written {
+    Written { changed, unchanged }
 }

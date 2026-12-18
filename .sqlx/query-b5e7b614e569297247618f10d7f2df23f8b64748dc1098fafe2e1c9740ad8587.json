@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO matchdays (season_id, number, starts_at, ends_at, source, licence)\n         SELECT $1, number, starts_at, ends_at, $2, $3\n         FROM UNNEST($4::int2[], $5::timestamptz[], $6::timestamptz[])\n              AS input (number, starts_at, ends_at)\n         ON CONFLICT (season_id, number) DO UPDATE\n         SET starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, source = EXCLUDED.source,\n             licence = EXCLUDED.licence, updated_at = now()\n         WHERE (matchdays.starts_at, matchdays.ends_at, matchdays.source, matchdays.licence)\n               IS DISTINCT FROM\n               (EXCLUDED.starts_at, EXCLUDED.ends_at, EXCLUDED.source, EXCLUDED.licence)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0",
+                "CC-BY-SA-4.0"
+              ]
+            }
+          }
+        },
+        "Int2Array",
+        "TimestamptzArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5e7b614e569297247618f10d7f2df23f8b64748dc1098fafe2e1c9740ad8587"
+}

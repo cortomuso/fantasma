@@ -124,8 +124,9 @@ pub struct SavedSeason {
     pub season_clubs: Written,
     /// Clubs this source no longer lists for the season.
     pub season_clubs_removed: u64,
-    /// Clubs this source no longer lists that stay in the season, by `source_id`: memberships are
-    /// never deleted, and clubs do not leave a season in progress, so the list is likely wrong.
+    /// Clubs this source no longer lists that stay in the season, by `source_id`, because they have
+    /// squad memberships or fixtures. Clubs do not leave a season in progress, so the list is
+    /// likely wrong.
     pub season_clubs_kept: Vec<String>,
     pub players: Written,
 }
@@ -166,6 +167,36 @@ pub struct SquadImport {
     /// them, each `source_id` at most once per source. They are upserted before the squads.
     pub players: Vec<(Source, Vec<Player>)>,
     pub squads: Vec<Squad>,
+}
+
+/// A match of a season's calendar, as both clubs' sources list it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fixture {
+    pub matchday: i16,
+    pub home_club_id: Uuid,
+    pub away_club_id: Uuid,
+    /// Known once both clubs' sources give the same kickoff.
+    pub kicks_off_at: Option<OffsetDateTime>,
+    pub home_revision_id: i64,
+    pub away_revision_id: i64,
+}
+
+/// One source's calendar for a season: its matchdays and every fixture. The fixtures replace the
+/// ones that source listed before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarImport {
+    pub source: Source,
+    pub season_id: Uuid,
+    pub matchdays: Vec<Matchday>,
+    pub fixtures: Vec<Fixture>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SavedCalendar {
+    pub matchdays: Written,
+    pub fixtures: Written,
+    /// Fixtures this source no longer lists.
+    pub fixtures_removed: u64,
 }
 
 /// Memberships of one squad import: new, changed or reopened, closed, and left as they were.
@@ -226,22 +257,7 @@ impl Db {
     pub async fn save_squads(&self, import: &SquadImport) -> Result<SavedSquads, Error> {
         let mut tx = self.write().begin().await?;
         let club_ids: Vec<Uuid> = import.squads.iter().map(|squad| squad.club_id).collect();
-        if let Some(club_id) = sqlx::query_scalar!(
-            r#"SELECT id AS "id!" FROM UNNEST($2::uuid[]) AS squad (id)
-               WHERE NOT EXISTS (
-                   SELECT FROM season_clubs WHERE season_id = $1 AND club_id = squad.id
-               )"#,
-            import.season_id,
-            &club_ids,
-        )
-        .fetch_optional(&mut *tx)
-        .await?
-        {
-            return Err(Error::NotInSeason {
-                club_id,
-                season_id: import.season_id,
-            });
-        }
+        refuse_unentered(&mut tx, import.season_id, &club_ids).await?;
         for (source, players) in &import.players {
             upsert_players(&mut tx, *source, players).await?;
         }
@@ -258,6 +274,171 @@ impl Db {
             unchanged: members.club_ids.len() as u64 - added - changed,
         })
     }
+
+    /// Upserts the matchdays, then makes the source's fixtures for the season exactly the ones
+    /// listed, in one transaction. Matchdays are never removed.
+    pub async fn save_calendar(&self, import: &CalendarImport) -> Result<SavedCalendar, Error> {
+        let mut tx = self.write().begin().await?;
+        let club_ids: Vec<Uuid> = import
+            .fixtures
+            .iter()
+            .flat_map(|fixture| [fixture.home_club_id, fixture.away_club_id])
+            .collect();
+        refuse_unentered(&mut tx, import.season_id, &club_ids).await?;
+        let matchdays = upsert_matchdays(&mut tx, import).await?;
+        let fixtures = Fixtures::of(&import.fixtures);
+        let fixtures_removed = remove_unlisted_fixtures(&mut tx, import, &fixtures).await?;
+        let changed = upsert_fixtures(&mut tx, import, &fixtures).await?;
+        tx.commit().await?;
+        Ok(SavedCalendar {
+            matchdays,
+            fixtures: Written::of(changed, import.fixtures.len()),
+            fixtures_removed,
+        })
+    }
+}
+
+/// Fails with the first of `club_ids` not entered in the season.
+async fn refuse_unentered(
+    tx: &mut PgConnection,
+    season_id: Uuid,
+    club_ids: &[Uuid],
+) -> Result<(), Error> {
+    match sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM UNNEST($2::uuid[]) AS listed (id)
+           WHERE NOT EXISTS (
+               SELECT FROM season_clubs WHERE season_id = $1 AND club_id = listed.id
+           )"#,
+        season_id,
+        club_ids,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        Some(club_id) => Err(Error::NotInSeason { club_id, season_id }),
+        None => Ok(()),
+    }
+}
+
+async fn upsert_matchdays(
+    tx: &mut PgConnection,
+    import: &CalendarImport,
+) -> Result<Written, Error> {
+    let numbers: Vec<i16> = import.matchdays.iter().map(|m| m.number).collect();
+    let starts: Vec<Option<OffsetDateTime>> =
+        import.matchdays.iter().map(|m| m.starts_at).collect();
+    let ends: Vec<Option<OffsetDateTime>> = import.matchdays.iter().map(|m| m.ends_at).collect();
+    let changed = sqlx::query!(
+        "INSERT INTO matchdays (season_id, number, starts_at, ends_at, source, licence)
+         SELECT $1, number, starts_at, ends_at, $2, $3
+         FROM UNNEST($4::int2[], $5::timestamptz[], $6::timestamptz[])
+              AS input (number, starts_at, ends_at)
+         ON CONFLICT (season_id, number) DO UPDATE
+         SET starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, source = EXCLUDED.source,
+             licence = EXCLUDED.licence, updated_at = now()
+         WHERE (matchdays.starts_at, matchdays.ends_at, matchdays.source, matchdays.licence)
+               IS DISTINCT FROM
+               (EXCLUDED.starts_at, EXCLUDED.ends_at, EXCLUDED.source, EXCLUDED.licence)",
+        import.season_id,
+        import.source as Source,
+        import.source.licence() as Licence,
+        &numbers,
+        &starts as &[Option<OffsetDateTime>],
+        &ends as &[Option<OffsetDateTime>],
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    Ok(Written::of(changed, numbers.len()))
+}
+
+/// Every fixture as columns, for UNNEST.
+#[derive(Default)]
+struct Fixtures {
+    matchdays: Vec<i16>,
+    home_club_ids: Vec<Uuid>,
+    away_club_ids: Vec<Uuid>,
+    kickoffs: Vec<Option<OffsetDateTime>>,
+    home_revision_ids: Vec<i64>,
+    away_revision_ids: Vec<i64>,
+}
+
+impl Fixtures {
+    fn of(fixtures: &[Fixture]) -> Self {
+        let mut columns = Self::default();
+        for fixture in fixtures {
+            columns.matchdays.push(fixture.matchday);
+            columns.home_club_ids.push(fixture.home_club_id);
+            columns.away_club_ids.push(fixture.away_club_id);
+            columns.kickoffs.push(fixture.kicks_off_at);
+            columns.home_revision_ids.push(fixture.home_revision_id);
+            columns.away_revision_ids.push(fixture.away_revision_id);
+        }
+        columns
+    }
+}
+
+/// Deletes the source's fixtures for the season that pair clubs the import does not pair in that
+/// matchday, before the upsert, so a reshuffled round never collides with its old pairings.
+async fn remove_unlisted_fixtures(
+    tx: &mut PgConnection,
+    import: &CalendarImport,
+    fixtures: &Fixtures,
+) -> Result<u64, Error> {
+    let removed = sqlx::query!(
+        "DELETE FROM fixtures
+         WHERE season_id = $1 AND source = $2
+           AND (matchday, home_club_id, away_club_id) NOT IN (
+               SELECT * FROM UNNEST($3::int2[], $4::uuid[], $5::uuid[])
+           )",
+        import.season_id,
+        import.source as Source,
+        &fixtures.matchdays,
+        &fixtures.home_club_ids,
+        &fixtures.away_club_ids,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    Ok(removed)
+}
+
+/// Upserts every fixture. Returns how many rows were new or changed.
+async fn upsert_fixtures(
+    tx: &mut PgConnection,
+    import: &CalendarImport,
+    fixtures: &Fixtures,
+) -> Result<u64, Error> {
+    let changed = sqlx::query!(
+        "INSERT INTO fixtures (season_id, matchday, home_club_id, away_club_id, kicks_off_at,
+                               home_revision_id, away_revision_id, source, licence)
+         SELECT $1, input.*, $2, $3
+         FROM UNNEST($4::int2[], $5::uuid[], $6::uuid[], $7::timestamptz[], $8::int8[], $9::int8[])
+              AS input (matchday, home_club_id, away_club_id, kicks_off_at, home_revision_id,
+                        away_revision_id)
+         ON CONFLICT (season_id, matchday, home_club_id) DO UPDATE
+         SET kicks_off_at = EXCLUDED.kicks_off_at, home_revision_id = EXCLUDED.home_revision_id,
+             away_revision_id = EXCLUDED.away_revision_id, source = EXCLUDED.source,
+             licence = EXCLUDED.licence, updated_at = now()
+         WHERE (fixtures.kicks_off_at, fixtures.home_revision_id, fixtures.away_revision_id,
+                fixtures.source, fixtures.licence)
+               IS DISTINCT FROM
+               (EXCLUDED.kicks_off_at, EXCLUDED.home_revision_id, EXCLUDED.away_revision_id,
+                EXCLUDED.source, EXCLUDED.licence)",
+        import.season_id,
+        import.source as Source,
+        import.source.licence() as Licence,
+        &fixtures.matchdays,
+        &fixtures.home_club_ids,
+        &fixtures.away_club_ids,
+        &fixtures.kickoffs as &[Option<OffsetDateTime>],
+        &fixtures.home_revision_ids,
+        &fixtures.away_revision_ids,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    Ok(changed)
 }
 
 /// Every squad's members as columns, for UNNEST.
@@ -677,7 +858,7 @@ async fn upsert_clubs(
 }
 
 /// Makes `source`'s clubs for the season exactly `club_ids`, leaving other sources' rows alone, and
-/// keeping the clubs with squad memberships in the season. Returns the clubs written, the number
+/// keeping the clubs with squad memberships or fixtures in the season. Returns the clubs written, the number
 /// removed and the `source_id`s of those kept.
 async fn replace_season_clubs(
     tx: &mut PgConnection,
@@ -693,14 +874,17 @@ async fn replace_season_clubs(
                SELECT club_id,
                       EXISTS (SELECT 1 FROM squad_members m
                               WHERE m.season_id = $1 AND m.club_id = season_clubs.club_id)
-                          AS has_squad
+                      OR EXISTS (SELECT 1 FROM fixtures f
+                                 WHERE f.season_id = $1
+                                   AND season_clubs.club_id IN (f.home_club_id, f.away_club_id))
+                          AS in_use
                FROM season_clubs
                WHERE season_id = $1 AND source = $2 AND club_id NOT IN (SELECT id FROM listed)
            ),
            removed AS (
                DELETE FROM season_clubs
                WHERE season_id = $1
-                 AND club_id IN (SELECT club_id FROM unlisted WHERE NOT has_squad)
+                 AND club_id IN (SELECT club_id FROM unlisted WHERE NOT in_use)
                RETURNING 1
            ),
            added AS (
@@ -712,7 +896,7 @@ async fn replace_season_clubs(
            SELECT (SELECT count(*) FROM added) AS "added!",
                   (SELECT count(*) FROM removed) AS "removed!",
                   ARRAY(SELECT clubs.source_id FROM unlisted JOIN clubs ON clubs.id = unlisted.club_id
-                        WHERE has_squad ORDER BY 1) AS "kept!""#,
+                        WHERE in_use ORDER BY 1) AS "kept!""#,
         season_id,
         source as Source,
         club_ids as &[&str],

@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use fantasma_store::{
-    Club, Db, Member, Player, PlayerKey, SavedSquads, Source, Squad, SquadImport, Stored,
+    CalendarImport, Club, Db, Fixture, Matchday, Member, Player, PlayerKey, SavedCalendar,
+    SavedSquads, Source, Squad, SquadImport, Stored,
 };
 use serde::Deserialize;
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use crate::mediawiki::MediaWiki;
 use crate::wikidata::{self, Property, Qid, SERIE_A};
-use crate::wikitext::{self, Listed, Name};
+use crate::wikitext::{self, Listed, Name, Played};
 use crate::{Error, SeasonName, Sparql};
 
 /// How long a revision must stand before it is read. Every revert measured on these pages came
@@ -36,6 +37,13 @@ pub struct Imported {
     pub players_unnamed: usize,
     /// Wikidata statements about new players dropped because every reference cites a provider.
     pub dropped: BTreeMap<Property, usize>,
+}
+
+#[derive(Debug)]
+pub struct ImportedCalendar {
+    pub saved: SavedCalendar,
+    /// Fixtures whose two clubs' pages give different kickoffs, saved without one.
+    pub kickoffs_disputed: usize,
 }
 
 /// A club's season page at the revision the import reads.
@@ -122,12 +130,7 @@ pub async fn import_squads(
     let mut texts = texts(wiki, &pages).await?;
     let mut listed = Vec::with_capacity(pages.len());
     for page in pages {
-        let text = texts.remove(&page.revision_id).ok_or_else(|| {
-            Error::Malformed(format!(
-                "no wikitext for revision {} of {:?}",
-                page.revision_id, page.title
-            ))
-        })?;
+        let text = text(&mut texts, &page)?;
         let rows = wikitext::squad(&text).map_err(|row| Error::Row {
             page: page.title.clone(),
             row,
@@ -212,6 +215,166 @@ pub async fn import_squads(
         })
         .await?;
     Ok(imported)
+}
+
+/// Imports the Serie A calendar of `name` from each club's season page, at the revision the squad
+/// import reads. Each page names the clubs its own way, so a club's name is the one its page gives
+/// in every league match. Every page must list each matchday once and every match must be on both
+/// clubs' pages, or nothing is written. A kickoff counts only when both pages give the same one,
+/// and a matchday starts and ends with its first and last kickoff once all of them are known.
+pub async fn import_calendar(
+    db: &Db,
+    sparql: &Sparql,
+    wiki: &MediaWiki,
+    name: SeasonName,
+    now: OffsetDateTime,
+) -> Result<ImportedCalendar, Error> {
+    let now = now.to_offset(UtcOffset::UTC);
+    let (season_id, clubs) = entered_clubs(db, name).await?;
+    let pages = pages(sparql, wiki, name, &clubs, now - SETTLED).await?;
+    let mut texts = texts(wiki, &pages).await?;
+    let mut listed = Vec::with_capacity(pages.len());
+    for page in &pages {
+        let played =
+            wikitext::fixtures(&text(&mut texts, page)?).map_err(|block| Error::Match {
+                page: page.title.clone(),
+                block,
+            })?;
+        listed.push(played);
+    }
+
+    let names = own_names(&pages, &listed)?;
+    let (fixtures, kickoffs_disputed) = pair(&pages, &listed, &names)?;
+    let saved = db
+        .save_calendar(&CalendarImport {
+            source: Source::Itwiki,
+            season_id,
+            matchdays: matchdays(&fixtures),
+            fixtures,
+        })
+        .await?;
+    Ok(ImportedCalendar {
+        saved,
+        kickoffs_disputed,
+    })
+}
+
+/// Each page's index by the name it gives its own club, which no other page may give its club.
+fn own_names(pages: &[Page], listed: &[Vec<Played>]) -> Result<BTreeMap<String, usize>, Error> {
+    let mut names = BTreeMap::new();
+    for (at, (page, played)) in pages.iter().zip(listed).enumerate() {
+        let own = own_name(played).ok_or_else(|| Error::NoOwnName {
+            page: page.title.clone(),
+        })?;
+        if let Some(first) = names.insert(own.to_owned(), at) {
+            return Err(Error::SameName {
+                name: own.to_owned(),
+                first: pages[first].title.clone(),
+                second: page.title.clone(),
+            });
+        }
+    }
+    Ok(names)
+}
+
+/// The league matches, each as both clubs' pages list it, and how many of them the two pages give
+/// different kickoffs. Every page must list each matchday once.
+fn pair(
+    pages: &[Page],
+    listed: &[Vec<Played>],
+    names: &BTreeMap<String, usize>,
+) -> Result<(Vec<Fixture>, usize), Error> {
+    let rounds = i16::try_from(2 * (pages.len() - 1))
+        .map_err(|_| Error::Malformed(format!("{} clubs in one season", pages.len())))?;
+    let mut matches: BTreeMap<(i16, usize, usize), Vec<Option<OffsetDateTime>>> = BTreeMap::new();
+    for (page, played) in pages.iter().zip(listed) {
+        // European league phases are numbered too, but never pair two clubs of one country.
+        let league: Vec<(&Played, usize, usize)> = played
+            .iter()
+            .filter_map(|played| {
+                Some((played, *names.get(&played.home)?, *names.get(&played.away)?))
+            })
+            .collect();
+        let mut matchdays: Vec<i16> = league.iter().map(|(played, ..)| played.matchday).collect();
+        matchdays.sort_unstable();
+        if !matchdays.iter().copied().eq(1..=rounds) {
+            return Err(Error::Matchdays {
+                page: page.title.clone(),
+                listed: matchdays,
+                rounds,
+            });
+        }
+        for (played, home, away) in league {
+            matches
+                .entry((played.matchday, home, away))
+                .or_default()
+                .push(played.kickoff);
+        }
+    }
+
+    let mut disputed = 0;
+    let mut fixtures = Vec::with_capacity(matches.len());
+    for ((matchday, home, away), kickoffs) in matches {
+        let kicks_off_at = match kickoffs[..] {
+            [Some(one), Some(other)] if one == other => Some(one),
+            [Some(_), Some(_)] => {
+                disputed += 1;
+                None
+            }
+            [_, _] => None,
+            _ => {
+                return Err(Error::Unpaired {
+                    matchday,
+                    home: pages[home].title.clone(),
+                    away: pages[away].title.clone(),
+                });
+            }
+        };
+        fixtures.push(Fixture {
+            matchday,
+            home_club_id: pages[home].club_id,
+            away_club_id: pages[away].club_id,
+            kicks_off_at,
+            home_revision_id: pages[home].revision_id,
+            away_revision_id: pages[away].revision_id,
+        });
+    }
+    Ok((fixtures, disputed))
+}
+
+/// Each matchday the fixtures fall on, from its first to its last kickoff once all are known.
+fn matchdays(fixtures: &[Fixture]) -> Vec<Matchday> {
+    let numbers: BTreeSet<i16> = fixtures.iter().map(|fixture| fixture.matchday).collect();
+    numbers
+        .into_iter()
+        .map(|number| {
+            let kickoffs: Option<Vec<OffsetDateTime>> = fixtures
+                .iter()
+                .filter(|fixture| fixture.matchday == number)
+                .map(|fixture| fixture.kicks_off_at)
+                .collect();
+            let kickoffs = kickoffs.unwrap_or_default();
+            Matchday {
+                number,
+                starts_at: kickoffs.iter().min().copied(),
+                ends_at: kickoffs.iter().max().copied(),
+            }
+        })
+        .collect()
+}
+
+/// The name a page gives its own club: the one in every league match it lists.
+fn own_name(played: &[Played]) -> Option<&str> {
+    let first = played.first()?;
+    let mut own = [first.home.as_str(), first.away.as_str()]
+        .into_iter()
+        .filter(|name| {
+            played
+                .iter()
+                .all(|played| played.home == *name || played.away == *name)
+        });
+    let name = own.next()?;
+    own.all(|other| other == name).then_some(name)
 }
 
 /// The Wikidata import's Serie A season `name` and the clubs entered in it.
@@ -318,6 +481,16 @@ async fn texts(wiki: &MediaWiki, pages: &[Page]) -> Result<BTreeMap<i64, String>
         );
     }
     Ok(texts)
+}
+
+/// The wikitext of `page` at its revision, taken out of `texts`.
+fn text(texts: &mut BTreeMap<i64, String>, page: &Page) -> Result<String, Error> {
+    texts.remove(&page.revision_id).ok_or_else(|| {
+        Error::Malformed(format!(
+            "no wikitext for revision {} of {:?}",
+            page.revision_id, page.title
+        ))
+    })
 }
 
 /// What each of `titles` leads to once redirects are followed.

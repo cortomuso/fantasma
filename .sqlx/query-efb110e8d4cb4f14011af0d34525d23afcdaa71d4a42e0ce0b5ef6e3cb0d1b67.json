@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\" FROM UNNEST($2::uuid[]) AS squad (id)\n               WHERE NOT EXISTS (\n                   SELECT FROM season_clubs WHERE season_id = $1 AND club_id = squad.id\n               )",
+  "query": "SELECT id AS \"id!\" FROM UNNEST($2::uuid[]) AS listed (id)\n           WHERE NOT EXISTS (\n               SELECT FROM season_clubs WHERE season_id = $1 AND club_id = listed.id\n           )",
   "describe": {
     "columns": [
       {
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "b3f4c1320a21cd464f78bf667d08ab3fd0a33f15efa6545895833a1597d0d0dd"
+  "hash": "efb110e8d4cb4f14011af0d34525d23afcdaa71d4a42e0ce0b5ef6e3cb0d1b67"
 }

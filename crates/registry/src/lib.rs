@@ -56,6 +56,28 @@ pub enum Error {
     Row { page: String, row: String },
     #[error("{page:?} lists {listed} players with the club, outside the 18 to 45 a squad has")]
     SquadSize { page: String, listed: usize },
+    #[error("{page:?} has a league match that does not name both clubs: {block}")]
+    Match { page: String, block: String },
+    #[error("{page:?} names no one club in every league match")]
+    NoOwnName { page: String },
+    #[error("{name:?} is how both {first:?} and {second:?} name their club")]
+    SameName {
+        name: String,
+        first: String,
+        second: String,
+    },
+    #[error("{page:?} lists matchdays {listed:?}, not each of 1 to {rounds} once")]
+    Matchdays {
+        page: String,
+        listed: Vec<i16>,
+        rounds: i16,
+    },
+    #[error("{home} v {away} on matchday {matchday} is on one club's page only")]
+    Unpaired {
+        matchday: i16,
+        home: String,
+        away: String,
+    },
     #[error(transparent)]
     Store(#[from] fantasma_store::Error),
 }
