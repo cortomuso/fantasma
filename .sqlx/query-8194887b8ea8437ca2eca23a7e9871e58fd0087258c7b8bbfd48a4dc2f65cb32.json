@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_members (league_id, account_id, display_name, role)\n             SELECT $1, id, $3, 'member' FROM accounts WHERE id = $2\n             ON CONFLICT (account_id, league_id) WHERE left_at IS NULL DO NOTHING\n             RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8194887b8ea8437ca2eca23a7e9871e58fd0087258c7b8bbfd48a4dc2f65cb32"
+}

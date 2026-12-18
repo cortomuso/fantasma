@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_members SET role = $3\n             WHERE league_id = $1 AND id = $2 AND left_at IS NULL AND role <> 'owner'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        {
+          "Custom": {
+            "name": "league_role",
+            "kind": {
+              "Enum": [
+                "owner",
+                "admin",
+                "member"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "36780f727722bdae5049646dc59cb2f353b8b0071a24eca1a3deb98b6b7e2ecf"
+}

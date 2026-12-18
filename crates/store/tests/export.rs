@@ -154,6 +154,23 @@ async fn deleting_an_account_takes_everything_it_owns(pool: PgPool) {
         .await
         .expect("issue");
     }
+    let league = db
+        .create_league(luigi, "Fantacalcio del bar", "Luigi")
+        .await
+        .expect("league")
+        .expect("account");
+    db.create_invite(
+        league.id,
+        league.member_id,
+        &hash(32),
+        Duration::from_hours(1),
+        None,
+    )
+    .await
+    .expect("invite");
+    db.accept_invite(&hash(32), mario, "Mario")
+        .await
+        .expect("join");
 
     assert!(db.delete_account(mario, &hash(2)).await.expect("delete"));
     assert_eq!(db.account(mario).await.expect("read"), None);
@@ -166,5 +183,15 @@ async fn deleting_an_account_takes_everything_it_owns(pool: PgPool) {
         .await
         .expect("links");
     assert_eq!(links, ["luigi@example.it"]);
+    let members: Vec<(Option<Uuid>, String)> =
+        sqlx::query_as("SELECT account_id, display_name FROM league_members ORDER BY display_name")
+            .fetch_all(db.write())
+            .await
+            .expect("members");
+    assert_eq!(
+        members,
+        [(Some(luigi), "Luigi".into()), (None, "Mario".into())],
+        "other members' leagues keep the departed member"
+    );
     assert!(!db.delete_account(mario, &hash(2)).await.expect("delete"));
 }

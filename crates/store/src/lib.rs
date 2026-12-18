@@ -2,6 +2,7 @@ mod accounts;
 mod clients;
 mod export;
 mod grants;
+mod leagues;
 mod oidc;
 mod passkeys;
 mod refresh;
@@ -17,6 +18,7 @@ pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHas
 pub use clients::{Client, ClientMetadata};
 pub use export::{AccountData, RefreshRecord, SessionRecord};
 pub use grants::Grant;
+pub use leagues::{AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Role};
 pub use oidc::{CodeGrant, RedeemedCode, Redemption, RotationPolicy, StoredKey};
 pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};

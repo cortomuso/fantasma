@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_members SET left_at = now()\n             WHERE league_id = $1 AND id = $2 AND left_at IS NULL AND role <> 'owner'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50c65204ba3238ec850bd132777ecbb4942c839d649997d71ac2c4d0012bd106"
+}
