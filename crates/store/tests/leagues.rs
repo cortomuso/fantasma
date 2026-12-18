@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use fantasma_store::{AddedSeason, Db, Invite, Joined, MyLeague, Role, TokenHash};
+use fantasma_store::{AddedSeason, Db, Invite, Joined, MyLeague, Refusal, Role, TokenHash};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -42,10 +42,24 @@ fn hash(seed: u8) -> TokenHash {
     [seed; 32]
 }
 
-async fn join(db: &Db, league: &MyLeague, account_id: Uuid, seed: u8) -> MyLeague {
-    db.create_invite(league.id, league.member_id, &hash(seed), WEEK, None)
+/// An invite by `by`, who must run the league.
+async fn invite(
+    db: &Db,
+    by: Uuid,
+    league_id: Uuid,
+    seed: u8,
+    ttl: Duration,
+    max_uses: Option<i32>,
+) -> Invite {
+    db.create_invite(by, league_id, &hash(seed), ttl, max_uses)
         .await
-        .expect("invite");
+        .expect("invite")
+        .expect("allowed")
+}
+
+/// `account_id` joins `league` through an invite by `by`.
+async fn join(db: &Db, by: Uuid, league: &MyLeague, account_id: Uuid, seed: u8) -> MyLeague {
+    invite(db, by, league.id, seed, WEEK, None).await;
     match db
         .accept_invite(&hash(seed), account_id, "Luigi")
         .await
@@ -128,14 +142,15 @@ async fn roles_change_but_never_the_owners(pool: PgPool) {
     let mario = account(&pool, "mario@example.it").await;
     let luigi = account(&pool, "luigi@example.it").await;
     let owned = league(&db, mario).await;
-    let joined = join(&db, &owned, luigi, 1).await;
+    let joined = join(&db, mario, &owned, luigi, 1).await;
     assert_eq!(joined.role, Role::Member);
 
-    assert!(
-        db.set_role(owned.id, joined.member_id, Role::Admin)
-            .await
-            .expect("promote")
-    );
+    let promoted = db
+        .set_role(mario, owned.id, joined.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    assert_eq!(promoted.role, Role::Admin);
     assert_eq!(
         db.my_league(luigi, owned.id)
             .await
@@ -143,16 +158,31 @@ async fn roles_change_but_never_the_owners(pool: PgPool) {
             .map(|league| league.role),
         Some(Role::Admin)
     );
-    assert!(
-        !db.set_role(owned.id, owned.member_id, Role::Member)
+    for (role, member_id) in [
+        (Role::Member, owned.member_id),
+        (Role::Owner, joined.member_id),
+    ] {
+        assert_eq!(
+            db.set_role(mario, owned.id, member_id, role)
+                .await
+                .expect("set role"),
+            Err(Refusal::Owner)
+        );
+    }
+    assert_eq!(
+        db.set_role(luigi, owned.id, owned.member_id, Role::Member)
             .await
-            .expect("demote owner")
+            .expect("admin demotes owner"),
+        Err(Refusal::NotAllowed)
     );
-    assert!(
-        !db.remove_member(owned.id, owned.member_id)
-            .await
-            .expect("remove owner")
-    );
+    for account_id in [mario, luigi] {
+        assert_ne!(
+            db.remove_member(account_id, owned.id, owned.member_id)
+                .await
+                .expect("remove owner"),
+            Ok(())
+        );
+    }
     assert_eq!(
         db.my_league(mario, owned.id)
             .await
@@ -168,17 +198,19 @@ async fn removed_members_leave_and_may_rejoin(pool: PgPool) {
     let mario = account(&pool, "mario@example.it").await;
     let luigi = account(&pool, "luigi@example.it").await;
     let owned = league(&db, mario).await;
-    let joined = join(&db, &owned, luigi, 1).await;
+    let joined = join(&db, mario, &owned, luigi, 1).await;
 
-    assert!(
-        db.remove_member(owned.id, joined.member_id)
+    assert_eq!(
+        db.remove_member(mario, owned.id, joined.member_id)
             .await
-            .expect("remove")
+            .expect("remove"),
+        Ok(())
     );
-    assert!(
-        !db.remove_member(owned.id, joined.member_id)
+    assert_eq!(
+        db.remove_member(mario, owned.id, joined.member_id)
             .await
-            .expect("again")
+            .expect("again"),
+        Err(Refusal::NotFound)
     );
     assert_eq!(db.my_league(luigi, owned.id).await.expect("read"), None);
     assert_eq!(
@@ -190,7 +222,7 @@ async fn removed_members_leave_and_may_rejoin(pool: PgPool) {
         1
     );
 
-    let rejoined = join(&db, &owned, luigi, 2).await;
+    let rejoined = join(&db, mario, &owned, luigi, 2).await;
     assert_ne!(rejoined.member_id, joined.member_id);
 }
 
@@ -200,17 +232,19 @@ async fn ownership_passes_to_one_member(pool: PgPool) {
     let mario = account(&pool, "mario@example.it").await;
     let luigi = account(&pool, "luigi@example.it").await;
     let owned = league(&db, mario).await;
-    let joined = join(&db, &owned, luigi, 1).await;
+    let joined = join(&db, mario, &owned, luigi, 1).await;
 
-    assert!(
-        !db.transfer_ownership(owned.id, owned.member_id, owned.member_id)
+    assert_eq!(
+        db.transfer_ownership(mario, owned.id, owned.member_id)
             .await
-            .expect("to self")
+            .expect("to self"),
+        Err(Refusal::NotFound)
     );
-    assert!(
-        db.transfer_ownership(owned.id, owned.member_id, joined.member_id)
+    assert_eq!(
+        db.transfer_ownership(mario, owned.id, joined.member_id)
             .await
-            .expect("transfer")
+            .expect("transfer"),
+        Ok(())
     );
     let role = |account_id| {
         let db = db.clone();
@@ -223,10 +257,11 @@ async fn ownership_passes_to_one_member(pool: PgPool) {
     };
     assert_eq!(role(mario).await, Some(Role::Admin));
     assert_eq!(role(luigi).await, Some(Role::Owner));
-    assert!(
-        !db.transfer_ownership(owned.id, owned.member_id, joined.member_id)
+    assert_eq!(
+        db.transfer_ownership(mario, owned.id, joined.member_id)
             .await
-            .expect("no longer owner")
+            .expect("no longer owner"),
+        Err(Refusal::NotAllowed)
     );
 }
 
@@ -236,7 +271,7 @@ async fn a_membership_outlives_its_account(pool: PgPool) {
     let mario = account(&pool, "mario@example.it").await;
     let luigi = account(&pool, "luigi@example.it").await;
     let owned = league(&db, mario).await;
-    let joined = join(&db, &owned, luigi, 1).await;
+    let joined = join(&db, mario, &owned, luigi, 1).await;
     sqlx::query("DELETE FROM accounts WHERE id = $1")
         .bind(luigi)
         .execute(&pool)
@@ -257,16 +292,33 @@ async fn deleting_a_league_takes_everything_in_it(pool: PgPool) {
     let mario = account(&pool, "mario@example.it").await;
     let luigi = account(&pool, "luigi@example.it").await;
     let owned = league(&db, mario).await;
-    join(&db, &owned, luigi, 1).await;
-    db.create_invite(owned.id, owned.member_id, &hash(2), WEEK, None)
+    let joined = join(&db, mario, &owned, luigi, 1).await;
+    invite(&db, mario, owned.id, 2, WEEK, None).await;
+    db.add_season(mario, owned.id, season(&pool).await)
         .await
-        .expect("invite");
-    db.add_season(owned.id, season(&pool).await)
-        .await
-        .expect("season");
+        .expect("season")
+        .expect("allowed");
 
-    assert!(db.delete_league(owned.id).await.expect("delete"));
-    assert!(!db.delete_league(owned.id).await.expect("again"));
+    assert_eq!(
+        db.delete_league(luigi, owned.id).await.expect("member"),
+        Err(Refusal::NotAllowed)
+    );
+    db.set_role(mario, owned.id, joined.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    assert_eq!(
+        db.delete_league(luigi, owned.id).await.expect("admin"),
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        db.delete_league(mario, owned.id).await.expect("delete"),
+        Ok(())
+    );
+    assert_eq!(
+        db.delete_league(mario, owned.id).await.expect("again"),
+        Err(Refusal::NotMember)
+    );
     let rows: (i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM league_members), (SELECT count(*) FROM league_invites),
                 (SELECT count(*) FROM league_seasons)",
@@ -282,12 +334,27 @@ async fn renames_a_league(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let mario = account(&pool, "mario@example.it").await;
     let owned = league(&db, mario).await;
-    assert!(
-        db.rename_league(owned.id, "Lega dei campioni")
+    let luigi = account(&pool, "luigi@example.it").await;
+    let renamed = db
+        .rename_league(mario, owned.id, "Lega dei campioni")
+        .await
+        .expect("rename")
+        .expect("allowed");
+    assert_eq!(renamed.name, "Lega dei campioni");
+    assert_eq!(renamed.member_id, owned.member_id);
+    assert_eq!(
+        db.rename_league(mario, MISSING, "Nowhere")
             .await
-            .expect("rename")
+            .expect("missing"),
+        Err(Refusal::NotMember)
     );
-    assert!(!db.rename_league(MISSING, "Nowhere").await.expect("missing"));
+    join(&db, mario, &owned, luigi, 1).await;
+    assert_eq!(
+        db.rename_league(luigi, owned.id, "Mine")
+            .await
+            .expect("member"),
+        Err(Refusal::NotAllowed)
+    );
     assert_eq!(
         db.my_league(mario, owned.id)
             .await
@@ -302,12 +369,10 @@ async fn an_invite_admits_until_its_uses_run_out(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let mario = account(&pool, "mario@example.it").await;
     let owned = league(&db, mario).await;
-    let invite = db
-        .create_invite(owned.id, owned.member_id, &hash(1), WEEK, Some(2))
-        .await
-        .expect("invite");
-    assert_eq!(invite.max_uses, Some(2));
-    assert_eq!(invite.uses, 0);
+    let created = invite(&db, mario, owned.id, 1, WEEK, Some(2)).await;
+    assert_eq!(created.max_uses, Some(2));
+    assert_eq!(created.uses, 0);
+    assert_eq!(created.created_by, owned.member_id);
     for (n, email) in ["a@example.it", "b@example.it"].into_iter().enumerate() {
         let joined = db
             .accept_invite(&hash(1), account(&pool, email).await, "Player")
@@ -334,23 +399,30 @@ async fn expired_and_revoked_invites_admit_nobody(pool: PgPool) {
     let mario = account(&pool, "mario@example.it").await;
     let luigi = account(&pool, "luigi@example.it").await;
     let owned = league(&db, mario).await;
-    db.create_invite(owned.id, owned.member_id, &hash(1), Duration::ZERO, None)
-        .await
-        .expect("expired");
-    let revoked = db
-        .create_invite(owned.id, owned.member_id, &hash(2), WEEK, None)
-        .await
-        .expect("revoked");
+    invite(&db, mario, owned.id, 1, Duration::ZERO, None).await;
+    let revoked = invite(&db, mario, owned.id, 2, WEEK, None).await;
     assert_eq!(
         db.invites(owned.id, None, 10).await.expect("list"),
         std::slice::from_ref(&revoked)
     );
-    assert!(
-        db.revoke_invite(owned.id, revoked.id)
+    assert_eq!(
+        db.revoke_invite(luigi, owned.id, revoked.id)
             .await
-            .expect("revoke")
+            .expect("outsider"),
+        Err(Refusal::NotMember)
     );
-    assert!(!db.revoke_invite(owned.id, revoked.id).await.expect("again"));
+    assert_eq!(
+        db.revoke_invite(mario, owned.id, revoked.id)
+            .await
+            .expect("revoke"),
+        Ok(())
+    );
+    assert_eq!(
+        db.revoke_invite(mario, owned.id, revoked.id)
+            .await
+            .expect("again"),
+        Err(Refusal::NotFound)
+    );
     for seed in [1, 2, 3] {
         assert_eq!(
             db.accept_invite(&hash(seed), luigi, "Luigi")
@@ -371,10 +443,7 @@ async fn a_member_accepting_again_spends_no_use(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let mario = account(&pool, "mario@example.it").await;
     let owned = league(&db, mario).await;
-    let invite = db
-        .create_invite(owned.id, owned.member_id, &hash(1), WEEK, Some(1))
-        .await
-        .expect("invite");
+    let created = invite(&db, mario, owned.id, 1, WEEK, Some(1)).await;
     assert_eq!(
         db.accept_invite(&hash(1), mario, "Mario")
             .await
@@ -383,7 +452,7 @@ async fn a_member_accepting_again_spends_no_use(pool: PgPool) {
     );
     assert_eq!(
         db.invites(owned.id, None, 10).await.expect("list"),
-        [invite]
+        [created]
     );
 }
 
@@ -394,9 +463,7 @@ async fn a_single_use_invite_admits_one_of_two_at_once(pool: PgPool) {
     let luigi = account(&pool, "luigi@example.it").await;
     let peach = account(&pool, "peach@example.it").await;
     let owned = league(&db, mario).await;
-    db.create_invite(owned.id, owned.member_id, &hash(1), WEEK, Some(1))
-        .await
-        .expect("invite");
+    invite(&db, mario, owned.id, 1, WEEK, Some(1)).await;
     let code = hash(1);
     let (first, second) = tokio::join!(
         db.accept_invite(&code, luigi, "Luigi"),
@@ -419,20 +486,124 @@ async fn a_league_plays_each_registry_season_once(pool: PgPool) {
     let mario = account(&pool, "mario@example.it").await;
     let owned = league(&db, mario).await;
     let season_id = season(&pool).await;
-    let AddedSeason::Added(added) = db.add_season(owned.id, season_id).await.expect("add") else {
+    let Ok(AddedSeason::Added(added)) = db
+        .add_season(mario, owned.id, season_id)
+        .await
+        .expect("add")
+    else {
         panic!("not added");
     };
     assert_eq!(added.season_id, season_id);
     assert_eq!(
-        db.add_season(owned.id, season_id).await.expect("again"),
-        AddedSeason::AlreadyAdded
+        db.add_season(mario, owned.id, season_id)
+            .await
+            .expect("again"),
+        Ok(AddedSeason::AlreadyAdded)
     );
     assert_eq!(
-        db.add_season(owned.id, MISSING).await.expect("unknown"),
-        AddedSeason::NoSuchSeason
+        db.add_season(mario, owned.id, MISSING)
+            .await
+            .expect("unknown"),
+        Ok(AddedSeason::NoSuchSeason)
     );
     assert_eq!(
         db.league_seasons(owned.id, None, 10).await.expect("list"),
         [added]
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_removal_waits_for_a_promotion_and_then_respects_it(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    let admin = join(&db, mario, &owned, luigi, 1).await;
+    db.set_role(mario, owned.id, admin.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    let target = join(&db, mario, &owned, peach, 2).await;
+
+    // The owner promotes Peach in a transaction still open when Luigi, an admin, removes her.
+    let mut promotion = pool.begin().await.expect("begin");
+    sqlx::query("UPDATE league_members SET role = 'admin' WHERE id = $1")
+        .bind(target.member_id)
+        .execute(&mut *promotion)
+        .await
+        .expect("promote");
+    let (removal, ()) = tokio::join!(db.remove_member(luigi, owned.id, target.member_id), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        promotion.commit().await.expect("commit");
+    });
+    assert_eq!(removal.expect("remove"), Err(Refusal::NotAllowed));
+    assert!(db.my_league(peach, owned.id).await.expect("read").is_some());
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn invites_lapse_when_their_creator_stops_running_the_league(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    let admin = join(&db, mario, &owned, luigi, 1).await;
+    db.set_role(mario, owned.id, admin.member_id, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    invite(&db, luigi, owned.id, 2, WEEK, None).await;
+    invite(&db, luigi, owned.id, 3, WEEK, None).await;
+    let by_luigi = |invites: Vec<Invite>| {
+        invites
+            .into_iter()
+            .filter(|invite| invite.created_by == admin.member_id)
+            .count()
+    };
+    assert_eq!(
+        by_luigi(db.invites(owned.id, None, 10).await.expect("list")),
+        2
+    );
+
+    db.set_role(mario, owned.id, admin.member_id, Role::Member)
+        .await
+        .expect("demote")
+        .expect("allowed");
+    assert_eq!(
+        by_luigi(db.invites(owned.id, None, 10).await.expect("list")),
+        0
+    );
+    assert_eq!(
+        db.accept_invite(&hash(2), peach, "Peach")
+            .await
+            .expect("accept"),
+        Joined::Invalid
+    );
+    assert_eq!(
+        db.create_invite(luigi, owned.id, &hash(4), WEEK, None)
+            .await
+            .expect("invite"),
+        Err(Refusal::NotAllowed)
+    );
+
+    db.set_role(mario, owned.id, admin.member_id, Role::Admin)
+        .await
+        .expect("promote again")
+        .expect("allowed");
+    db.remove_member(mario, owned.id, admin.member_id)
+        .await
+        .expect("remove")
+        .expect("allowed");
+    assert_eq!(
+        db.accept_invite(&hash(3), peach, "Peach")
+            .await
+            .expect("accept"),
+        Joined::Invalid
+    );
+    let uses: Vec<i32> = sqlx::query_scalar("SELECT uses FROM league_invites ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .expect("uses");
+    assert_eq!(uses, [1, 0, 0], "refused accepts spend no use");
 }

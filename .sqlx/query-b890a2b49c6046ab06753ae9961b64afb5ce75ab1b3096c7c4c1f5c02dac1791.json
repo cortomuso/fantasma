@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, created_by, created_at, expires_at, max_uses, uses\n             FROM league_invites\n             WHERE league_id = $1 AND revoked_at IS NULL AND expires_at > now()\n               AND (max_uses IS NULL OR uses < max_uses)\n               AND ($2::uuid IS NULL OR id > $2)\n             ORDER BY id\n             LIMIT $3",
+  "query": "SELECT league_invites.id, league_invites.created_by, league_invites.created_at,\n                    league_invites.expires_at, league_invites.max_uses, league_invites.uses\n             FROM league_invites JOIN league_members ON league_members.id = league_invites.created_by\n             WHERE league_invites.league_id = $1 AND league_invites.revoked_at IS NULL\n               AND league_invites.expires_at > now()\n               AND (league_invites.max_uses IS NULL OR league_invites.uses < league_invites.max_uses)\n               AND league_members.left_at IS NULL AND league_members.role IN ('owner', 'admin')\n               AND ($2::uuid IS NULL OR league_invites.id > $2)\n             ORDER BY league_invites.id\n             LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -86,5 +86,5 @@
       false
     ]
   },
-  "hash": "7c9ce78b8599a90c21751cfea14f46d37a30c77ea21a3307a9f74ef929fad7e1"
+  "hash": "b890a2b49c6046ab06753ae9961b64afb5ce75ab1b3096c7c4c1f5c02dac1791"
 }

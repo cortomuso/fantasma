@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use fantasma_auth::Token;
 use fantasma_store::{
-    AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Role as StoredRole,
+    AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Refusal, Role as StoredRole,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -311,25 +311,16 @@ async fn membership(
         .ok_or_else(not_found)
 }
 
-fn runs_the_league(league: &MyLeague) -> Result<(), Response> {
-    if league.role.runs_the_league() {
-        Ok(())
-    } else {
-        Err(problem(
+/// A refused write as a response. Outsiders get 404 like a missing target, so league ids reveal
+/// nothing; `owner` explains a write that would change the owner.
+fn refused(refusal: Refusal, owner: &str) -> Response {
+    match refusal {
+        Refusal::NotMember | Refusal::NotFound => not_found(),
+        Refusal::NotAllowed => problem(
             StatusCode::FORBIDDEN,
-            "only the league's owner and admins may do this",
-        ))
-    }
-}
-
-fn owns_the_league(league: &MyLeague) -> Result<(), Response> {
-    if league.role == StoredRole::Owner {
-        Ok(())
-    } else {
-        Err(problem(
-            StatusCode::FORBIDDEN,
-            "only the league's owner may do this",
-        ))
+            "the caller's role in the league does not allow this",
+        ),
+        Refusal::Owner => problem(StatusCode::CONFLICT, owner),
     }
 }
 
@@ -447,19 +438,15 @@ pub async fn update(
     request: Result<Json<LeagueChange>, JsonRejection>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let mut league = membership(&state, account_id, &league_id).await?;
-    runs_the_league(&league)?;
+    let league_id = id(&league_id)?;
     let request = body(request)?;
     let name = bounded(&request.name, "name", MAX_NAME)?;
-    if !state
+    let league = state
         .db
-        .rename_league(league.id, name)
+        .rename_league(account_id, league_id, name)
         .await
         .map_err(|error| database(&error))?
-    {
-        return Err(not_found());
-    }
-    name.clone_into(&mut league.name);
+        .map_err(|refusal| refused(refusal, ""))?;
     Ok(private(StatusCode::OK, LeagueView::from(league)))
 }
 
@@ -483,13 +470,12 @@ pub async fn delete(
     Path(league_id): Path<String>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league = membership(&state, account_id, &league_id).await?;
-    owns_the_league(&league)?;
     state
         .db
-        .delete_league(league.id)
+        .delete_league(account_id, id(&league_id)?)
         .await
-        .map_err(|error| database(&error))?;
+        .map_err(|error| database(&error))?
+        .map_err(|refusal| refused(refusal, ""))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -559,8 +545,8 @@ pub async fn change_role(
     request: Result<Json<RoleChange>, JsonRejection>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league = membership(&state, account_id, &league_id).await?;
-    owns_the_league(&league)?;
+    let league_id = id(&league_id)?;
+    let member_id = id(&member_id)?;
     let role = match body(request)?.role {
         Role::Owner => {
             return Err(problem(
@@ -571,27 +557,17 @@ pub async fn change_role(
         Role::Admin => StoredRole::Admin,
         Role::Member => StoredRole::Member,
     };
-    let member_id = id(&member_id)?;
-    if member_id == league.member_id {
-        return Err(problem(
-            StatusCode::CONFLICT,
-            "the owner's role changes only by handing the league over",
-        ));
-    }
-    if !state
-        .db
-        .set_role(league.id, member_id, role)
-        .await
-        .map_err(|error| database(&error))?
-    {
-        return Err(not_found());
-    }
     let member = state
         .db
-        .member(league.id, member_id)
+        .set_role(account_id, league_id, member_id, role)
         .await
         .map_err(|error| database(&error))?
-        .ok_or_else(not_found)?;
+        .map_err(|refusal| {
+            refused(
+                refusal,
+                "the owner's role changes only by handing the league over",
+            )
+        })?;
     Ok(private(StatusCode::OK, MemberView::from(member)))
 }
 
@@ -620,40 +596,17 @@ pub async fn remove_member(
     Path((league_id, member_id)): Path<(String, String)>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league = membership(&state, account_id, &league_id).await?;
-    let member = state
+    state
         .db
-        .member(league.id, id(&member_id)?)
+        .remove_member(account_id, id(&league_id)?, id(&member_id)?)
         .await
         .map_err(|error| database(&error))?
-        .ok_or_else(not_found)?;
-    let allowed = match (league.role, member.role) {
-        _ if member.id == league.member_id => {
-            if league.role == StoredRole::Owner {
-                return Err(problem(
-                    StatusCode::CONFLICT,
-                    "the owner must hand the league over before leaving",
-                ));
-            }
-            true
-        }
-        (StoredRole::Owner, _) | (StoredRole::Admin, StoredRole::Member) => true,
-        _ => false,
-    };
-    if !allowed {
-        return Err(problem(
-            StatusCode::FORBIDDEN,
-            "the caller may not remove this member",
-        ));
-    }
-    if !state
-        .db
-        .remove_member(league.id, member.id)
-        .await
-        .map_err(|error| database(&error))?
-    {
-        return Err(not_found());
-    }
+        .map_err(|refusal| {
+            refused(
+                refusal,
+                "the owner must hand the league over before leaving",
+            )
+        })?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -679,17 +632,14 @@ pub async fn transfer(
     request: Result<Json<NewOwner>, JsonRejection>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league = membership(&state, account_id, &league_id).await?;
-    owns_the_league(&league)?;
+    let league_id = id(&league_id)?;
     let request = body(request)?;
-    if !state
+    state
         .db
-        .transfer_ownership(league.id, league.member_id, request.member_id)
+        .transfer_ownership(account_id, league_id, request.member_id)
         .await
         .map_err(|error| database(&error))?
-    {
-        return Err(not_found());
-    }
+        .map_err(|refusal| refused(refusal, ""))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -716,8 +666,7 @@ pub async fn create_invite(
     request: Result<Json<NewInvite>, JsonRejection>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league = membership(&state, account_id, &league_id).await?;
-    runs_the_league(&league)?;
+    let league_id = id(&league_id)?;
     let request = body(request)?;
     let hours = request.expires_in_hours.unwrap_or(DEFAULT_INVITE_HOURS);
     if !(1..=MAX_INVITE_HOURS).contains(&hours) {
@@ -736,14 +685,15 @@ pub async fn create_invite(
     let invite = state
         .db
         .create_invite(
-            league.id,
-            league.member_id,
+            account_id,
+            league_id,
             &code.hash(),
             Duration::from_hours(u64::from(hours)),
             request.max_uses,
         )
         .await
-        .map_err(|error| database(&error))?;
+        .map_err(|error| database(&error))?
+        .map_err(|refusal| refused(refusal, ""))?;
     Ok(private(
         StatusCode::CREATED,
         CreatedInvite {
@@ -777,7 +727,9 @@ pub async fn invites(
     let after = page_after(query)?;
     let account_id = bearer_account(&state, &headers, READ)?;
     let league = membership(&state, account_id, &league_id).await?;
-    runs_the_league(&league)?;
+    if !league.role.runs_the_league() {
+        return Err(refused(Refusal::NotAllowed, ""));
+    }
     let invites = state
         .db
         .invites(league.id, after, PAGE)
@@ -816,16 +768,12 @@ pub async fn revoke_invite(
     Path((league_id, invite_id)): Path<(String, String)>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league = membership(&state, account_id, &league_id).await?;
-    runs_the_league(&league)?;
-    if !state
+    state
         .db
-        .revoke_invite(league.id, id(&invite_id)?)
+        .revoke_invite(account_id, id(&league_id)?, id(&invite_id)?)
         .await
         .map_err(|error| database(&error))?
-    {
-        return Err(not_found());
-    }
+        .map_err(|refusal| refused(refusal, ""))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -899,14 +847,14 @@ pub async fn add_season(
     request: Result<Json<NewLeagueSeason>, JsonRejection>,
 ) -> Reply {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league = membership(&state, account_id, &league_id).await?;
-    runs_the_league(&league)?;
+    let league_id = id(&league_id)?;
     let request = body(request)?;
     match state
         .db
-        .add_season(league.id, request.season_id)
+        .add_season(account_id, league_id, request.season_id)
         .await
         .map_err(|error| database(&error))?
+        .map_err(|refusal| refused(refusal, ""))?
     {
         AddedSeason::Added(season) => {
             Ok(private(StatusCode::CREATED, LeagueSeasonView::from(season)))

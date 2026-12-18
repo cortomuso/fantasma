@@ -159,15 +159,10 @@ async fn deleting_an_account_takes_everything_it_owns(pool: PgPool) {
         .await
         .expect("league")
         .expect("account");
-    db.create_invite(
-        league.id,
-        league.member_id,
-        &hash(32),
-        Duration::from_hours(1),
-        None,
-    )
-    .await
-    .expect("invite");
+    db.create_invite(luigi, league.id, &hash(32), Duration::from_hours(1), None)
+        .await
+        .expect("invite")
+        .expect("allowed");
     db.accept_invite(&hash(32), mario, "Mario")
         .await
         .expect("join");

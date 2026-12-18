@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_invites SET uses = uses + 1\n             WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()\n               AND (max_uses IS NULL OR uses < max_uses)\n             RETURNING league_id, created_by",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "league_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_invites",
+            "name": "league_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_invites",
+            "name": "created_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "8afd009c1f42d7d9af0ccf4eedc19f748cdca2edc915d5b5733c49bcc0bce07a"
+}
