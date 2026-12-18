@@ -497,15 +497,18 @@ async fn a_rerun_changes_nothing(pool: PgPool) {
 async fn reads_the_newest_revision_that_stood_48_hours_and_links_in_batches(pool: PgPool) {
     seed(&pool).await;
     let itwiki = Itwiki::start().await;
+    // A day old by `NOW`, so not yet settled.
+    itwiki.stub.revise(
+        INTER,
+        153_840_000,
+        "2026-12-15T00:00:00Z",
+        page(INTER).to_owned(),
+    );
     itwiki.import(&pool, NOW).await.expect("import");
 
     let histories = itwiki.stub.requests("rvstart");
     assert_eq!(histories.len(), 3);
-    assert!(
-        histories
-            .iter()
-            .all(|params| params["rvstart"] == "2026-12-14T00:00:00Z")
-    );
+    assert!(histories.iter().all(|params| params["rvstart"] == NOW));
     let contents = itwiki.stub.requests("revids");
     assert_eq!(contents.len(), 1);
     let mut revids: Vec<&str> = contents[0]["revids"].split('|').collect();
@@ -1344,9 +1347,9 @@ fn written(changed: u64, unchanged: u64) -> Written {
     Written { changed, unchanged }
 }
 
-/// The registry after Inter's page gains a revision 36 hours before `NOW` giving Lautaro Martínez
-/// shirt 9, and a matchday starting at `starts_at`.
-async fn revised_before_a_matchday(pool: &PgPool, starts_at: &str) -> Itwiki {
+/// The registry after Inter's page gains a revision at `revised_at` giving Lautaro Martínez shirt
+/// 9, and a matchday starting at `starts_at`.
+async fn revised_before_a_matchday(pool: &PgPool, starts_at: &str, revised_at: &str) -> Itwiki {
     let db = seed(pool).await;
     let (season, _) = db
         .seasons()
@@ -1370,16 +1373,15 @@ async fn revised_before_a_matchday(pool: &PgPool, starts_at: &str) -> Itwiki {
     let itwiki = Itwiki::start().await;
     let nine = edit_row(INTER, "Lautaro Martínez", |row| row.replace("n=10", "n=9"));
     assert_ne!(nine, page(INTER), "the row names shirt 10");
-    itwiki
-        .stub
-        .revise(INTER, 153_830_000, "2026-12-14T12:00:00Z", nine);
+    itwiki.stub.revise(INTER, 153_830_000, revised_at, nine);
     itwiki
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn on_a_day_a_matchday_starts_in_italy_a_day_old_revision_is_settled(pool: PgPool) {
     // 00:30 on 16 December in Italy, the day `NOW` falls on there.
-    let itwiki = revised_before_a_matchday(&pool, "2026-12-15T23:30:00Z").await;
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-15T23:30:00Z", "2026-12-14T12:00:00Z").await;
     itwiki.import(&pool, NOW).await.expect("import");
     let lautaro = &memberships(&pool).await["Lautaro Martínez"];
     assert_eq!(
@@ -1391,8 +1393,50 @@ async fn on_a_day_a_matchday_starts_in_italy_a_day_old_revision_is_settled(pool:
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn on_other_days_a_revision_stands_48_hours(pool: PgPool) {
     // 00:30 on 17 December in Italy.
-    let itwiki = revised_before_a_matchday(&pool, "2026-12-16T23:30:00Z").await;
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T23:30:00Z", "2026-12-14T12:00:00Z").await;
     itwiki.import(&pool, NOW).await.expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(10), 153_816_895)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_squad_read_on_a_matchday_stays_when_the_window_widens_again(pool: PgPool) {
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T19:45:00Z", "2026-12-15T12:00:00Z").await;
+    // 22:00 on the matchday in Italy: the revision has stood 33 hours.
+    itwiki
+        .import(&pool, "2026-12-16T21:00:00Z")
+        .await
+        .expect("import");
+    let read = memberships(&pool).await;
+    assert_eq!(read["Lautaro Martínez"].shirt_number, Some(9));
+
+    // 00:30 the next day in Italy, when 48 hours apply again and the revision has stood 35.
+    let again = itwiki
+        .import(&pool, "2026-12-16T23:30:00Z")
+        .await
+        .expect("import");
+    assert_eq!(again.saved, saved(0, 0, 0, LISTED));
+    assert_eq!(memberships(&pool).await, read);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_revision_read_and_later_reverted_gives_way_to_the_one_before(pool: PgPool) {
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T19:45:00Z", "2026-12-15T12:00:00Z").await;
+    itwiki
+        .import(&pool, "2026-12-16T21:00:00Z")
+        .await
+        .expect("import");
+    itwiki.stub.tag(INTER, 153_830_000, "mw-reverted");
+    itwiki
+        .import(&pool, "2026-12-16T23:30:00Z")
+        .await
+        .expect("import");
     let lautaro = &memberships(&pool).await["Lautaro Martínez"];
     assert_eq!(
         (lautaro.shirt_number, lautaro.revision_id),

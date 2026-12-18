@@ -26,7 +26,7 @@ const SETTLED_ON_MATCHDAY: Duration = Duration::hours(24);
 const SQUAD_SIZE: RangeInclusive<usize> = 18..=45;
 /// Titles or revisions per request, the most `api.php` takes from a client that is not a bot.
 const BATCH: usize = 50;
-/// Revisions looked at, newest first, for one that was not reverted.
+/// Revisions looked at, newest first from now, for one that has settled and was not reverted.
 const HISTORY: &str = "50";
 
 #[derive(Debug, Default)]
@@ -130,7 +130,8 @@ pub async fn import_squads(
     let now = now.to_offset(UtcOffset::UTC);
     let (season_id, clubs) = entered_clubs(db, name).await?;
     let settled = settled(db, season_id, now).await?;
-    let pages = pages(sparql, wiki, name, &clubs, now, settled).await?;
+    let read = db.read_revisions(Source::Itwiki, season_id).await?;
+    let pages = pages(sparql, wiki, name, &clubs, now, settled, &read).await?;
     let mut texts = texts(wiki, &pages).await?;
     let mut listed = Vec::with_capacity(pages.len());
     for page in pages {
@@ -236,7 +237,8 @@ pub async fn import_calendar(
     let now = now.to_offset(UtcOffset::UTC);
     let (season_id, clubs) = entered_clubs(db, name).await?;
     let settled = settled(db, season_id, now).await?;
-    let pages = pages(sparql, wiki, name, &clubs, now, settled).await?;
+    let read = db.read_revisions(Source::Itwiki, season_id).await?;
+    let pages = pages(sparql, wiki, name, &clubs, now, settled, &read).await?;
     let mut texts = texts(wiki, &pages).await?;
     let mut listed = Vec::with_capacity(pages.len());
     for page in &pages {
@@ -423,7 +425,9 @@ async fn entered_clubs(db: &Db, name: SeasonName) -> Result<(Uuid, Vec<Stored<Cl
 }
 
 /// Each club's season page, `<article> 2026-2027` for the club's article, at its newest revision
-/// that had stood `settled` by `now` and was not reverted.
+/// that is not reverted and had stood `settled` by `now`, or is no newer than the revision `read`
+/// last time. A window that widens again after a matchday then never steps a page back to an
+/// older revision, unless the one read has since been reverted.
 async fn pages(
     sparql: &Sparql,
     wiki: &MediaWiki,
@@ -431,6 +435,7 @@ async fn pages(
     clubs: &[Stored<Club>],
     now: OffsetDateTime,
     settled: Duration,
+    read: &BTreeMap<Uuid, i64>,
 ) -> Result<Vec<Page>, Error> {
     let before = now - settled;
     let qids = clubs
@@ -440,10 +445,10 @@ async fn pages(
     let articles = wikidata::itwiki_articles(sparql, &qids).await?;
     let start = format!(
         "{}T{:02}:{:02}:{:02}Z",
-        before.date(),
-        before.hour(),
-        before.minute(),
-        before.second()
+        now.date(),
+        now.hour(),
+        now.minute(),
+        now.second()
     );
     let mut pages = Vec::with_capacity(clubs.len());
     for (club, qid) in clubs.iter().zip(qids) {
@@ -464,9 +469,13 @@ async fn pages(
             .into_iter()
             .find(|page| !page.missing)
             .ok_or(Error::NoPage(title))?;
+        let last_read = read.get(&club.id).copied();
         let revision = page
             .revisions
             .iter()
+            .filter(|revision| {
+                revision.timestamp <= before || last_read.is_some_and(|id| revision.revid <= id)
+            })
             .find(|revision| !revision.tags.iter().any(|tag| tag == "mw-reverted"))
             .ok_or_else(|| Error::Unsettled {
                 page: page.title.clone(),
