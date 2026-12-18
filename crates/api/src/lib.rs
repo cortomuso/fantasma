@@ -174,13 +174,22 @@ const CROSS_ORIGIN_PATHS: &[&str] = &[
     "/oauth/userinfo",
 ];
 
+/// The public reads, which use no cookies, are open to every origin too.
+const PUBLIC_READS: &str = "/v1/";
+
 fn cors() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|_, request| {
-            CROSS_ORIGIN_PATHS.contains(&request.uri.path())
+            let path = request.uri.path();
+            path.starts_with(PUBLIC_READS) || CROSS_ORIGIN_PATHS.contains(&path)
         }))
         .allow_methods([Method::GET, Method::POST])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::IF_NONE_MATCH,
+        ])
+        .expose_headers([header::ETAG])
         .max_age(Duration::from_hours(24))
 }
 
