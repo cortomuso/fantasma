@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO fixtures (season_id, matchday, home_club_id, away_club_id, kicks_off_at,\n                               home_revision_id, away_revision_id, source, licence)\n         SELECT $1, input.*, $2, $3\n         FROM UNNEST($4::int2[], $5::uuid[], $6::uuid[], $7::timestamptz[], $8::int8[], $9::int8[])\n              AS input (matchday, home_club_id, away_club_id, kicks_off_at, home_revision_id,\n                        away_revision_id)\n         ON CONFLICT (season_id, matchday, home_club_id) DO UPDATE\n         SET kicks_off_at = EXCLUDED.kicks_off_at, home_revision_id = EXCLUDED.home_revision_id,\n             away_revision_id = EXCLUDED.away_revision_id, source = EXCLUDED.source,\n             licence = EXCLUDED.licence, updated_at = now()\n         WHERE (fixtures.kicks_off_at, fixtures.home_revision_id, fixtures.away_revision_id,\n                fixtures.source, fixtures.licence)\n               IS DISTINCT FROM\n               (EXCLUDED.kicks_off_at, EXCLUDED.home_revision_id, EXCLUDED.away_revision_id,\n                EXCLUDED.source, EXCLUDED.licence)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0",
+                "CC-BY-SA-4.0"
+              ]
+            }
+          }
+        },
+        "Int2Array",
+        "UuidArray",
+        "UuidArray",
+        "TimestamptzArray",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9af8faf28a7d7203883e8160e3e93f79fd0c41e3ae34ab5bb8ecd77b7b801796"
+}

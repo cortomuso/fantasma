@@ -1,6 +1,7 @@
-//! The squad rows of an Italian Wikipedia club-season page.
+//! The squad rows and the fixtures of an Italian Wikipedia club-season page.
 
 use fantasma_store::Position;
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// The role codes rows use: the Italian initials, and the English ones some pages use instead.
 #[rustfmt::skip]
@@ -35,7 +36,7 @@ pub(crate) enum Name {
 pub(crate) fn squad(page: &str) -> Result<Vec<Listed>, String> {
     let page = without_comments(page);
     let mut listed = Vec::new();
-    for row in rows(&page) {
+    for row in templates(&page, "calciatore in rosa") {
         let param = |name: &str| {
             row.params
                 .iter()
@@ -72,14 +73,15 @@ struct Row<'a> {
     params: Vec<(&'a str, &'a str)>,
 }
 
-fn rows(page: &str) -> Vec<Row<'_>> {
+/// Every use of the template `wanted`, by its name in lower case.
+fn templates<'a>(page: &'a str, wanted: &str) -> Vec<Row<'a>> {
     let mut rows = Vec::new();
     let mut at = 0;
     while let Some(offset) = page[at..].find("{{") {
         let start = at + offset;
         let (parts, end) = template(page, start + 2);
         let name = parts[0].trim().replace('_', " ");
-        if name.eq_ignore_ascii_case("calciatore in rosa") {
+        if name.eq_ignore_ascii_case(wanted) {
             let params = parts[1..]
                 .iter()
                 .filter_map(|part| {
@@ -186,6 +188,135 @@ fn strip(value: &str) -> String {
     }
     kept.push_str(&value[from..]);
     kept
+}
+
+/// The Italian month names `Giornomese` uses.
+const MONTHS: [(&str, Month); 12] = [
+    ("gennaio", Month::January),
+    ("febbraio", Month::February),
+    ("marzo", Month::March),
+    ("aprile", Month::April),
+    ("maggio", Month::May),
+    ("giugno", Month::June),
+    ("luglio", Month::July),
+    ("agosto", Month::August),
+    ("settembre", Month::September),
+    ("ottobre", Month::October),
+    ("novembre", Month::November),
+    ("dicembre", Month::December),
+];
+
+/// A league match a club-season page lists, by the names the page gives the two clubs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Played {
+    pub matchday: i16,
+    pub home: String,
+    pub away: String,
+    /// Set only when the page gives both the day and the time: pages fill unannounced kickoffs
+    /// with a month, a weekend or `--:--`.
+    pub kickoff: Option<OffsetDateTime>,
+}
+
+/// The matches `page`'s `{{Incontro di club}}` blocks list for a numbered round, `Nª giornata`.
+/// Cup ties are named after their round and are left out; league-phase European matches are
+/// numbered too, and the caller tells them apart by the clubs. Results and scorers are never
+/// read. Fails with the first numbered block that does not name both clubs.
+pub(crate) fn fixtures(page: &str) -> Result<Vec<Played>, String> {
+    let page = without_comments(page);
+    let mut played = Vec::new();
+    for block in templates(&page, "incontro di club") {
+        let param = |wanted: &str| {
+            block
+                .params
+                .iter()
+                .find(|(key, _)| *key == wanted)
+                .map(|&(_, value)| strip(value))
+        };
+        let Some(matchday) = param("Turno").and_then(|turno| round(&turno)) else {
+            continue;
+        };
+        let refuse = || block.text.to_owned();
+        let club = |key: &str| {
+            param(key)
+                .and_then(|value| name(&value))
+                .map(|name| match name {
+                    Name::Linked { text, .. } | Name::Unlinked(text) => text,
+                })
+                .ok_or_else(refuse)
+        };
+        let day = param("Giornomese")
+            .zip(param("Anno"))
+            .and_then(|(day, year)| date(&day, &year));
+        let time = param("Ora").and_then(|ora| time(&ora));
+        played.push(Played {
+            matchday,
+            home: club("Squadra 1")?,
+            away: club("Squadra 2")?,
+            kickoff: day.zip(time).map(|(day, time)| italian(day, time)),
+        });
+    }
+    Ok(played)
+}
+
+/// `n` from `Nª giornata`.
+fn round(turno: &str) -> Option<i16> {
+    let number = words(turno).strip_suffix("ª giornata")?.parse().ok()?;
+    (number > 0).then_some(number)
+}
+
+/// The day `Giornomese` and `Anno` give, as `5 settembre` or `1º novembre`. A month alone or a
+/// range of days is no day.
+fn date(giornomese: &str, anno: &str) -> Option<Date> {
+    let giornomese = words(giornomese);
+    let (day, month) = giornomese.split_once(' ')?;
+    let day: u8 = day.trim_end_matches(['º', '°']).parse().ok()?;
+    let month = MONTHS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(month))?
+        .1;
+    Date::from_calendar_date(words(anno).parse().ok()?, month, day).ok()
+}
+
+/// The first `hh:mm` in `Ora`, whose zone the caller derives from the date.
+fn time(ora: &str) -> Option<Time> {
+    let bytes = ora.as_bytes();
+    (0..bytes.len()).find_map(|at| {
+        let digits = |range: std::ops::Range<usize>| {
+            let field = bytes.get(range)?;
+            field
+                .iter()
+                .all(u8::is_ascii_digit)
+                .then(|| std::str::from_utf8(field).ok()?.parse::<u8>().ok())?
+        };
+        if at > 0 && bytes[at - 1].is_ascii_digit() || bytes.get(at + 2) != Some(&b':') {
+            return None;
+        }
+        Time::from_hms(digits(at..at + 2)?, digits(at + 3..at + 5)?, 0).ok()
+    })
+}
+
+/// `day` at `time` in Italy, which keeps summer time from the last Sunday of March to the last
+/// Sunday of October, switching at 01:00 UTC. Pages label the zone, but the rule is surer.
+fn italian(day: Date, time: Time) -> OffsetDateTime {
+    let local = PrimitiveDateTime::new(day, time);
+    let switch = |month| {
+        let last = Date::from_calendar_date(day.year(), month, 31)
+            .expect("March and October have 31 days");
+        let back = last.weekday().number_days_from_sunday();
+        PrimitiveDateTime::new(
+            last - time::Duration::days(back.into()),
+            Time::from_hms(1, 0, 0).expect("01:00"),
+        )
+        .assume_utc()
+    };
+    let summer = UtcOffset::from_hms(2, 0, 0).expect("UTC+2");
+    let winter = UtcOffset::from_hms(1, 0, 0).expect("UTC+1");
+    let as_summer = local.assume_offset(summer);
+    if as_summer >= switch(Month::March) && as_summer < switch(Month::October) {
+        as_summer
+    } else {
+        local.assume_offset(winter)
+    }
 }
 
 /// Whether `name` opens in italics: two quotes, or five for bold italics.
@@ -347,6 +478,108 @@ mod tests {
         assert_eq!(
             squad("<!-- {{Calciatore in rosa|ruolo=P|nome=X}}"),
             Ok(vec![])
+        );
+    }
+
+    fn block(turno: &str, giornomese: &str, ora: &str) -> String {
+        format!(
+            "{{{{Incontro di club|Giornomese = {giornomese}|Anno = 2026|Ora = {ora}\n\
+             |Turno = {turno}|Squadra 1 = [[Inter]]|Squadra 2 = Napoli|Punteggio 1 = 3}}}}"
+        )
+    }
+
+    fn kickoff(giornomese: &str, ora: &str) -> Option<OffsetDateTime> {
+        let played = fixtures(&block("3ª giornata", giornomese, ora)).expect("a match");
+        assert_eq!(played.len(), 1);
+        played[0].kickoff
+    }
+
+    fn utc(year: i32, month: Month, day: u8, hour: u8, minute: u8) -> OffsetDateTime {
+        let date = Date::from_calendar_date(year, month, day).expect("a date");
+        let time = Time::from_hms(hour, minute, 0).expect("a time");
+        PrimitiveDateTime::new(date, time).assume_utc()
+    }
+
+    #[test]
+    fn reads_numbered_rounds_and_the_clubs_they_name() {
+        let page = [
+            block("3ª giornata", "5 settembre", "18:00 [[CEST]]"),
+            block("Ottavi di finale", "3 dicembre", "21:00 [[CET]]"),
+            block("Spareggi - Andata", "3 dicembre", "21:00 [[CET]]"),
+            "<!-- ".to_owned() + &block("4ª giornata", "1 ottobre", "") + " -->",
+        ]
+        .concat();
+        assert_eq!(
+            fixtures(&page),
+            Ok(vec![Played {
+                matchday: 3,
+                home: "Inter".to_owned(),
+                away: "Napoli".to_owned(),
+                kickoff: Some(utc(2026, Month::September, 5, 16, 0)),
+            }])
+        );
+        let nameless = "{{Incontro di club|Turno = 1ª giornata|Squadra 1 = Inter}}";
+        assert_eq!(fixtures(nameless), Err(nameless.to_owned()));
+    }
+
+    #[test]
+    fn a_kickoff_needs_both_the_day_and_the_time() {
+        let at_six = Some(utc(2026, Month::November, 1, 17, 0));
+        assert_eq!(kickoff("1º novembre", "18:00 [[CET]]"), at_six);
+        assert_eq!(
+            kickoff("1° novembre", "18:00 [[Central European Time|CET]]"),
+            at_six
+        );
+        assert_eq!(kickoff("1 Novembre", "t 18:00 [[CET]]"), at_six);
+        assert_eq!(
+            kickoff(
+                "1 novembre",
+                "18:00 [[CET]]<ref>Inizialmente 20:45.</ref>{{efn|anticipata: 12:30}}"
+            ),
+            at_six
+        );
+        for (giornomese, ora) in [
+            ("novembre", "18:00 [[CET]]"),
+            ("1-2 novembre", "18:00 [[CET]]"),
+            ("31 novembre", "18:00 [[CET]]"),
+            ("", "18:00 [[CET]]"),
+            ("1 novembre", "--:-- [[CET]]"),
+            ("1 novembre", "[[CET]]"),
+            ("1 novembre", "118:00"),
+            ("1 novembre", "25:00"),
+            ("1 novembre", ""),
+        ] {
+            assert_eq!(kickoff(giornomese, ora), None, "{giornomese:?} {ora:?}");
+        }
+    }
+
+    #[test]
+    fn italy_keeps_summer_time_from_the_last_sunday_of_march_to_the_last_of_october() {
+        let local = |month, day, hour| {
+            italian(
+                Date::from_calendar_date(2027, month, day).expect("a date"),
+                Time::from_hms(hour, 0, 0).expect("a time"),
+            )
+        };
+        assert_eq!(
+            local(Month::March, 28, 1),
+            utc(2027, Month::March, 28, 0, 0)
+        );
+        assert_eq!(
+            local(Month::March, 28, 15),
+            utc(2027, Month::March, 28, 13, 0)
+        );
+        assert_eq!(
+            local(Month::October, 30, 20),
+            utc(2027, Month::October, 30, 18, 0)
+        );
+        assert_eq!(
+            local(Month::October, 31, 15),
+            utc(2027, Month::October, 31, 14, 0)
+        );
+        assert_eq!(
+            local(Month::January, 6, 15),
+            utc(2027, Month::January, 6, 14, 0)
         );
     }
 }
