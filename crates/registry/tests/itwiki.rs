@@ -138,7 +138,7 @@ async fn api(State(stub): State<Stub>, headers: HeaderMap, uri: Uri) -> Response
     wiki.requests
         .push((params.clone(), Instant::now(), user_agent));
     let reply = wiki.replies.pop_front().unwrap_or_else(|| {
-        let query = if params.contains_key("rvstart") {
+        let query = if params.contains_key("rvstart") || params.contains_key("rvstartid") {
             history(&wiki, &params)
         } else if let Some(ids) = params.get("revids") {
             contents(&wiki, ids)
@@ -161,7 +161,7 @@ async fn api(State(stub): State<Stub>, headers: HeaderMap, uri: Uri) -> Response
     }
 }
 
-/// The page's revisions from `rvstart` back, newest first, as `rvlimit` allows.
+/// The page's revisions from `rvstart` or `rvstartid` back, newest first, as `rvlimit` allows.
 fn history(wiki: &Wiki, params: &BTreeMap<String, String>) -> Value {
     let title = &params["titles"];
     let Some(revisions) = wiki.histories.get(title) else {
@@ -171,7 +171,13 @@ fn history(wiki: &Wiki, params: &BTreeMap<String, String>) -> Value {
     let listed: Vec<&Value> = revisions
         .iter()
         .rev()
-        .filter(|revision| revision["timestamp"].as_str() <= Some(params["rvstart"].as_str()))
+        .filter(
+            |revision| match (params.get("rvstart"), params.get("rvstartid")) {
+                (Some(start), _) => revision["timestamp"].as_str() <= Some(start.as_str()),
+                (None, Some(id)) => revision["revid"].as_i64() <= id.parse().ok(),
+                (None, None) => true,
+            },
+        )
         .take(limit)
         .collect();
     json!({"pages": [{"pageid": 1, "ns": 0, "title": title, "revisions": listed}]})
@@ -508,7 +514,11 @@ async fn reads_the_newest_revision_that_stood_48_hours_and_links_in_batches(pool
 
     let histories = itwiki.stub.requests("rvstart");
     assert_eq!(histories.len(), 3);
-    assert!(histories.iter().all(|params| params["rvstart"] == NOW));
+    assert!(
+        histories
+            .iter()
+            .all(|params| params["rvstart"] == "2026-12-14T00:00:00Z")
+    );
     let contents = itwiki.stub.requests("revids");
     assert_eq!(contents.len(), 1);
     let mut revids: Vec<&str> = contents[0]["revids"].split('|').collect();
@@ -1441,5 +1451,31 @@ async fn a_revision_read_and_later_reverted_gives_way_to_the_one_before(pool: Pg
     assert_eq!(
         (lautaro.shirt_number, lautaro.revision_id),
         (Some(10), 153_816_895)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_busy_page_still_finds_its_settled_and_its_last_read_revision(pool: PgPool) {
+    let itwiki =
+        revised_before_a_matchday(&pool, "2026-12-16T19:45:00Z", "2026-12-15T12:00:00Z").await;
+    itwiki
+        .import(&pool, "2026-12-16T21:00:00Z")
+        .await
+        .expect("import");
+    // Sixty unsettled edits after the one read, more than one history request returns.
+    for (revid, minute) in (153_850_000..).zip(0..60) {
+        let at = format!("2026-12-16T22:{minute:02}:00Z");
+        itwiki
+            .stub
+            .revise(INTER, revid, &at, page(INTER).to_owned());
+    }
+    itwiki
+        .import(&pool, "2026-12-16T23:30:00Z")
+        .await
+        .expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(9), 153_830_000)
     );
 }

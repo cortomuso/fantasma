@@ -26,7 +26,7 @@ const SETTLED_ON_MATCHDAY: Duration = Duration::hours(24);
 const SQUAD_SIZE: RangeInclusive<usize> = 18..=45;
 /// Titles or revisions per request, the most `api.php` takes from a client that is not a bot.
 const BATCH: usize = 50;
-/// Revisions looked at, newest first from now, for one that has settled and was not reverted.
+/// Revisions looked at, newest first, for one that was not reverted.
 const HISTORY: &str = "50";
 
 #[derive(Debug, Default)]
@@ -68,7 +68,7 @@ struct History {
     revisions: Vec<Revision>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Revision {
     revid: i64,
     #[serde(with = "time::serde::rfc3339")]
@@ -426,8 +426,8 @@ async fn entered_clubs(db: &Db, name: SeasonName) -> Result<(Uuid, Vec<Stored<Cl
 
 /// Each club's season page, `<article> 2026-2027` for the club's article, at its newest revision
 /// that is not reverted and had stood `settled` by `now`, or is no newer than the revision `read`
-/// last time. A window that widens again after a matchday then never steps a page back to an
-/// older revision, unless the one read has since been reverted.
+/// last time, whichever is newer. A window that widens again after a matchday then never steps a
+/// page back to an older revision, unless the one read has since been reverted.
 async fn pages(
     sparql: &Sparql,
     wiki: &MediaWiki,
@@ -445,42 +445,37 @@ async fn pages(
     let articles = wikidata::itwiki_articles(sparql, &qids).await?;
     let start = format!(
         "{}T{:02}:{:02}:{:02}Z",
-        now.date(),
-        now.hour(),
-        now.minute(),
-        now.second()
+        before.date(),
+        before.hour(),
+        before.minute(),
+        before.second()
     );
     let mut pages = Vec::with_capacity(clubs.len());
     for (club, qid) in clubs.iter().zip(qids) {
         let article = articles.get(&qid).ok_or(Error::NoArticle(qid))?;
         let title = format!("{article} {}-{}", name.start_year(), name.start_year() + 1);
-        let query = wiki
-            .query::<History>(&[
-                ("prop", "revisions"),
-                ("titles", &title),
-                ("redirects", "1"),
-                ("rvprop", "ids|timestamp|tags"),
-                ("rvlimit", HISTORY),
-                ("rvstart", &start),
-            ])
-            .await?;
-        let page = query
-            .pages
-            .into_iter()
-            .find(|page| !page.missing)
-            .ok_or(Error::NoPage(title))?;
-        let last_read = read.get(&club.id).copied();
-        let revision = page
-            .revisions
-            .iter()
-            .filter(|revision| {
-                revision.timestamp <= before || last_read.is_some_and(|id| revision.revid <= id)
-            })
-            .find(|revision| !revision.tags.iter().any(|tag| tag == "mw-reverted"))
-            .ok_or_else(|| Error::Unsettled {
-                page: page.title.clone(),
-                hours: settled.whole_hours(),
-            })?;
+        let page = history(wiki, &title, ("rvstart", &start)).await?;
+        let mut revision = unreverted(&page);
+        // A revision the registry read stays settled, and so does every one before it, so a window
+        // that widens again never steps the page back.
+        if let Some(&last_read) = read.get(&club.id)
+            && revision
+                .as_ref()
+                .is_none_or(|settled| settled.revid < last_read)
+        {
+            let since_read = history(wiki, &title, ("rvstartid", &last_read.to_string())).await?;
+            if let Some(newer) = unreverted(&since_read)
+                && revision
+                    .as_ref()
+                    .is_none_or(|settled| settled.revid < newer.revid)
+            {
+                revision = Some(newer);
+            }
+        }
+        let revision = revision.ok_or_else(|| Error::Unsettled {
+            page: page.title.clone(),
+            hours: settled.whole_hours(),
+        })?;
         pages.push(Page {
             club_id: club.id,
             article: article.clone(),
@@ -518,6 +513,34 @@ async fn texts(wiki: &MediaWiki, pages: &[Page]) -> Result<BTreeMap<i64, String>
         );
     }
     Ok(texts)
+}
+
+/// `title`'s history, newest first, from the revision or the time `from` names.
+async fn history(wiki: &MediaWiki, title: &str, from: (&str, &str)) -> Result<History, Error> {
+    let query = wiki
+        .query::<History>(&[
+            ("prop", "revisions"),
+            ("titles", title),
+            ("redirects", "1"),
+            ("rvprop", "ids|timestamp|tags"),
+            ("rvlimit", HISTORY),
+            from,
+        ])
+        .await?;
+    query
+        .pages
+        .into_iter()
+        .find(|page| !page.missing)
+        .ok_or_else(|| Error::NoPage(title.to_owned()))
+}
+
+/// The newest revision of `history` not reverted.
+fn unreverted(history: &History) -> Option<Revision> {
+    history
+        .revisions
+        .iter()
+        .find(|revision| !revision.tags.iter().any(|tag| tag == "mw-reverted"))
+        .cloned()
 }
 
 /// The wikitext of `page` at its revision, taken out of `texts`.
