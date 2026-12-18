@@ -386,6 +386,80 @@ async fn every_read_revalidates_with_its_etag(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn browser_apps_on_any_origin_read_the_registry_and_nothing_else(pool: PgPool) {
+    let app = App::new(pool).await;
+    import(
+        &app.db,
+        &serie_a(2026, vec![inter()], vec![lautaro("Lautaro Martínez")]),
+    )
+    .await;
+
+    let preflight = app
+        .send(
+            Request::options("/v1/players")
+                .header(header::ORIGIN, "https://app.example")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "if-none-match")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert!(preflight.status().is_success(), "{}", preflight.status());
+    assert_eq!(
+        preflight.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://app.example"
+    );
+    assert!(
+        !preflight
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+    );
+
+    let response = app
+        .send(
+            Request::get("/v1/players")
+                .header(header::ORIGIN, "https://app.example")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://app.example"
+    );
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
+        "etag"
+    );
+
+    for (method, uri, wanted) in [
+        ("POST", "/v1/players", "POST"),
+        ("OPTIONS", "/v1/players", "POST"),
+        ("GET", "/v1/leagues", "GET"),
+        ("OPTIONS", "/v1/leagues", "GET"),
+        ("GET", "/v1/playersearch", "GET"),
+    ] {
+        let response = app
+            .send(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(header::ORIGIN, "https://app.example")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, wanted)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await;
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            "{method} {uri} stays same-origin"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn an_import_that_renames_a_player_changes_its_etag(pool: PgPool) {
     let app = App::new(pool).await;
     import(
