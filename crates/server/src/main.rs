@@ -305,26 +305,6 @@ async fn import_itwiki(db: &Db, season: SeasonName) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn import_itwiki(db: &Db, season: SeasonName) -> anyhow::Result<()> {
-    let sparql = Sparql::new(Endpoint::wikidata())?;
-    let wiki = MediaWiki::new(Endpoint::itwiki())?;
-    let imported =
-        itwiki::import_squads(db, &sparql, &wiki, season, OffsetDateTime::now_utc()).await?;
-    let saved = imported.saved;
-    tracing::info!(
-        %season,
-        memberships.added = saved.added,
-        memberships.changed = saved.changed,
-        memberships.closed = saved.closed,
-        memberships.unchanged = saved.unchanged,
-        players.created = imported.players_created,
-        players.unnamed = imported.players_unnamed,
-        statements.dropped_by_provenance = ?imported.dropped,
-        "imported Serie A squads from Italian Wikipedia"
-    );
-    Ok(())
-}
-
 /// Picks up keys minted by any instance, and mints the next one when rotation is due.
 async fn refresh_keys(keys: Keys, db: Db, kek: Kek) {
     let mut interval = tokio::time::interval(Duration::from_mins(1));
