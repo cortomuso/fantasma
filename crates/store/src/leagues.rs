@@ -380,8 +380,8 @@ impl Db {
         Ok(Ok(()))
     }
 
-    /// Hands the league from its owner, the caller, to another current member; the old owner
-    /// stays on as admin.
+    /// Hands the league from its owner, the caller, to another current member who still has an
+    /// account; the old owner stays on as admin.
     pub async fn transfer_ownership(
         &self,
         account_id: Uuid,
@@ -394,7 +394,10 @@ impl Db {
             Ok(caller) => caller,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let Some(member) = member.filter(|member| member.id != caller.id) else {
+        // A member whose account is gone could never act as owner.
+        let Some(member) =
+            member.filter(|member| member.id != caller.id && member.account_id.is_some())
+        else {
             return Ok(Err(Refusal::NotFound));
         };
         // The owner steps down first: the league may never have two.

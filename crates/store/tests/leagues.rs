@@ -607,3 +607,30 @@ async fn invites_lapse_when_their_creator_stops_running_the_league(pool: PgPool)
         .expect("uses");
     assert_eq!(uses, [1, 0, 0], "refused accepts spend no use");
 }
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_league_never_passes_to_a_deleted_account(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let owned = league(&db, mario).await;
+    let joined = join(&db, mario, &owned, luigi, 1).await;
+    sqlx::query("DELETE FROM accounts WHERE id = $1")
+        .bind(luigi)
+        .execute(&pool)
+        .await
+        .expect("delete");
+    assert_eq!(
+        db.transfer_ownership(mario, owned.id, joined.member_id)
+            .await
+            .expect("transfer"),
+        Err(Refusal::NotFound)
+    );
+    assert_eq!(
+        db.my_league(mario, owned.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Owner)
+    );
+}
