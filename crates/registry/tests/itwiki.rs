@@ -11,8 +11,8 @@ use fantasma_registry::itwiki::{self, Imported, ImportedCalendar};
 use fantasma_registry::wikidata::Property;
 use fantasma_registry::{Endpoint, Error, MediaWiki, SeasonName, Sparql};
 use fantasma_store::{
-    Club, Competition, Db, Member, Player, PlayerKey, Position, SavedSquads, Season, SeasonImport,
-    Source, Squad, SquadImport, Written,
+    CalendarImport, Club, Competition, Db, Matchday, Member, Player, PlayerKey, Position,
+    SavedSquads, Season, SeasonImport, Source, Squad, SquadImport, Written,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -846,7 +846,7 @@ async fn refuses_a_squad_it_cannot_read_and_writes_nothing(pool: PgPool) {
                     stub.tag(INTER, revid, "mw-reverted");
                 }
             },
-            |error| matches!(error, Error::Unsettled(page) if page == INTER),
+            |error| matches!(error, Error::Unsettled { page, hours: 48 } if page == INTER),
         ),
         (
             |stub| {
@@ -1342,4 +1342,60 @@ async fn a_season_keeps_a_club_wikidata_drops_while_it_has_fixtures(pool: PgPool
 
 fn written(changed: u64, unchanged: u64) -> Written {
     Written { changed, unchanged }
+}
+
+/// The registry after Inter's page gains a revision 36 hours before `NOW` giving Lautaro Martínez
+/// shirt 9, and a matchday starting at `starts_at`.
+async fn revised_before_a_matchday(pool: &PgPool, starts_at: &str) -> Itwiki {
+    let db = seed(pool).await;
+    let (season, _) = db
+        .seasons()
+        .await
+        .expect("read")
+        .into_iter()
+        .next()
+        .expect("a season");
+    db.save_calendar(&CalendarImport {
+        source: Source::Itwiki,
+        season_id: season.id,
+        matchdays: vec![Matchday {
+            number: 16,
+            starts_at: Some(at(starts_at)),
+            ends_at: Some(at(starts_at)),
+        }],
+        fixtures: Vec::new(),
+    })
+    .await
+    .expect("save");
+    let itwiki = Itwiki::start().await;
+    let nine = edit_row(INTER, "Lautaro Martínez", |row| row.replace("n=10", "n=9"));
+    assert_ne!(nine, page(INTER), "the row names shirt 10");
+    itwiki
+        .stub
+        .revise(INTER, 153_830_000, "2026-12-14T12:00:00Z", nine);
+    itwiki
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn on_a_day_a_matchday_starts_in_italy_a_day_old_revision_is_settled(pool: PgPool) {
+    // 00:30 on 16 December in Italy, the day `NOW` falls on there.
+    let itwiki = revised_before_a_matchday(&pool, "2026-12-15T23:30:00Z").await;
+    itwiki.import(&pool, NOW).await.expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(9), 153_830_000)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn on_other_days_a_revision_stands_48_hours(pool: PgPool) {
+    // 00:30 on 17 December in Italy.
+    let itwiki = revised_before_a_matchday(&pool, "2026-12-16T23:30:00Z").await;
+    itwiki.import(&pool, NOW).await.expect("import");
+    let lautaro = &memberships(&pool).await["Lautaro Martínez"];
+    assert_eq!(
+        (lautaro.shirt_number, lautaro.revision_id),
+        (Some(10), 153_816_895)
+    );
 }

@@ -19,6 +19,9 @@ use crate::{Error, SeasonName, Sparql};
 /// How long a revision must stand before it is read. Every revert measured on these pages came
 /// within 48 hours of the edit it undid.
 const SETTLED: Duration = Duration::hours(48);
+/// How long on a day a matchday starts, when lineups are set: 107 of the 111 measured reverts came
+/// within 24 hours.
+const SETTLED_ON_MATCHDAY: Duration = Duration::hours(24);
 /// Players a squad page lists as with the club. A page outside this range stops the import.
 const SQUAD_SIZE: RangeInclusive<usize> = 18..=45;
 /// Titles or revisions per request, the most `api.php` takes from a client that is not a bot.
@@ -114,7 +117,7 @@ enum Linked {
 }
 
 /// Imports the squads of Serie A `name` from each club's season page, at the newest revision that
-/// has stood unreverted for 48 hours by `now`. The clubs are the season's in the registry, so the
+/// has stood unreverted for 48 hours by `now`, or 24 hours on a day a matchday starts. The clubs are the season's in the registry, so the
 /// Wikidata import of the season runs first. Every page must be found and list 18 to 45 players;
 /// otherwise, or when any request fails, nothing is written.
 pub async fn import_squads(
@@ -126,7 +129,8 @@ pub async fn import_squads(
 ) -> Result<Imported, Error> {
     let now = now.to_offset(UtcOffset::UTC);
     let (season_id, clubs) = entered_clubs(db, name).await?;
-    let pages = pages(sparql, wiki, name, &clubs, now - SETTLED).await?;
+    let settled = settled(db, season_id, now).await?;
+    let pages = pages(sparql, wiki, name, &clubs, now, settled).await?;
     let mut texts = texts(wiki, &pages).await?;
     let mut listed = Vec::with_capacity(pages.len());
     for page in pages {
@@ -231,7 +235,8 @@ pub async fn import_calendar(
 ) -> Result<ImportedCalendar, Error> {
     let now = now.to_offset(UtcOffset::UTC);
     let (season_id, clubs) = entered_clubs(db, name).await?;
-    let pages = pages(sparql, wiki, name, &clubs, now - SETTLED).await?;
+    let settled = settled(db, season_id, now).await?;
+    let pages = pages(sparql, wiki, name, &clubs, now, settled).await?;
     let mut texts = texts(wiki, &pages).await?;
     let mut listed = Vec::with_capacity(pages.len());
     for page in &pages {
@@ -377,6 +382,24 @@ fn own_name(played: &[Played]) -> Option<&str> {
     own.all(|other| other == name).then_some(name)
 }
 
+/// How long a revision must have stood by `now`: less on a day, in Italy, that a matchday of the
+/// season starts, so squad changes reach the lineups set that day.
+async fn settled(db: &Db, season_id: Uuid, now: OffsetDateTime) -> Result<Duration, Error> {
+    let today = now.to_offset(wikitext::italian_offset(now)).date();
+    let matchday_today = db
+        .season_matchdays(season_id)
+        .await?
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|matchday| matchday.value.starts_at)
+        .any(|starts| starts.to_offset(wikitext::italian_offset(starts)).date() == today);
+    Ok(if matchday_today {
+        SETTLED_ON_MATCHDAY
+    } else {
+        SETTLED
+    })
+}
+
 /// The Wikidata import's Serie A season `name` and the clubs entered in it.
 async fn entered_clubs(db: &Db, name: SeasonName) -> Result<(Uuid, Vec<Stored<Club>>), Error> {
     let wanted = name.to_string();
@@ -400,14 +423,16 @@ async fn entered_clubs(db: &Db, name: SeasonName) -> Result<(Uuid, Vec<Stored<Cl
 }
 
 /// Each club's season page, `<article> 2026-2027` for the club's article, at its newest revision
-/// from `before` that was not reverted.
+/// that had stood `settled` by `now` and was not reverted.
 async fn pages(
     sparql: &Sparql,
     wiki: &MediaWiki,
     name: SeasonName,
     clubs: &[Stored<Club>],
-    before: OffsetDateTime,
+    now: OffsetDateTime,
+    settled: Duration,
 ) -> Result<Vec<Page>, Error> {
+    let before = now - settled;
     let qids = clubs
         .iter()
         .map(|club| Qid::new(&club.value.source_id))
@@ -443,7 +468,10 @@ async fn pages(
             .revisions
             .iter()
             .find(|revision| !revision.tags.iter().any(|tag| tag == "mw-reverted"))
-            .ok_or_else(|| Error::Unsettled(page.title.clone()))?;
+            .ok_or_else(|| Error::Unsettled {
+                page: page.title.clone(),
+                hours: settled.whole_hours(),
+            })?;
         pages.push(Page {
             club_id: club.id,
             article: article.clone(),

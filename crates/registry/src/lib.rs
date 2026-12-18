@@ -50,8 +50,8 @@ pub enum Error {
     NoArticle(wikidata::Qid),
     #[error("Italian Wikipedia has no page {0:?}")]
     NoPage(String),
-    #[error("{0:?} has no revision that has stood unreverted for 48 hours")]
-    Unsettled(String),
+    #[error("{page:?} has no revision that has stood unreverted for {hours} hours")]
+    Unsettled { page: String, hours: i64 },
     #[error("{page:?} has a squad row with no name or an unknown role: {row}")]
     Row { page: String, row: String },
     #[error("{page:?} lists {listed} players with the club, outside the 18 to 45 a squad has")]
