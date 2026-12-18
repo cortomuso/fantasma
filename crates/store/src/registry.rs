@@ -1,14 +1,18 @@
+use std::collections::BTreeSet;
+
 use sqlx::PgConnection;
 use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{Db, Error};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
 #[sqlx(type_name = "registry_source", rename_all = "lowercase")]
 pub enum Source {
     Wikidata,
     Openfootball,
+    /// Italian Wikipedia.
+    Itwiki,
 }
 
 impl Source {
@@ -16,6 +20,7 @@ impl Source {
     pub fn licence(self) -> Licence {
         match self {
             Self::Wikidata | Self::Openfootball => Licence::Cc0,
+            Self::Itwiki => Licence::CcBySa4,
         }
     }
 }
@@ -26,6 +31,8 @@ impl Source {
 pub enum Licence {
     #[sqlx(rename = "CC0-1.0")]
     Cc0,
+    #[sqlx(rename = "CC-BY-SA-4.0")]
+    CcBySa4,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
@@ -120,6 +127,53 @@ pub struct SavedSeason {
     pub players: Written,
 }
 
+/// A player as a squad names them: the source that publishes the player and its key there.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PlayerKey {
+    pub source: Source,
+    pub source_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub player: PlayerKey,
+    pub role: Position,
+    pub shirt_number: Option<i16>,
+}
+
+/// A club's squad as one revision of the source lists it, each player at most once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Squad {
+    pub club_id: Uuid,
+    pub revision_id: i64,
+    /// The day of that revision. A membership the squad no longer lists left on it, or on the day
+    /// it was first seen when that is later.
+    pub revised_on: Date,
+    pub members: Vec<Member>,
+}
+
+/// One source's squads for a season. They replace the memberships that source listed before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SquadImport {
+    pub source: Source,
+    pub season_id: Uuid,
+    /// The day of the import, which a membership seen for the first time joins on.
+    pub seen_on: Date,
+    /// Players the squads list that the registry may not hold yet, by the source that publishes
+    /// them, each `source_id` at most once per source. They are upserted before the squads.
+    pub players: Vec<(Source, Vec<Player>)>,
+    pub squads: Vec<Squad>,
+}
+
+/// Memberships of one squad import: new, changed or reopened, closed, and left as they were.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SavedSquads {
+    pub added: u64,
+    pub changed: u64,
+    pub closed: u64,
+    pub unchanged: u64,
+}
+
 impl Db {
     /// Upserts everything in one transaction, so a failed import leaves the registry as it was.
     /// A row's `updated_at` moves only when one of its values changes: entity tags derive from it.
@@ -145,6 +199,170 @@ impl Db {
             players,
         })
     }
+
+    /// Which of `source_ids` the registry holds as players from `source`.
+    pub async fn known_players(
+        &self,
+        source: Source,
+        source_ids: &[&str],
+    ) -> Result<BTreeSet<String>, Error> {
+        let known = sqlx::query_scalar!(
+            "SELECT source_id FROM players WHERE source = $1 AND source_id = ANY($2::text[])",
+            source as Source,
+            source_ids as &[&str],
+        )
+        .fetch_all(self.write())
+        .await?;
+        Ok(known.into_iter().collect())
+    }
+
+    /// Writes the squads in one transaction, which fails before writing anything when a club is
+    /// not entered in the season. Memberships are never deleted: one a squad no longer lists gets
+    /// a `left_on`, and one listed again is reopened.
+    pub async fn save_squads(&self, import: &SquadImport) -> Result<SavedSquads, Error> {
+        let mut tx = self.write().begin().await?;
+        let club_ids: Vec<Uuid> = import.squads.iter().map(|squad| squad.club_id).collect();
+        if let Some(club_id) = sqlx::query_scalar!(
+            r#"SELECT id AS "id!" FROM UNNEST($2::uuid[]) AS squad (id)
+               WHERE NOT EXISTS (
+                   SELECT FROM season_clubs WHERE season_id = $1 AND club_id = squad.id
+               )"#,
+            import.season_id,
+            &club_ids,
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            return Err(Error::NotInSeason {
+                club_id,
+                season_id: import.season_id,
+            });
+        }
+        for (source, players) in &import.players {
+            upsert_players(&mut tx, *source, players).await?;
+        }
+        let members = Members::of(&import.squads);
+        let written = upsert_members(&mut tx, import, &members).await?;
+        let closed = close_unlisted(&mut tx, import, &members).await?;
+        tx.commit().await?;
+        let added = written.iter().filter(|&&added| added).count() as u64;
+        let changed = written.len() as u64 - added;
+        Ok(SavedSquads {
+            added,
+            changed,
+            closed,
+            unchanged: members.club_ids.len() as u64 - added - changed,
+        })
+    }
+}
+
+/// Every squad's members as columns, for UNNEST.
+#[derive(Default)]
+struct Members<'a> {
+    club_ids: Vec<Uuid>,
+    sources: Vec<Source>,
+    source_ids: Vec<&'a str>,
+    roles: Vec<Position>,
+    shirt_numbers: Vec<Option<i16>>,
+    revision_ids: Vec<i64>,
+}
+
+impl<'a> Members<'a> {
+    fn of(squads: &'a [Squad]) -> Self {
+        let mut members = Self::default();
+        for squad in squads {
+            for member in &squad.members {
+                members.club_ids.push(squad.club_id);
+                members.sources.push(member.player.source);
+                members.source_ids.push(&member.player.source_id);
+                members.roles.push(member.role);
+                members.shirt_numbers.push(member.shirt_number);
+                members.revision_ids.push(squad.revision_id);
+            }
+        }
+        members
+    }
+}
+
+/// Upserts every listed membership, open. Returns whether each row written was new; rows whose
+/// values already match are not written.
+async fn upsert_members(
+    tx: &mut PgConnection,
+    import: &SquadImport,
+    members: &Members<'_>,
+) -> Result<Vec<bool>, Error> {
+    // A LEFT JOIN, so a member whose player is missing fails the NOT NULL on player_id instead of
+    // dropping out of the squad.
+    let added = sqlx::query_scalar!(
+        r#"INSERT INTO squad_members (season_id, club_id, player_id, role, shirt_number,
+                                      revision_id, joined_on, source, licence)
+           SELECT $1, input.club_id, players.id, input.role, input.shirt_number,
+                  input.revision_id, $2, $3, $4
+           FROM UNNEST($5::uuid[], $6::registry_source[], $7::text[], $8::player_position[],
+                       $9::int2[], $10::int8[])
+                AS input (club_id, source, source_id, role, shirt_number, revision_id)
+           LEFT JOIN players
+                  ON players.source = input.source AND players.source_id = input.source_id
+           ON CONFLICT (season_id, player_id, club_id) DO UPDATE
+           SET role = EXCLUDED.role, shirt_number = EXCLUDED.shirt_number,
+               revision_id = EXCLUDED.revision_id, left_on = NULL, source = EXCLUDED.source,
+               licence = EXCLUDED.licence, updated_at = now()
+           WHERE (squad_members.role, squad_members.shirt_number, squad_members.revision_id,
+                  squad_members.left_on, squad_members.source, squad_members.licence)
+                 IS DISTINCT FROM (EXCLUDED.role, EXCLUDED.shirt_number, EXCLUDED.revision_id,
+                                   NULL, EXCLUDED.source, EXCLUDED.licence)
+           RETURNING old.season_id IS NULL AS "added!""#,
+        import.season_id,
+        import.seen_on,
+        import.source as Source,
+        import.source.licence() as Licence,
+        &members.club_ids,
+        &members.sources as &[Source],
+        &members.source_ids as &[&str],
+        &members.roles as &[Position],
+        &members.shirt_numbers as &[Option<i16>],
+        &members.revision_ids,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    Ok(added)
+}
+
+/// Closes the source's open memberships that a squad no longer lists, on the squad's revision day
+/// or the day the membership was first seen, whichever is later. Returns how many it closed.
+async fn close_unlisted(
+    tx: &mut PgConnection,
+    import: &SquadImport,
+    members: &Members<'_>,
+) -> Result<u64, Error> {
+    let club_ids: Vec<Uuid> = import.squads.iter().map(|squad| squad.club_id).collect();
+    let revised_on: Vec<Date> = import.squads.iter().map(|squad| squad.revised_on).collect();
+    let closed = sqlx::query!(
+        "WITH listed AS (
+             SELECT input.club_id, players.id AS player_id
+             FROM UNNEST($5::uuid[], $6::registry_source[], $7::text[])
+                  AS input (club_id, source, source_id)
+             JOIN players ON players.source = input.source AND players.source_id = input.source_id
+         )
+         UPDATE squad_members
+         SET left_on = GREATEST(squad_members.joined_on, squad.revised_on), updated_at = now()
+         FROM UNNEST($3::uuid[], $4::date[]) AS squad (club_id, revised_on)
+         WHERE squad_members.season_id = $1 AND squad_members.source = $2
+           AND squad_members.club_id = squad.club_id AND squad_members.left_on IS NULL
+           AND (squad_members.club_id, squad_members.player_id)
+               NOT IN (SELECT club_id, player_id FROM listed)",
+        import.season_id,
+        import.source as Source,
+        &club_ids,
+        &revised_on,
+        &members.club_ids,
+        &members.sources as &[Source],
+        &members.source_ids as &[&str],
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    Ok(closed)
 }
 
 struct PlayerRow {

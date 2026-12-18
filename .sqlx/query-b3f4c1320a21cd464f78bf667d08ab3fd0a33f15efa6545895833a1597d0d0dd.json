@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\" FROM UNNEST($2::uuid[]) AS squad (id)\n               WHERE NOT EXISTS (\n                   SELECT FROM season_clubs WHERE season_id = $1 AND club_id = squad.id\n               )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b3f4c1320a21cd464f78bf667d08ab3fd0a33f15efa6545895833a1597d0d0dd"
+}

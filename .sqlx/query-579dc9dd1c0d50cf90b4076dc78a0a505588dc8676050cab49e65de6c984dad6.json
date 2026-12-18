@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH listed AS (\n             SELECT input.club_id, players.id AS player_id\n             FROM UNNEST($5::uuid[], $6::registry_source[], $7::text[])\n                  AS input (club_id, source, source_id)\n             JOIN players ON players.source = input.source AND players.source_id = input.source_id\n         )\n         UPDATE squad_members\n         SET left_on = GREATEST(squad_members.joined_on, squad.revised_on), updated_at = now()\n         FROM UNNEST($3::uuid[], $4::date[]) AS squad (club_id, revised_on)\n         WHERE squad_members.season_id = $1 AND squad_members.source = $2\n           AND squad_members.club_id = squad.club_id AND squad_members.left_on IS NULL\n           AND (squad_members.club_id, squad_members.player_id)\n               NOT IN (SELECT club_id, player_id FROM listed)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        },
+        "UuidArray",
+        "DateArray",
+        "UuidArray",
+        {
+          "Custom": {
+            "name": "registry_source[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "registry_source",
+                  "kind": {
+                    "Enum": [
+                      "wikidata",
+                      "openfootball",
+                      "itwiki"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "579dc9dd1c0d50cf90b4076dc78a0a505588dc8676050cab49e65de6c984dad6"
+}

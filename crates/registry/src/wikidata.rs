@@ -14,7 +14,7 @@ use crate::provenance::{is_provider_item, is_provider_url};
 use crate::{Error, SeasonName, Sparql};
 
 const ENTITY: &str = "http://www.wikidata.org/entity/";
-const SERIE_A: &str = "Q15804";
+pub(crate) const SERIE_A: &str = "Q15804";
 /// Wikidata's precision for a time given to the day; a coarser time names no date to store.
 const DAY_PRECISION: &str = "11";
 
@@ -23,14 +23,22 @@ const DAY_PRECISION: &str = "11";
 pub struct Qid(String);
 
 impl Qid {
+    pub(crate) fn new(id: &str) -> Result<Self, Error> {
+        id.strip_prefix('Q')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| Self(id.to_owned()))
+            .ok_or_else(|| Error::Malformed(format!("{id} is not a Wikidata item")))
+    }
+
     fn from_uri(uri: &str) -> Result<Self, Error> {
-        uri.strip_prefix(ENTITY)
-            .filter(|id| {
-                id.strip_prefix('Q')
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            })
-            .map(|id| Self(id.to_owned()))
-            .ok_or_else(|| Error::Malformed(format!("{uri} is not a Wikidata item")))
+        uri.strip_prefix(ENTITY).map_or_else(
+            || Err(Error::Malformed(format!("{uri} is not a Wikidata item"))),
+            Self::new,
+        )
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -116,16 +124,17 @@ const POSITIONS: &[(&str, Position)] = &[
     ("Q543457", Position::Forward),       // the ice hockey forward, set on some footballers by mistake
 ];
 
-const LABELS: &str = r#"SELECT ?subject ?it ?en WHERE {
-  VALUES ?subject { wd:{{item}} }
+const LABELS: &str = r#"SELECT ?subject ?it ?en ?mul WHERE {
+  VALUES ?subject { {{items}} }
   OPTIONAL { ?subject rdfs:label ?it FILTER(LANG(?it) = "it") }
   OPTIONAL { ?subject rdfs:label ?en FILTER(LANG(?en) = "en") }
+  OPTIONAL { ?subject rdfs:label ?mul FILTER(LANG(?mul) = "mul") }
 }"#;
 
 // A statement query names its subjects and their statements in %statements; the shared head and
 // tail add labels and one row per reference. Named subqueries make the Query Service run the
 // selection first, which keeps every query well under its 60 second limit.
-const STATEMENTS_SELECT: &str = "SELECT DISTINCT ?subject ?it ?en ?property ?statement ?value \
+const STATEMENTS_SELECT: &str = "SELECT DISTINCT ?subject ?it ?en ?mul ?property ?statement ?value \
                                  ?precision ?reference ?statedIn ?url\n";
 
 const STATEMENTS_WHERE: &str = r#"
@@ -133,6 +142,7 @@ WHERE {
   INCLUDE %statements
   OPTIONAL { ?subject rdfs:label ?it FILTER(LANG(?it) = "it") }
   OPTIONAL { ?subject rdfs:label ?en FILTER(LANG(?en) = "en") }
+  OPTIONAL { ?subject rdfs:label ?mul FILTER(LANG(?mul) = "mul") }
   OPTIONAL {
     ?statement prov:wasDerivedFrom ?reference .
     OPTIONAL { ?reference pr:P248 ?statedIn }
@@ -226,6 +236,44 @@ WITH {
   }
 } AS %statements"#;
 
+/// The Italian Wikipedia article about each of `{{items}}`.
+const ITWIKI_ARTICLES: &str = r"SELECT ?subject ?title WHERE {
+  VALUES ?subject { {{items}} }
+  ?article schema:about ?subject ; schema:isPartOf <https://it.wikipedia.org/> ;
+           schema:name ?title .
+}";
+
+/// The birth dates and positions of `{{items}}`. Their labels come from `LABELS`: a branch that
+/// binds no statement here would join every reference in Wikidata.
+const PLAYERS: &str = r#"WITH {
+  SELECT ?subject WHERE { VALUES ?subject { {{items}} } }
+} AS %players
+WITH {
+  SELECT ?subject ?property ?statement ?value ?precision WHERE {
+    {
+      INCLUDE %players
+      ?subject p:P569 ?statement .
+      ?statement a wikibase:BestRank ; psv:P569 ?time .
+      ?time wikibase:timeValue ?value ; wikibase:timePrecision ?precision .
+      BIND("P569" AS ?property)
+    } UNION {
+      INCLUDE %players
+      ?subject p:P413 ?statement .
+      ?statement a wikibase:BestRank ; ps:P413 ?value .
+      BIND("P413" AS ?property)
+    }
+  }
+} AS %statements"#;
+
+/// The SPARQL `VALUES` for `items`.
+fn values(items: &[Qid]) -> String {
+    items
+        .iter()
+        .map(|item| format!("wd:{item}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn season_query(name: SeasonName) -> String {
     [STATEMENTS_SELECT, SEASON, STATEMENTS_WHERE]
         .concat()
@@ -252,6 +300,7 @@ struct Row {
     subject: Term,
     it: Option<Term>,
     en: Option<Term>,
+    mul: Option<Term>,
     property: Option<Term>,
     statement: Option<Term>,
     value: Option<Term>,
@@ -270,6 +319,8 @@ struct Term {
 struct Item {
     it: Option<String>,
     en: Option<String>,
+    /// The label for every language, which many people's items carry instead of `it` or `en`.
+    mul: Option<String>,
     statements: BTreeMap<String, Statement>,
 }
 
@@ -290,7 +341,10 @@ enum Value {
 
 impl Item {
     fn name(&self) -> Option<&str> {
-        self.it.as_deref().or(self.en.as_deref())
+        self.it
+            .as_deref()
+            .or(self.en.as_deref())
+            .or(self.mul.as_deref())
     }
 
     fn has(&self, property: Property) -> bool {
@@ -381,6 +435,9 @@ fn group(rows: Vec<Row>) -> Result<BTreeMap<Qid, Item>, Error> {
         if item.en.is_none() {
             item.en = row.en.map(|label| label.value);
         }
+        if item.mul.is_none() {
+            item.mul = row.mul.map(|label| label.value);
+        }
         let Some(statement) = row.statement else {
             continue;
         };
@@ -424,23 +481,40 @@ pub struct Imported {
     pub dropped: BTreeMap<Property, usize>,
     /// Players left out because only providers support their memberships.
     pub players_dropped: usize,
-    /// Players left out for having neither an Italian nor an English label.
+    /// Players left out for having no Italian, English or language-independent label.
     pub players_unnamed: usize,
 }
 
+/// Drops every statement that only providers support, counting them by property in `dropped`.
+fn keep_open(
+    mut items: BTreeMap<Qid, Item>,
+    dropped: &mut BTreeMap<Property, usize>,
+) -> BTreeMap<Qid, Item> {
+    for item in items.values_mut() {
+        item.statements.retain(|_, statement| {
+            let provider_only = statement.cited_only_by_providers();
+            if provider_only {
+                *dropped.entry(statement.property).or_default() += 1;
+            }
+            !provider_only
+        });
+    }
+    items
+}
+
+/// The player `item` describes, or `None` when it has no label to name them by.
+fn player(qid: Qid, item: &Item) -> Option<Player> {
+    Some(Player {
+        name: item.name()?.to_owned(),
+        date_of_birth: item.agreed(Property::DateOfBirth, Value::date),
+        position: item.agreed(Property::PositionPlayed, Value::position),
+        source_id: qid.0,
+    })
+}
+
 impl Imported {
-    /// Drops every statement that only providers support.
-    fn keep_open(&mut self, mut items: BTreeMap<Qid, Item>) -> BTreeMap<Qid, Item> {
-        for item in items.values_mut() {
-            item.statements.retain(|_, statement| {
-                let provider_only = statement.cited_only_by_providers();
-                if provider_only {
-                    *self.dropped.entry(statement.property).or_default() += 1;
-                }
-                !provider_only
-            });
-        }
-        items
+    fn keep_open(&mut self, items: BTreeMap<Qid, Item>) -> BTreeMap<Qid, Item> {
+        keep_open(items, &mut self.dropped)
     }
 
     fn players(&mut self, items: BTreeMap<Qid, Item>) -> Vec<Player> {
@@ -450,16 +524,10 @@ impl Imported {
                 self.players_dropped += 1;
                 continue;
             }
-            let Some(name) = item.name() else {
-                self.players_unnamed += 1;
-                continue;
-            };
-            players.push(Player {
-                name: name.to_owned(),
-                date_of_birth: item.agreed(Property::DateOfBirth, Value::date),
-                position: item.agreed(Property::PositionPlayed, Value::position),
-                source_id: qid.0,
-            });
+            match player(qid, &item) {
+                Some(player) => players.push(player),
+                None => self.players_unnamed += 1,
+            }
         }
         players
     }
@@ -510,7 +578,11 @@ pub async fn import_season(
 ) -> Result<Imported, Error> {
     let mut imported = Imported::default();
     let serie_a = Qid(SERIE_A.to_owned());
-    let labels = group(sparql.select(&LABELS.replace("{{item}}", SERIE_A)).await?)?;
+    let labels = group(
+        sparql
+            .select(&LABELS.replace("{{items}}", &values(std::slice::from_ref(&serie_a))))
+            .await?,
+    )?;
     let competition = Competition {
         name: labels
             .get(&serie_a)
@@ -565,4 +637,50 @@ pub async fn import_season(
         })
         .await?;
     Ok(imported)
+}
+
+#[derive(Deserialize)]
+struct Article {
+    subject: Term,
+    title: Term,
+}
+
+/// The title of the Italian Wikipedia article about each of `items` that has one.
+pub(crate) async fn itwiki_articles(
+    sparql: &Sparql,
+    items: &[Qid],
+) -> Result<BTreeMap<Qid, String>, Error> {
+    let query = ITWIKI_ARTICLES.replace("{{items}}", &values(items));
+    sparql
+        .select::<Article>(&query)
+        .await?
+        .into_iter()
+        .map(|article| Ok((Qid::from_uri(&article.subject.value)?, article.title.value)))
+        .collect()
+}
+
+/// The players `items` describe, under the same provenance rule as a season import, 50 items at a
+/// time. An item with no Italian, English or language-independent label is left out. Statements
+/// dropped because only providers support them are counted in `dropped`.
+pub(crate) async fn players(
+    sparql: &Sparql,
+    items: &[Qid],
+    dropped: &mut BTreeMap<Property, usize>,
+) -> Result<Vec<Player>, Error> {
+    let mut players = Vec::with_capacity(items.len());
+    for batch in items.chunks(50) {
+        let items = values(batch);
+        let mut rows = sparql.select(&LABELS.replace("{{items}}", &items)).await?;
+        let statements = [STATEMENTS_SELECT, PLAYERS, STATEMENTS_WHERE]
+            .concat()
+            .replace("{{items}}", &items);
+        rows.extend(sparql.select(&statements).await?);
+        let described = keep_open(group(rows)?, dropped);
+        players.extend(
+            described
+                .into_iter()
+                .filter_map(|(qid, item)| player(qid, &item)),
+        );
+    }
+    Ok(players)
 }

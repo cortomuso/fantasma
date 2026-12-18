@@ -82,12 +82,14 @@ fn source_name(source: Source) -> &'static str {
     match source {
         Source::Wikidata => "wikidata",
         Source::Openfootball => "openfootball",
+        Source::Itwiki => "itwiki",
     }
 }
 
 fn licence_name(licence: Licence) -> &'static str {
     match licence {
         Licence::Cc0 => "CC0-1.0",
+        Licence::CcBySa4 => "CC-BY-SA-4.0",
     }
 }
 

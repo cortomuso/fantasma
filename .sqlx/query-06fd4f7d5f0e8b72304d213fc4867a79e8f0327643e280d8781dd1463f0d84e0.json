@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO squad_members (season_id, club_id, player_id, role, shirt_number,\n                                      revision_id, joined_on, source, licence)\n           SELECT $1, input.club_id, players.id, input.role, input.shirt_number,\n                  input.revision_id, $2, $3, $4\n           FROM UNNEST($5::uuid[], $6::registry_source[], $7::text[], $8::player_position[],\n                       $9::int2[], $10::int8[])\n                AS input (club_id, source, source_id, role, shirt_number, revision_id)\n           LEFT JOIN players\n                  ON players.source = input.source AND players.source_id = input.source_id\n           ON CONFLICT (season_id, player_id, club_id) DO UPDATE\n           SET role = EXCLUDED.role, shirt_number = EXCLUDED.shirt_number,\n               revision_id = EXCLUDED.revision_id, left_on = NULL, source = EXCLUDED.source,\n               licence = EXCLUDED.licence, updated_at = now()\n           WHERE (squad_members.role, squad_members.shirt_number, squad_members.revision_id,\n                  squad_members.left_on, squad_members.source, squad_members.licence)\n                 IS DISTINCT FROM (EXCLUDED.role, EXCLUDED.shirt_number, EXCLUDED.revision_id,\n                                   NULL, EXCLUDED.source, EXCLUDED.licence)\n           RETURNING old.season_id IS NULL AS \"added!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "added!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0",
+                "CC-BY-SA-4.0"
+              ]
+            }
+          }
+        },
+        "UuidArray",
+        {
+          "Custom": {
+            "name": "registry_source[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "registry_source",
+                  "kind": {
+                    "Enum": [
+                      "wikidata",
+                      "openfootball",
+                      "itwiki"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "TextArray",
+        {
+          "Custom": {
+            "name": "player_position[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "player_position",
+                  "kind": {
+                    "Enum": [
+                      "goalkeeper",
+                      "defender",
+                      "midfielder",
+                      "forward"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Int2Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "06fd4f7d5f0e8b72304d213fc4867a79e8f0327643e280d8781dd1463f0d84e0"
+}

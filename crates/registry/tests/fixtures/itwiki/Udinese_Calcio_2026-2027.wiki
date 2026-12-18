@@ -1,0 +1,38 @@
+== Rosa<ref>{{cita web|url=https://www.udinese.it/Apps/WebObjects/Udinese.woa/wa/viewTeam?id=36009&lang=eng|lingua=it|titolo=Prima squadra Udinese Calcio 2026-2027|accesso=24 settembre 2026}}</ref> ==
+''Rosa e numerazione aggiornate al 5 settembre 2026.''
+{{Calciatore in rosa/inizio}}
+{{Calciatore in rosa|n=''2''|ruolo=D|nazione=GEO|nome=''[[Saba Goglichidze]]'' <ref name=cessest> Ceduto durante la sessione estiva di mercato, a stagione in corso </ref>}}
+{{Calciatore in rosa|n=4|ruolo=MF|nazione=SVN|nome=[[Sandi Lovrić]]}}
+{{Calciatore in rosa|n=5|ruolo=DF|nazione=AUT|nome=[[David Alaba]]<ref> Tesserato da svincolato il 24 settembre 2026</ref><ref>{{cita web|url=https://www.udinese.it/news/squadra/david-alaba-e-un-nuovo-giocatore-delludinese|titolo=David Alaba è un nuovo giocatore dell'Udinese|data=24 settembre 2026|accesso=25 settembre 2026}}</ref>}}{{Calciatore in rosa|n=6|ruolo=MF|nazione=ESP|nome=[[Oier Zarraga]]}}
+{{Calciatore in rosa|n=7 |ruolo=FW|nazione=SEN|nome=[[Idrissa Gueye (calciatore 2006)|Idrissa Gueye]]}}
+{{Calciatore in rosa|n=8|ruolo=MF|nazione=SWE|nome=[[Jesper Karlström]]|altro={{capitano}}}}
+{{Calciatore in rosa|n=9|ruolo=FW|nazione=ENG|nome=[[Keinan Davis]]}}
+{{Calciatore in rosa|n=10|ruolo=FW|nazione=ITA|nome=[[Nicolò Zaniolo]]}}
+{{Calciatore in rosa|n=11|ruolo=DF|nazione=CIV|nome=[[Hassane Kamara]]}}
+{{Calciatore in rosa|n=13|ruolo=DF|nazione=ITA|nome=[[Nicolò Bertola]]}}
+{{Calciatore in rosa|n=14|ruolo=DF|nazione=IRL|nome= [[James Abankwah]]}}
+{{Calciatore in rosa|n=15|ruolo=FW|nazione=CIV|nome=[[Vakoun Bayo]]}}
+{{Calciatore in rosa|n=16|ruolo=DF|nazione=ITA|nome= [[Matteo Palma]]}}
+{{Calciatore in rosa|n=''18''|ruolo=FW|nazione=POL|nome=''[[Adam Buksa]]''<ref>Ceduto durante la sessione estiva di mercato, a stagione in corso</ref>}}
+{{Calciatore in rosa|n=20|ruolo=DF|nazione=COL|nome=[[Juan David Arizala]]}}
+{{Calciatore in rosa|n=22|ruolo=DF|nazione=CRO|nome=''[[Branimir Mlačić]]'' <ref name=cessest/>}}
+{{Calciatore in rosa|n=23|ruolo=DF|nazione=KOS|nome=[[Mërgim Vojvoda]]}}
+{{Calciatore in rosa/medio}}
+{{Calciatore in rosa|n=24|ruolo=MF|nazione=POL|nome=[[Jakub Piotrowski]]}}
+{{Calciatore in rosa|n=27|ruolo=DF|nazione=BEL|nome=[[Christian Kabasele]]}}
+{{Calciatore in rosa|n=28|ruolo=DF|nazione=CIV|nome=[[Oumar Solet]]}}
+{{Calciatore in rosa|n=''29''|ruolo=MF|nazione=FRA|nome=''Abdoulaye Camara'' <ref name=cessest/>}}
+{{Calciatore in rosa|n=30|ruolo=DF|nazione=GEO|nome= [[Giorgi Chakvetadze]]}}
+{{Calciatore in rosa|n=32|ruolo=MF|nazione=NLD|nome=[[Jurgen Ekkelenkamp]]}}
+{{Calciatore in rosa|n=38|ruolo=MF|nazione=SCO|nome=[[Lennon Miller]]}}
+{{Calciatore in rosa|n=40|ruolo=GK|nazione=NGA|nome=[[Maduka Okoye]]}}
+{{Calciatore in rosa|n=41|ruolo=GK|nazione=POL|nome=[[Bartosz Mrozek]] <ref name=acqest> Acquistato durante la sessione estiva di mercato, a stagione in corso </ref>}}
+{{Calciatore in rosa|n=45|ruolo=FW|nazione=ITA|nome=Giulio Vinciati}}
+{{Calciatore in rosa|n=46|ruolo=MF|nazione=ESP|nome=[[Unai Gómez]]}}
+{{Calciatore in rosa|n=59|ruolo=DF|nazione=ITA|nome=[[Alessandro Zanoli]]}}
+{{Calciatore in rosa|n=77|ruolo=DF|nazione=CMR|nome= [[Enzo Ebosse]]}}
+{{Calciatore in rosa|n=79|ruolo=MF|nazione=SVN|nome=''[[David Pejičić]]'' <ref name=cessest/>}}
+{{Calciatore in rosa|n=91|ruolo=FW|nazione=SRB|nome=[[Lazar Jovanović (calciatore 2006)|Lazar Jovanović]] <ref name=acqest/>}}
+{{Calciatore in rosa|n=93|ruolo=GK|nazione=ITA|nome=[[Daniele Padelli]]}}
+{{Calciatore in rosa|n=99|ruolo=GK|nazione=ITA|nome=''Edoardo Piana'' <ref name=cessest/>}}
+{{Calciatore in rosa/fine}}
