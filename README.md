@@ -1,4 +1,6 @@
-<h1 align="center">👻 fantasma</h1>
+<p align="center"><img alt="Fantasma logo: a pink ghost holding a football" src="assets/logo.png" width="200"></p>
+
+<h1 align="center">fantasma</h1>
 
 <p align="center"><strong>The ghost backend for fantacalcio: one Rust binary, one Postgres, any app on top.</strong></p>
 
