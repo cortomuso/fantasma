@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use fantasma_store::{AddedSeason, Db, Joined, MyLeague, Role, TokenHash};
+use fantasma_store::{AddedSeason, Db, Invite, Joined, MyLeague, Role, TokenHash};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -69,7 +69,7 @@ async fn the_creator_owns_the_league(pool: PgPool) {
     );
     assert_eq!(
         db.my_leagues(mario, None, 10).await.expect("list"),
-        [created.clone()]
+        std::slice::from_ref(&created)
     );
     let members = db.members(created.id, None, 10).await.expect("members");
     assert_eq!(members.len(), 1);
@@ -95,11 +95,9 @@ async fn outsiders_do_not_see_a_league(pool: PgPool) {
     let luigi = account(&pool, "luigi@example.it").await;
     let created = league(&db, mario).await;
     assert_eq!(db.my_league(luigi, created.id).await.expect("read"), None);
-    assert!(
-        db.my_leagues(luigi, None, 10)
-            .await
-            .expect("list")
-            .is_empty()
+    assert_eq!(
+        db.my_leagues(luigi, None, 10).await.expect("list"),
+        Vec::<MyLeague>::new()
     );
 }
 
@@ -324,11 +322,9 @@ async fn an_invite_admits_until_its_uses_run_out(pool: PgPool) {
             .expect("accept"),
         Joined::Invalid
     );
-    assert!(
-        db.invites(owned.id, None, 10)
-            .await
-            .expect("list")
-            .is_empty()
+    assert_eq!(
+        db.invites(owned.id, None, 10).await.expect("list"),
+        Vec::<Invite>::new()
     );
 }
 
@@ -347,7 +343,7 @@ async fn expired_and_revoked_invites_admit_nobody(pool: PgPool) {
         .expect("revoked");
     assert_eq!(
         db.invites(owned.id, None, 10).await.expect("list"),
-        [revoked.clone()]
+        std::slice::from_ref(&revoked)
     );
     assert!(
         db.revoke_invite(owned.id, revoked.id)
@@ -364,11 +360,9 @@ async fn expired_and_revoked_invites_admit_nobody(pool: PgPool) {
             "{seed}"
         );
     }
-    assert!(
-        db.invites(owned.id, None, 10)
-            .await
-            .expect("list")
-            .is_empty()
+    assert_eq!(
+        db.invites(owned.id, None, 10).await.expect("list"),
+        Vec::<Invite>::new()
     );
 }
 

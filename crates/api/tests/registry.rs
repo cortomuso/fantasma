@@ -435,8 +435,8 @@ async fn browser_apps_on_any_origin_read_the_registry_and_nothing_else(pool: PgP
     for (method, uri, wanted) in [
         ("POST", "/v1/players", "POST"),
         ("OPTIONS", "/v1/players", "POST"),
-        ("GET", "/v1/leagues", "GET"),
-        ("OPTIONS", "/v1/leagues", "GET"),
+        ("GET", "/account", "GET"),
+        ("OPTIONS", "/account", "GET"),
         ("GET", "/v1/playersearch", "GET"),
     ] {
         let response = app

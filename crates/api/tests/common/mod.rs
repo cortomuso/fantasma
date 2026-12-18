@@ -403,6 +403,32 @@ pub async fn tokens(app: &App, client: &Client) -> serde_json::Value {
     json(response).await
 }
 
+/// An access token for `email` carrying `scope`, from the code flow with consent given.
+pub async fn access_token(app: &App, client: &Client, email: &str, scope: &str) -> String {
+    let cookie = app.signed_in(email).await;
+    let uri = format!(
+        "/oauth/authorize?response_type=code&client_id={}&redirect_uri={}&scope={}\
+         &state=xyz&code_challenge={CHALLENGE}&code_challenge_method=S256",
+        client.id,
+        url::form_urlencoded::byte_serialize(REDIRECT_URI.as_bytes()).collect::<String>(),
+        url::form_urlencoded::byte_serialize(scope.as_bytes()).collect::<String>(),
+    );
+    let response = authorize(app, &uri, &cookie).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let code = query(&location(&response), "code").expect("code");
+    let response = app
+        .send(form(
+            "/oauth/token",
+            &token_request(client, &code, VERIFIER),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await["access_token"]
+        .as_str()
+        .expect("access token")
+        .to_owned()
+}
+
 pub async fn assert_oauth_error(response: Response, status: StatusCode, error: &str) {
     assert_eq!(response.status(), status);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");

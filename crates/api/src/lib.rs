@@ -2,6 +2,7 @@ mod account;
 mod auth;
 mod grants;
 mod keys;
+mod leagues;
 mod limits;
 mod oidc;
 mod pages;
@@ -131,6 +132,15 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(registry::club))
         .routes(routes!(registry::players))
         .routes(routes!(registry::player))
+        .routes(routes!(leagues::create, leagues::list))
+        .routes(routes!(leagues::read, leagues::update, leagues::delete))
+        .routes(routes!(leagues::members))
+        .routes(routes!(leagues::change_role, leagues::remove_member))
+        .routes(routes!(leagues::transfer))
+        .routes(routes!(leagues::create_invite, leagues::invites))
+        .routes(routes!(leagues::revoke_invite))
+        .routes(routes!(leagues::accept))
+        .routes(routes!(leagues::add_season, leagues::seasons))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
@@ -194,12 +204,24 @@ fn registry_read(request: &axum::http::request::Parts) -> bool {
     })
 }
 
+/// Collections apps reach with a bearer token only, never a cookie, so any origin may call them.
+const BEARER_ONLY: &[&str] = &["/v1/leagues", "/v1/invites"];
+
+fn bearer_only(path: &str) -> bool {
+    BEARER_ONLY.iter().any(|collection| {
+        path.strip_prefix(collection)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 fn cors() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|_, request| {
-            CROSS_ORIGIN_PATHS.contains(&request.uri.path()) || registry_read(request)
+            CROSS_ORIGIN_PATHS.contains(&request.uri.path())
+                || registry_read(request)
+                || bearer_only(request.uri.path())
         }))
-        .allow_methods([Method::GET, Method::POST])
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([
             header::AUTHORIZATION,
             header::CONTENT_TYPE,

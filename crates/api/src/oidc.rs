@@ -497,8 +497,12 @@ fn challenge(error: Option<&'static str>) -> Response {
     (status, [(header::WWW_AUTHENTICATE, value)]).into_response()
 }
 
-/// Verifies a bearer access token issued here and not yet expired.
-pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClaims, Response> {
+/// Verifies a bearer access token issued here, not yet expired and carrying `scope`.
+pub fn access_claims(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+) -> Result<AccessClaims, Response> {
     let Some(token) = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -510,10 +514,26 @@ pub fn access_claims(state: &AppState, headers: &HeaderMap) -> Result<AccessClai
     };
     let claims =
         verify_access_token(state, token).ok_or_else(|| challenge(Some("invalid_token")))?;
-    if !claims.scope.split(' ').any(|scope| scope == "openid") {
+    if !claims.scope.split(' ').any(|granted| granted == scope) {
         return Err(challenge(Some("insufficient_scope")));
     }
     Ok(claims)
+}
+
+/// The account a bearer access token speaks for, when it carries `scope`. Each request counts
+/// against the token's client's rate limit.
+pub fn bearer_account(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+) -> Result<Uuid, Response> {
+    let claims = access_claims(state, headers, scope)?;
+    if let Ok(client_id) = Uuid::parse_str(&claims.client_id)
+        && let Err(retry) = state.limits.check_client(client_id)
+    {
+        return Err(retry.into_response());
+    }
+    Uuid::parse_str(&claims.sub).map_err(|_| challenge(Some("invalid_token")))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -537,7 +557,7 @@ pub struct UserInfo {
     )
 )]
 pub async fn userinfo(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let claims = match access_claims(&state, &headers) {
+    let claims = match access_claims(&state, &headers, "openid") {
         Ok(claims) => claims,
         Err(response) => return response,
     };
