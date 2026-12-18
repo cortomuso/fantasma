@@ -1,0 +1,31 @@
+== Rosa ==
+''Rosa e numerazione aggiornate al 1º settembre 2026''.<ref>{{cita web|url=https://www.inter.it/it/coversquadra|titolo=Prima Squadra|accesso=5 settembre 2026}}</ref>
+
+{{Calciatore in rosa/inizio}}
+{{Calciatore in rosa|n=1|nazione=ESP|ruolo=P|nome=[[Josep Martínez]]}}
+{{Calciatore in rosa|n=5|nazione=SRB|ruolo=C|nome=[[Aleksandar Stanković]]}}
+{{Calciatore in rosa|n=6|nazione=ENG|ruolo=D|nome=[[John Stones]]}}
+{{Calciatore in rosa|n=7|nazione=POL|ruolo=C|nome=[[Piotr Zieliński]]}}
+{{Calciatore in rosa|n=8|nazione=HRV|ruolo=C|nome=[[Petar Sučić]]}}
+{{Calciatore in rosa|n=9|nazione=FRA|ruolo=A|nome=[[Marcus Thuram]]}}
+{{Calciatore in rosa|n=10|nazione=ARG|ruolo=A|nome=[[Lautaro Martínez]]|altro=c}}
+{{Calciatore in rosa|n=11|nazione=BRA|ruolo=C|nome=[[Luis Henrique (calciatore 2001)|Luis Henrique]]}}
+{{Calciatore in rosa|n=12|nazione=ITA|ruolo=P|nome=[[Raffaele Di Gennaro]]}}
+{{Calciatore in rosa|n=14|nazione=CIV|ruolo=A|nome=[[Ange-Yoan Bonny]]}}
+{{Calciatore in rosa|n=17|nazione=FRA|ruolo=C|nome=[[Andy Diouf]]}}
+{{Calciatore in rosa|n=20|nazione=TUR|ruolo=C|nome=[[Hakan Çalhanoğlu]]}}
+{{Calciatore in rosa|n=21|nazione=ENG|ruolo=C|nome=[[Curtis Jones (calciatore)|Curtis Jones]]}}
+{{Calciatore in rosa/medio}}
+{{Calciatore in rosa|n=22|nazione=ARM|ruolo=C|nome=[[Henrix Mxit'aryan]]}}
+{{Calciatore in rosa|n=23|nazione=ITA|ruolo=C|nome=[[Nicolò Barella]]}}
+{{Calciatore in rosa|n=25|nazione=CHE|ruolo=D|nome=[[Manuel Akanji]]}}
+{{Calciatore in rosa|n=28|nazione=FRA|ruolo=D|nome=[[Benjamin Pavard]]}}
+{{Calciatore in rosa|n=30|nazione=BRA|ruolo=C|nome=[[Carlos Augusto]]}}
+{{Calciatore in rosa|n=31|nazione=DEU|ruolo=D|nome=[[Yann Aurel Bisseck]]}}
+{{Calciatore in rosa|n=32|nazione=ITA|ruolo=D|nome=[[Federico Dimarco]]}}
+{{Calciatore in rosa|n=49|nazione=ITA|ruolo=P|nome=[[Ivan Provedel]]}}
+{{Calciatore in rosa|n=53|nazione=ITA|ruolo=A|nome=Matteo Lavelli<ref>Aggregato dalla formazione Under-23.</ref>}}
+{{Calciatore in rosa|n=94|nazione=ITA|ruolo=A|nome=[[Pio Esposito]]}}
+{{Calciatore in rosa|n=95|nazione=ITA|ruolo=D|nome=[[Alessandro Bastoni]]}}
+{{Calciatore in rosa|n=99|nazione=ENG|ruolo=D|nome=[[Djed Spence]]}}
+{{Calciatore in rosa/fine}}

@@ -38,13 +38,16 @@ async fn registry_enums_round_trip_through_postgres(pool: PgPool) {
             .fetch_all(&pool)
             .await
             .expect("sources");
-    assert_eq!(sources, [Source::Wikidata, Source::Openfootball]);
+    assert_eq!(
+        sources,
+        [Source::Wikidata, Source::Openfootball, Source::Itwiki]
+    );
     let licences: Vec<Licence> =
         sqlx::query_scalar("SELECT unnest(enum_range(NULL::open_licence))")
             .fetch_all(&pool)
             .await
             .expect("licences");
-    assert_eq!(licences, [Licence::Cc0]);
+    assert_eq!(licences, [Licence::Cc0, Licence::CcBySa4]);
     let positions: Vec<Position> =
         sqlx::query_scalar("SELECT unnest(enum_range(NULL::player_position))")
             .fetch_all(&pool)
@@ -73,7 +76,7 @@ async fn registry_enums_round_trip_through_postgres(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .expect("insert");
-            assert_eq!(stored, (source, Licence::Cc0, *position));
+            assert_eq!(stored, (source, source.licence(), *position));
         }
     }
 }
@@ -94,8 +97,8 @@ async fn a_row_needs_a_registry_source_and_an_open_licence(pool: PgPool) {
         (None, Some("CC0-1.0"), NOT_NULL_VIOLATION),
         (Some("wikidata"), None, NOT_NULL_VIOLATION),
         (
-            Some("wikidata"),
-            Some("CC-BY-SA-4.0"),
+            Some("itwiki"),
+            Some("CC-BY-NC-SA-4.0"),
             INVALID_TEXT_REPRESENTATION,
         ),
         (
@@ -174,8 +177,9 @@ async fn a_squad_member_plays_for_a_club_entered_in_that_season(pool: PgPool) {
 
     let join = |club: Uuid| {
         sqlx::query(
-            "INSERT INTO squad_members (season_id, club_id, player_id, shirt_number, source, licence) \
-             VALUES ($1, $2, $3, 10, $4, $5)",
+            "INSERT INTO squad_members (season_id, club_id, player_id, role, shirt_number, \
+                                        revision_id, source, licence) \
+             VALUES ($1, $2, $3, 'forward', 10, 153816895, $4, $5)",
         )
         .bind(season)
         .bind(club)

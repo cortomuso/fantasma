@@ -1,0 +1,35 @@
+== Rosa ==
+Rosa e ruoli e numerazione aggiornati al 9 ottobre 2026.<ref>{{cita web|url=https://www.bolognafc.it/squadra/prima-squadra/|titolo=Prima Squadra|accesso=1º settembre 2026}}</ref>
+{{Calciatore in rosa/inizio}}
+{{Calciatore in rosa|n=1|nazione=POL|nome=[[Łukasz Skorupski]]|ruolo=P}}
+{{Calciatore in rosa|n=2|nazione=SWE|nome=[[Emil Holm]]|ruolo=D}}
+{{Calciatore in rosa|n=3|nazione=BEL|nome=[[Arthur Theate]] <ref name=acqest> Acquistato durante la sessione estiva di mercato, a stagione in corso </ref>|ruolo=D}}
+{{Calciatore in rosa|n=4|nazione=ITA|nome=[[Tommaso Pobega]]|ruolo=C}}
+{{Calciatore in rosa|n=5|nazione=NOR|nome=[[Eivind Helland]]|ruolo=D}}
+{{Calciatore in rosa|n=6|nazione=HRV|nome=[[Nikola Moro]]|ruolo=C}}
+{{Calciatore in rosa|n=7|nazione=ITA|nome=[[Riccardo Orsolini]]|ruolo=A|altro=v}}
+{{Calciatore in rosa|n=8|nazione=ARG|nome=[[Mikel Amondarain]]|ruolo=C}}
+{{Calciatore in rosa|n=9|nazione=UKR|nome=[[Artem Dovbyk]]|ruolo=A}}
+{{Calciatore in rosa|n=10|nazione=ITA|nome=[[Federico Bernardeschi]]|ruolo=A}}
+{{Calciatore in rosa|n=''11''|nazione=ENG|nome=''[[Jonathan Rowe]]'' <ref name=cessest> Ceduto durante la sessione estiva di mercato, a stagione in corso </ref>|ruolo=A}}
+{{Calciatore in rosa|n=11|nazione=BEL|nome=[[Samuel Mbangula]] <ref name=acqest/>|ruolo=A}}
+{{Calciatore in rosa|n=14|nazione=NOR|nome=[[Torbjørn Heggem]]|ruolo=D}}
+{{Calciatore in rosa|n=16|nazione=ITA|nome=[[Nicolò Casale]]|ruolo=D}}
+{{Calciatore in rosa|n=17|nazione=MAR|nome=[[Oussama El Azzouzi]]|ruolo=C}}
+{{Calciatore in rosa/medio}}
+{{Calciatore in rosa|n=18|nazione=VEN|nome=[[Marco Libra]]|ruolo=C}}
+{{Calciatore in rosa|n=19|nazione=SCO|nome=[[Lewis Ferguson]]|ruolo=C}}
+{{Calciatore in rosa|n=20|nazione=ITA|nome=[[Nadir Zortea]]|ruolo=D}}
+{{Calciatore in rosa|n=21|nazione=DNK|nome=[[Jens Odgaard]]|ruolo=A}}
+{{Calciatore in rosa|n=22|nazione=NLD|nome=[[Jay Enem]] <ref name=acqest/>|ruolo=A}}
+{{Calciatore in rosa|n=23|nazione=NER|nome=[[Rahim Alhassane]]|ruolo=D}}
+{{Calciatore in rosa|n=25|nazione=ITA|nome=[[Massimo Pessina]]|ruolo=P}}
+{{Calciatore in rosa|n=28|nazione=ITA|nome=[[Nicolò Cambiaghi]]|ruolo=A}}
+{{Calciatore in rosa|n=29|nazione=ITA|nome=[[Lorenzo De Silvestri]]|ruolo=D|altro=c}}
+{{Calciatore in rosa|n=33|nazione=ESP|nome=[[Juan Miranda]]|ruolo=D}}
+{{Calciatore in rosa|n=36|nazione=ITA|nome=[[Matteo Darmian]]<ref>Tesserato da svincolato l'8 ottobre 2026</ref>|ruolo=D}}
+{{Calciatore in rosa|n=41|nazione=CZE|nome=[[Martin Vitík]]|ruolo=D}}
+{{Calciatore in rosa|n=72|nazione=FIN|nome=Ukko Happonen|ruolo=P}}
+{{Calciatore in rosa|n=91|nazione=ITA|nome=[[Roberto Piccoli]]|ruolo=A}}
+{{Calciatore in rosa|n=  |nazione=SWE|nome=''[[Jesper Karlsson]]''<ref name=cessest> Ceduto durante la sessione estiva di mercato, a stagione in corso </ref>|ruolo=A}}
+{{Calciatore in rosa/fine}}
