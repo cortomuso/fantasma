@@ -275,6 +275,13 @@ async fn import_wikidata(db: &Db, season: SeasonName) -> anyhow::Result<()> {
         statements.dropped_by_provenance = ?imported.dropped,
         "imported Serie A from Wikidata"
     );
+    if !saved.season_clubs_kept.is_empty() {
+        tracing::warn!(
+            %season,
+            clubs = ?saved.season_clubs_kept,
+            "Wikidata no longer lists clubs that have squads this season; kept them in the season"
+        );
+    }
     Ok(())
 }
 

@@ -116,7 +116,7 @@ impl Written {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavedSeason {
     pub competition: Written,
     pub season: Written,
@@ -124,6 +124,9 @@ pub struct SavedSeason {
     pub season_clubs: Written,
     /// Clubs this source no longer lists for the season.
     pub season_clubs_removed: u64,
+    /// Clubs this source no longer lists that stay in the season, by `source_id`: memberships are
+    /// never deleted, and clubs do not leave a season in progress, so the list is likely wrong.
+    pub season_clubs_kept: Vec<String>,
     pub players: Written,
 }
 
@@ -186,7 +189,7 @@ impl Db {
             upsert_season(&mut tx, source, competition_id, &import.season).await?;
         let clubs = upsert_clubs(&mut tx, source, &import.clubs).await?;
         let club_ids: Vec<&str> = import.clubs.iter().map(|c| c.source_id.as_str()).collect();
-        let (season_clubs, season_clubs_removed) =
+        let (season_clubs, season_clubs_removed, season_clubs_kept) =
             replace_season_clubs(&mut tx, season_id, source, &club_ids).await?;
         let players = upsert_players(&mut tx, source, &import.players).await?;
         tx.commit().await?;
@@ -196,6 +199,7 @@ impl Db {
             clubs,
             season_clubs,
             season_clubs_removed,
+            season_clubs_kept,
             players,
         })
     }
@@ -672,21 +676,31 @@ async fn upsert_clubs(
     Ok(Written::of(changed, clubs.len()))
 }
 
-/// Makes `source`'s clubs for the season exactly `club_ids`, leaving other sources' rows alone.
-/// Returns the clubs written and the number removed.
+/// Makes `source`'s clubs for the season exactly `club_ids`, leaving other sources' rows alone, and
+/// keeping the clubs with squad memberships in the season. Returns the clubs written, the number
+/// removed and the `source_id`s of those kept.
 async fn replace_season_clubs(
     tx: &mut PgConnection,
     season_id: Uuid,
     source: Source,
     club_ids: &[&str],
-) -> Result<(Written, u64), Error> {
+) -> Result<(Written, u64, Vec<String>), Error> {
     let row = sqlx::query!(
         r#"WITH listed AS (
                SELECT id FROM clubs WHERE source = $2 AND source_id = ANY($3::text[])
            ),
+           unlisted AS (
+               SELECT club_id,
+                      EXISTS (SELECT 1 FROM squad_members m
+                              WHERE m.season_id = $1 AND m.club_id = season_clubs.club_id)
+                          AS has_squad
+               FROM season_clubs
+               WHERE season_id = $1 AND source = $2 AND club_id NOT IN (SELECT id FROM listed)
+           ),
            removed AS (
                DELETE FROM season_clubs
-               WHERE season_id = $1 AND source = $2 AND club_id NOT IN (SELECT id FROM listed)
+               WHERE season_id = $1
+                 AND club_id IN (SELECT club_id FROM unlisted WHERE NOT has_squad)
                RETURNING 1
            ),
            added AS (
@@ -696,7 +710,9 @@ async fn replace_season_clubs(
                RETURNING 1
            )
            SELECT (SELECT count(*) FROM added) AS "added!",
-                  (SELECT count(*) FROM removed) AS "removed!""#,
+                  (SELECT count(*) FROM removed) AS "removed!",
+                  ARRAY(SELECT clubs.source_id FROM unlisted JOIN clubs ON clubs.id = unlisted.club_id
+                        WHERE has_squad ORDER BY 1) AS "kept!""#,
         season_id,
         source as Source,
         club_ids as &[&str],
@@ -707,6 +723,7 @@ async fn replace_season_clubs(
     Ok((
         Written::of(row.added.unsigned_abs(), club_ids.len()),
         row.removed.unsigned_abs(),
+        row.kept,
     ))
 }
 
