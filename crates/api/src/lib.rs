@@ -10,6 +10,7 @@ mod passkeys;
 mod problem;
 mod registration;
 mod registry;
+mod rules;
 mod scopes;
 mod telemetry;
 mod tokens;
@@ -141,6 +142,9 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(leagues::revoke_invite))
         .routes(routes!(leagues::accept))
         .routes(routes!(leagues::add_season, leagues::seasons))
+        .routes(routes!(rules::publish, rules::versions))
+        .routes(routes!(rules::version))
+        .routes(routes!(rules::for_matchday))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))

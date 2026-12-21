@@ -11,6 +11,7 @@ publish.workspace = true
 axum = { workspace = true, features = ["form", "query"] }
 base64.workspace = true
 fantasma-auth.workspace = true
+fantasma-domain.workspace = true
 fantasma-store.workspace = true
 futures-util.workspace = true
 governor.workspace = true

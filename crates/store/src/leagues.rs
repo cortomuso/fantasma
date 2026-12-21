@@ -105,8 +105,8 @@ pub enum AddedSeason {
 /// A current membership, locked until its transaction ends so its role cannot change under a
 /// write that depends on it.
 #[derive(Debug, Clone, Copy)]
-struct Locked {
-    id: Uuid,
+pub(crate) struct Locked {
+    pub(crate) id: Uuid,
     account_id: Option<Uuid>,
     role: Role,
 }
@@ -114,7 +114,7 @@ struct Locked {
 /// Locks the caller's membership of the league and, when given, `member_id`'s, in id order so
 /// two writes locking the same pair cannot deadlock. Returns (caller, member); the caller is
 /// `None` when not a current member.
-async fn lock(
+pub(crate) async fn lock(
     connection: &mut PgConnection,
     league_id: Uuid,
     account_id: Uuid,
@@ -141,7 +141,10 @@ async fn lock(
 }
 
 /// The caller, when a current member whose role passes `allowed`.
-fn permitted(caller: Option<Locked>, allowed: fn(Role) -> bool) -> Result<Locked, Refusal> {
+pub(crate) fn permitted(
+    caller: Option<Locked>,
+    allowed: fn(Role) -> bool,
+) -> Result<Locked, Refusal> {
     let caller = caller.ok_or(Refusal::NotMember)?;
     if allowed(caller.role) {
         Ok(caller)

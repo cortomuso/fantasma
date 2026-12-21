@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(least(\n                   matchdays.starts_at,\n                   (SELECT min(kicks_off_at) FROM fixtures\n                    WHERE fixtures.season_id = matchdays.season_id\n                      AND fixtures.matchday = matchdays.number)\n               ) <= now(), false) AS \"started!\"\n               FROM matchdays WHERE season_id = $1 AND number = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "425c764a3ef2c191997b861d7aaad6a82eb4a0c3ab03306f085665c9ee645a58"
+}

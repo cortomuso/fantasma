@@ -67,6 +67,14 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Formulas compile when rules are saved and evaluate in microseconds, so their parser is built
+# for size: it costs 1.4 MB of the image otherwise.
+[profile.release.package.cel]
+opt-level = "z"
+
+[profile.release.package.antlr4rust]
+opt-level = "z"
+
 [profile.bench]
 strip = false
 debug = "line-tables-only"

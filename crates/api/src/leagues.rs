@@ -18,8 +18,8 @@ use crate::oidc::bearer_account;
 use crate::{AppState, Problem};
 
 const PAGE: i64 = 50;
-const READ: &str = "leagues:read";
-const WRITE: &str = "leagues:write";
+pub(crate) const READ: &str = "leagues:read";
+pub(crate) const WRITE: &str = "leagues:write";
 const MAX_NAME: usize = 80;
 const MAX_DISPLAY_NAME: usize = 40;
 const DEFAULT_INVITE_HOURS: u16 = 24 * 7;
@@ -245,23 +245,23 @@ pub struct NewLeagueSeason {
     season_id: Uuid,
 }
 
-fn problem(status: StatusCode, detail: &str) -> Response {
+pub(crate) fn problem(status: StatusCode, detail: &str) -> Response {
     Problem::new(status).with_detail(detail).into_response()
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     Problem::new(StatusCode::NOT_FOUND).into_response()
 }
 
-fn database(error: &fantasma_store::Error) -> Response {
+pub(crate) fn database(error: &fantasma_store::Error) -> Response {
     unavailable(error).into_response()
 }
 
-fn private(status: StatusCode, body: impl Serialize) -> Response {
+pub(crate) fn private(status: StatusCode, body: impl Serialize) -> Response {
     (status, [(header::CACHE_CONTROL, NO_STORE)], Json(body)).into_response()
 }
 
-fn body<T>(request: Result<Json<T>, JsonRejection>) -> Result<T, Response> {
+pub(crate) fn body<T>(request: Result<Json<T>, JsonRejection>) -> Result<T, Response> {
     request
         .map(|Json(body)| body)
         .map_err(|rejection| problem(StatusCode::BAD_REQUEST, &rejection.body_text()))
@@ -293,12 +293,12 @@ fn bounded<'a>(text: &'a str, field: &str, max: usize) -> Result<&'a str, Respon
 }
 
 /// An id from the path; one that does not parse names nothing.
-fn id(raw: &str) -> Result<Uuid, Response> {
+pub(crate) fn id(raw: &str) -> Result<Uuid, Response> {
     Uuid::parse_str(raw).map_err(|_| not_found())
 }
 
 /// The caller's membership of the league. Outsiders get 404, so league ids reveal nothing.
-async fn membership(
+pub(crate) async fn membership(
     state: &AppState,
     account_id: Uuid,
     league_id: &str,
@@ -313,7 +313,7 @@ async fn membership(
 
 /// A refused write as a response. Outsiders get 404 like a missing target, so league ids reveal
 /// nothing; `owner` explains a write that would change the owner.
-fn refused(refusal: Refusal, owner: &str) -> Response {
+pub(crate) fn refused(refusal: Refusal, owner: &str) -> Response {
     match refusal {
         Refusal::NotMember | Refusal::NotFound => not_found(),
         Refusal::NotAllowed => problem(

@@ -1166,6 +1166,7 @@ dependencies = [
  "base64 0.23.1",
  "codspeed-divan-compat",
  "fantasma-auth",
+ "fantasma-domain",
  "fantasma-store",
  "futures-util",
  "governor",
@@ -1245,6 +1246,7 @@ dependencies = [
 name = "fantasma-store"
 version = "0.0.0"
 dependencies = [
+ "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "time",

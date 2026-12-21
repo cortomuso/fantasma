@@ -1,0 +1,269 @@
+mod common;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use axum::response::Response;
+use common::{App, access_token, assert_problem, claims, json};
+use fantasma_store::{AddedSeason, Joined, LeagueSeason, MyLeague};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const READ_WRITE: &str = "leagues:read leagues:write";
+
+fn classic() -> Value {
+    json!({
+        "schema_version": 1,
+        "roster": {
+            "budget": 500,
+            "size": 25,
+            "roles": {"goalkeeper": [3, 3], "defender": [8, 8], "midfielder": [8, 8], "forward": [6, 6]}
+        },
+        "lineup": {
+            "formations": ["3-4-3", "3-5-2", "4-3-3", "4-4-2", "4-5-1", "5-3-2", "5-4-1"],
+            "bench": 7
+        },
+        "substitutions": {"strategy": "bench_order", "max": 3, "same_role": true},
+        "fantavoto": "vote + goals * 300 + assists * 100 - yellow_cards * 50 - red_cards * 100",
+        "team_score": "players.map(p, p.fantavoto).sum() + (home ? 100 : 0)",
+        "match_result": "{'home': goals(home_total, 6600, 600), 'away': goals(away_total, 6600, 600)}",
+        "points": {"win": 3, "draw": 1, "loss": 0}
+    })
+}
+
+struct Setup {
+    app: App,
+    owner: String,
+    member: String,
+    outsider: String,
+    rules: String,
+}
+
+/// Mario's league plays a season whose matchday 1 has started and 2 has not; Luigi is a plain
+/// member and Peach an outsider.
+async fn setup(pool: PgPool) -> Setup {
+    sqlx::raw_sql(
+        "INSERT INTO competitions (name, source, source_id, licence)
+         VALUES ('Serie A', 'wikidata', 'Q15804', 'CC0-1.0');
+         INSERT INTO seasons (competition_id, name, starts_on, ends_on, source, source_id, licence)
+         SELECT id, '2026-27', '2026-08-23', '2027-05-30', 'wikidata', 'Q1', 'CC0-1.0'
+         FROM competitions;
+         INSERT INTO matchdays (season_id, number, starts_at, source, licence)
+         SELECT id, n, starts_at, 'openfootball', 'CC0-1.0'
+         FROM seasons, (VALUES (1, now() - interval '30 days'), (2, now() + interval '1 day'))
+                       AS m (n, starts_at);",
+    )
+    .execute(&pool)
+    .await
+    .expect("season");
+    let season_id: Uuid = sqlx::query_scalar("SELECT id FROM seasons")
+        .fetch_one(&pool)
+        .await
+        .expect("season id");
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let owner = access_token(&app, &client, "mario@example.it", READ_WRITE).await;
+    let member = access_token(&app, &client, "luigi@example.it", READ_WRITE).await;
+    let outsider = access_token(&app, &client, "peach@example.it", READ_WRITE).await;
+    let sub =
+        |token: &str| Uuid::parse_str(claims(token)["sub"].as_str().expect("sub")).expect("uuid");
+    let league: MyLeague = app
+        .db
+        .create_league(sub(&owner), "Fantacalcio del bar", "Mario")
+        .await
+        .expect("league")
+        .expect("account");
+    app.db
+        .create_invite(
+            sub(&owner),
+            league.id,
+            &[1; 32],
+            std::time::Duration::from_hours(1),
+            None,
+        )
+        .await
+        .expect("invite")
+        .expect("allowed");
+    let Joined::Joined(_) = app
+        .db
+        .accept_invite(&[1; 32], sub(&member), "Luigi")
+        .await
+        .expect("join")
+    else {
+        panic!("not joined");
+    };
+    let Ok(AddedSeason::Added(season)): Result<AddedSeason, _> = app
+        .db
+        .add_season(sub(&owner), league.id, season_id)
+        .await
+        .expect("season")
+    else {
+        panic!("season not added");
+    };
+    let LeagueSeason { id, .. } = season;
+    Setup {
+        app,
+        owner,
+        member,
+        outsider,
+        rules: format!("/v1/leagues/{}/seasons/{id}/rules", league.id),
+    }
+}
+
+impl Setup {
+    async fn call(&self, method: Method, uri: &str, token: &str, body: Option<Value>) -> Response {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        let request = match body {
+            Some(body) => request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        };
+        self.app.send(request.expect("request")).await
+    }
+
+    async fn publish(&self, token: &str, matchday: Value, rules: Value) -> Response {
+        self.call(
+            Method::POST,
+            &self.rules,
+            token,
+            Some(json!({"effective_from_matchday": matchday, "rules": rules})),
+        )
+        .await
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_owner_publishes_versions_members_read(pool: PgPool) {
+    let s = setup(pool).await;
+    let response = s.publish(&s.owner, json!(2), classic()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let published = json(response).await;
+    assert_eq!(published["version"], 1);
+    assert_eq!(published["effective_from_matchday"], 2);
+    assert_eq!(published["rules"], classic());
+
+    let page = json(s.call(Method::GET, &s.rules, &s.member, None).await).await;
+    assert_eq!(page["versions"], json!([published]));
+
+    let uri = format!("{}/1", s.rules);
+    let response = s.call(Method::GET, &uri, &s.member, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, max-age=86400"
+    );
+    let etag = response.headers()[header::ETAG].clone();
+    assert_eq!(json(response).await, published);
+    let revalidated = s
+        .app
+        .send(
+            Request::get(&uri)
+                .header(header::AUTHORIZATION, format!("Bearer {}", s.member))
+                .header(header::IF_NONE_MATCH, etag)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+
+    let in_effect = s
+        .call(
+            Method::GET,
+            &format!("{}/matchdays/5", s.rules),
+            &s.member,
+            None,
+        )
+        .await;
+    assert_eq!(json(in_effect).await, published);
+    for missing in ["matchdays/1", "matchdays/x", "2", "x"] {
+        assert_problem(
+            s.call(
+                Method::GET,
+                &format!("{}/{missing}", s.rules),
+                &s.member,
+                None,
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn invalid_rules_are_refused_with_the_reason(pool: PgPool) {
+    let s = setup(pool).await;
+    let mut unknown_variable = classic();
+    unknown_variable["team_score"] = json!("players.size() + vote");
+    let refused = assert_problem(
+        s.publish(&s.owner, json!(2), unknown_variable).await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        refused["detail"],
+        "team_score: uses `vote`, which this formula cannot see"
+    );
+
+    let mut unknown_field = classic();
+    unknown_field["salary_cap"] = json!(1);
+    let mut bad_formation = classic();
+    bad_formation["lineup"]["formations"] = json!(["4-4-3"]);
+    for (matchday, rules) in [
+        (json!(2), unknown_field),
+        (json!(2), bad_formation),
+        (json!(0), classic()),
+        (json!(9), classic()),
+    ] {
+        assert_problem(
+            s.publish(&s.owner, matchday.clone(), rules).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let started = assert_problem(
+        s.publish(&s.owner, json!(1), classic()).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        started["detail"],
+        "the matchday has started; its rules are settled"
+    );
+    let page = json(s.call(Method::GET, &s.rules, &s.owner, None).await).await;
+    assert_eq!(page["versions"], json!([]));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn only_the_league_runs_its_rules(pool: PgPool) {
+    let s = setup(pool).await;
+    assert_problem(
+        s.publish(&s.member, json!(2), classic()).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_problem(
+        s.publish(&s.outsider, json!(2), classic()).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(
+        s.publish(&s.owner, json!(2), classic()).await.status(),
+        StatusCode::CREATED
+    );
+    for uri in [
+        s.rules.clone(),
+        format!("{}/1", s.rules),
+        format!("{}/matchdays/2", s.rules),
+    ] {
+        assert_problem(
+            s.call(Method::GET, &uri, &s.outsider, None).await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+}
