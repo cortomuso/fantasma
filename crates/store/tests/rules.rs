@@ -113,6 +113,10 @@ fn published(outcome: Result<Published, Refusal>) -> i32 {
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn versions_apply_from_their_matchday_on(pool: PgPool) {
     let f = fixture(&pool).await;
+    sqlx::query("DELETE FROM fixtures")
+        .execute(&pool)
+        .await
+        .expect("no early kick-off");
     let first = f.publish(f.mario, 2).await.expect("allowed");
     let Published::Published(first) = first else {
         panic!("not published");
@@ -173,7 +177,6 @@ async fn rules_never_change_a_started_matchday(pool: PgPool) {
         "a fixture kicked off before the matchday's own date"
     );
     assert_eq!(f.publish(f.mario, 39).await, Ok(Published::NoSuchMatchday));
-    assert_eq!(published(f.publish(f.mario, 3).await), 1);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -225,4 +228,18 @@ async fn only_the_owner_and_admins_publish(pool: PgPool) {
             .expect("read"),
         Some(f.season.clone())
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_version_never_reaches_a_later_matchday_that_started(pool: PgPool) {
+    let f = fixture(&pool).await;
+    // Matchday 3 is undated (a postponed round), and matchday 4 has kicked off: rules from 3 on
+    // would reach 4 too.
+    assert_eq!(f.publish(f.mario, 3).await, Ok(Published::Started));
+    assert_eq!(f.publish(f.mario, 2).await, Ok(Published::Started));
+    sqlx::query("DELETE FROM fixtures")
+        .execute(&pool)
+        .await
+        .expect("reschedule");
+    assert_eq!(published(f.publish(f.mario, 3).await), 1);
 }

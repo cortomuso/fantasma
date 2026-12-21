@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# 17 MiB since #29: the CEL formula engine and its ANTLR parser add 1.4 MB (16,179,200 bytes
+# measured 2026-12-21, with both built for size).
 IMAGE_BUDGET_BYTES="${IMAGE_BUDGET_BYTES:-17825792}"
 P99_BUDGET_MS="${P99_BUDGET_MS:-25}"
 MIN_RPS="${MIN_RPS:-3000}"

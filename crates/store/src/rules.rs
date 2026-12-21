@@ -23,7 +23,7 @@ pub enum Published {
     Published(RulesVersion),
     /// The registry season has no such matchday.
     NoSuchMatchday,
-    /// The matchday's first match has kicked off, so its rules are settled.
+    /// The matchday, or a later one the rules would reach, has kicked off: its rules are settled.
     Started,
 }
 
@@ -45,8 +45,8 @@ impl Db {
     }
 
     /// Publishes the next version of a league season's rules, applying from
-    /// `effective_from_matchday` on. Owner and admins; refused for a matchday that has started,
-    /// which is the earlier of its own start and its first kick-off.
+    /// `effective_from_matchday` on. Owner and admins; refused when that matchday or any later
+    /// one has started, which is the earlier of its own start and its first kick-off.
     pub async fn publish_rules(
         &self,
         account_id: Uuid,
@@ -73,22 +73,26 @@ impl Db {
         else {
             return Ok(Err(Refusal::NotFound));
         };
-        let Some(started) = sqlx::query_scalar!(
-            r#"SELECT coalesce(least(
-                   matchdays.starts_at,
-                   (SELECT min(kicks_off_at) FROM fixtures
-                    WHERE fixtures.season_id = matchdays.season_id
-                      AND fixtures.matchday = matchdays.number)
-               ) <= now(), false) AS "started!"
-               FROM matchdays WHERE season_id = $1 AND number = $2"#,
+        // A version governs its matchday and every later one until a newer version, so none of
+        // them may have started: rounds get postponed, so a later one can start first.
+        let matchdays = sqlx::query!(
+            r#"SELECT coalesce(bool_or(number = $2), false) AS "exists!",
+                      coalesce(bool_or(least(
+                          starts_at,
+                          (SELECT min(kicks_off_at) FROM fixtures
+                           WHERE fixtures.season_id = matchdays.season_id
+                             AND fixtures.matchday = matchdays.number)
+                      ) <= now()), false) AS "started!"
+               FROM matchdays WHERE season_id = $1 AND number >= $2"#,
             season_id,
             effective_from_matchday,
         )
-        .fetch_optional(&mut *tx)
-        .await?
-        else {
+        .fetch_one(&mut *tx)
+        .await?;
+        if !matchdays.exists {
             return Ok(Ok(Published::NoSuchMatchday));
-        };
+        }
+        let started = matchdays.started;
         if started {
             return Ok(Ok(Published::Started));
         }
