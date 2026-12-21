@@ -7,6 +7,7 @@ mod oidc;
 mod passkeys;
 mod refresh;
 mod registry;
+mod rules;
 
 use std::time::Duration;
 
@@ -29,6 +30,8 @@ pub use registry::{
     Position, SavedCalendar, SavedSeason, SavedSquads, Season, SeasonImport, Source, Squad,
     SquadImport, Stored, Written,
 };
+
+pub use rules::{Published, RulesVersion};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 

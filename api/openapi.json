@@ -2719,6 +2719,340 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/rules": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The league season's rules versions, oldest first.",
+        "operationId": "versions",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a version",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league or league season, or the caller is not in it",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Publishes a new version of the league season's rules. Owner and admins. The document is\nchecked whole: its shape, its numbers and its formulas.",
+        "operationId": "publish",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publication"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The rules or the matchday are invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league or league season, or the caller is not in it",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The matchday has started",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/rules/matchdays/{matchday}": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The rules a matchday is played under: the newest version that applies from it or earlier.\nClients read the fantavoto formula here. It can change until the matchday starts.",
+        "operationId": "for_matchday",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version in effect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No rules apply to the matchday yet, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/rules/{version}": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "One version of the rules. Versions never change, so this carries a strong `ETag`.",
+        "operationId": "version",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such version, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/players": {
       "get": {
         "tags": [
@@ -3567,6 +3901,33 @@
           }
         }
       },
+      "Lineup": {
+        "type": "object",
+        "required": [
+          "formations",
+          "bench"
+        ],
+        "properties": {
+          "bench": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Players on the bench, in the order they come on.",
+            "minimum": 0
+          },
+          "formations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed formations, defenders-midfielders-forwards, such as `3-4-3`.",
+            "example": [
+              "3-4-3",
+              "4-4-2"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MagicLink": {
         "type": "object",
         "required": [
@@ -3968,6 +4329,33 @@
           }
         }
       },
+      "Points": {
+        "type": "object",
+        "description": "League table points for a head-to-head result. Whole points: scores are in hundredths,\ntable points are not.",
+        "required": [
+          "win",
+          "draw",
+          "loss"
+        ],
+        "properties": {
+          "draw": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "loss": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "win": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "Position": {
         "type": "string",
         "enum": [
@@ -4004,6 +4392,70 @@
             "type": "string"
           }
         }
+      },
+      "Publication": {
+        "type": "object",
+        "required": [
+          "effective_from_matchday",
+          "rules"
+        ],
+        "properties": {
+          "effective_from_matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The first matchday the rules apply to; it must not have started.",
+            "minimum": 1
+          },
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Quotas": {
+        "type": "object",
+        "description": "How many players of each role a roster holds, as `[min, max]`.",
+        "required": [
+          "goalkeeper",
+          "defender",
+          "midfielder",
+          "forward"
+        ],
+        "properties": {
+          "defender": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "forward": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "goalkeeper": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "midfielder": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "RefreshExport": {
         "type": "object",
@@ -4231,6 +4683,134 @@
           }
         }
       },
+      "Roster": {
+        "type": "object",
+        "required": [
+          "budget",
+          "size",
+          "roles"
+        ],
+        "properties": {
+          "budget": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Credits each team has at the auction.",
+            "minimum": 0
+          },
+          "roles": {
+            "$ref": "#/components/schemas/Quotas"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Players in a full roster.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "Rules": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "roster",
+          "lineup",
+          "substitutions",
+          "fantavoto",
+          "team_score",
+          "match_result",
+          "points"
+        ],
+        "properties": {
+          "fantavoto": {
+            "type": "string",
+            "description": "CEL over one player's match: `vote`, `goals`, `assists`, `penalties_scored`,\n`penalties_missed`, `penalties_saved`, `own_goals`, `yellow_cards`, `red_cards`,\n`goals_conceded`, `clean_sheet`, `role`. Returns hundredths. Clients evaluate it with\ntheir own data; Fantasma never does."
+          },
+          "lineup": {
+            "$ref": "#/components/schemas/Lineup"
+          },
+          "match_result": {
+            "type": "string",
+            "description": "CEL over `home_total` and `away_total`. Returns `{'home': goals, 'away': goals}`."
+          },
+          "points": {
+            "$ref": "#/components/schemas/Points"
+          },
+          "roster": {
+            "$ref": "#/components/schemas/Roster"
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Always 1 for now.",
+            "minimum": 0
+          },
+          "substitutions": {
+            "$ref": "#/components/schemas/Substitutions"
+          },
+          "team_score": {
+            "type": "string",
+            "description": "CEL over `players` (the eleven who count, each `{role, vote, fantavoto}`) and `home`.\nReturns the team's total in hundredths."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RulesPage": {
+        "type": "object",
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Pass as `after` for the next page; absent on the last one."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RulesView"
+            }
+          }
+        }
+      },
+      "RulesView": {
+        "type": "object",
+        "description": "One version of a league season's rules.",
+        "required": [
+          "version",
+          "effective_from_matchday",
+          "created_by",
+          "created_at",
+          "rules"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The member who published them."
+          },
+          "effective_from_matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The first matchday these rules apply to; they apply until a later version takes over."
+          },
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "SeasonView": {
         "type": "object",
         "required": [
@@ -4349,6 +4929,36 @@
             "description": "Where the browser goes next."
           }
         }
+      },
+      "Substitutions": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Bench players come on in their bench order, up to `max`; with `same_role`, only for a\nstarter of their own role.",
+            "required": [
+              "max",
+              "same_role",
+              "strategy"
+            ],
+            "properties": {
+              "max": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "same_role": {
+                "type": "boolean"
+              },
+              "strategy": {
+                "type": "string",
+                "enum": [
+                  "bench_order"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "How the bench covers starters who did not play."
       },
       "TokenQuery": {
         "type": "object",

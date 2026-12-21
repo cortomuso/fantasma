@@ -1,0 +1,87 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_rules (league_season_id, version, effective_from_matchday,\n                                         schema_version, document, created_by)\n               SELECT $1, coalesce(max(version), 0) + 1, $2, $3, $4::text::jsonb, $5\n               FROM league_rules WHERE league_season_id = $1\n               RETURNING version, effective_from_matchday, schema_version,\n                         document::text AS \"document!\", created_by, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "league_rules",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "effective_from_matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_rules",
+            "name": "effective_from_matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "schema_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_rules",
+            "name": "schema_version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "document!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_rules",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "league_rules",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Int2",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "fad6b467e6e67d12631624cea810b735eb2d3b9d99b82f28c7f2ec808cd5aef3"
+}
