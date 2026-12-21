@@ -5,6 +5,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 const RULES: &str = r#"{"schema_version": 1, "points": {"win": 3}}"#;
+/// `RULES` as Postgres gives jsonb back: keys sorted by length, then bytes.
+const RULES_STORED: &str = r#"{"points": {"win": 3}, "schema_version": 1}"#;
 
 async fn account(pool: &PgPool, email: &str) -> Uuid {
     sqlx::query_scalar("INSERT INTO accounts (email) VALUES ($1) RETURNING id")
@@ -65,7 +67,7 @@ async fn fixture(pool: &PgPool) -> Fixture {
         .expect("account");
     let season_id = season(pool).await;
     let Ok(AddedSeason::Added(season)) = db
-        .add_season(mario, league.id, season_id)
+        .add_season(mario, league.id, season_id, 1, RULES)
         .await
         .expect("add season")
     else {
@@ -121,22 +123,22 @@ async fn versions_apply_from_their_matchday_on(pool: PgPool) {
     let Published::Published(first) = first else {
         panic!("not published");
     };
-    assert_eq!(first.version, 1);
+    assert_eq!(first.version, 2);
     assert_eq!(first.effective_from_matchday, 2);
     assert_eq!(first.created_by, f.league.member_id);
     let document: serde_json::Value = serde_json::from_str(&first.document).expect("json");
     assert_eq!(document["points"]["win"], 3);
 
-    assert_eq!(published(f.publish(f.mario, 3).await), 2);
-    assert_eq!(f.version_for(1).await, None);
-    assert_eq!(f.version_for(2).await, Some(1));
-    assert_eq!(f.version_for(3).await, Some(2));
-    assert_eq!(f.version_for(38).await, Some(2));
+    assert_eq!(published(f.publish(f.mario, 3).await), 3);
+    assert_eq!(f.version_for(1).await, Some(1));
+    assert_eq!(f.version_for(2).await, Some(2));
+    assert_eq!(f.version_for(3).await, Some(3));
+    assert_eq!(f.version_for(38).await, Some(3));
 
     // A newer version for an earlier matchday takes over from there, for later matchdays too.
-    assert_eq!(published(f.publish(f.mario, 2).await), 3);
-    assert_eq!(f.version_for(2).await, Some(3));
-    assert_eq!(f.version_for(3).await, Some(3));
+    assert_eq!(published(f.publish(f.mario, 2).await), 4);
+    assert_eq!(f.version_for(2).await, Some(4));
+    assert_eq!(f.version_for(3).await, Some(4));
 
     let versions =
         f.db.rules_versions(f.season.id, None, 2)
@@ -150,15 +152,15 @@ async fn versions_apply_from_their_matchday_on(pool: PgPool) {
         [1, 2]
     );
     let rest =
-        f.db.rules_versions(f.season.id, Some(2), 2)
+        f.db.rules_versions(f.season.id, Some(2), 3)
             .await
             .expect("rest");
     assert_eq!(
         rest.iter().map(|rules| rules.version).collect::<Vec<_>>(),
-        [3]
+        [3, 4]
     );
     assert_eq!(
-        f.db.rules_version(f.season.id, 1).await.expect("read"),
+        f.db.rules_version(f.season.id, 2).await.expect("read"),
         Some(first)
     );
     assert_eq!(
@@ -241,5 +243,23 @@ async fn a_version_never_reaches_a_later_matchday_that_started(pool: PgPool) {
         .execute(&pool)
         .await
         .expect("reschedule");
-    assert_eq!(published(f.publish(f.mario, 3).await), 1);
+    assert_eq!(published(f.publish(f.mario, 3).await), 2);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_league_season_starts_with_its_rules_from_the_first_matchday(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let first =
+        f.db.rules_for_matchday(f.season.id, 1)
+            .await
+            .expect("rules")
+            .expect("initial rules");
+    assert_eq!(first.version, 1);
+    assert_eq!(
+        first.effective_from_matchday, 1,
+        "even though matchday 1 has started"
+    );
+    assert_eq!(first.created_by, f.league.member_id);
+    assert_eq!(first.document, RULES_STORED);
+    assert_eq!(f.version_for(38).await, Some(1));
 }

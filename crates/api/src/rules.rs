@@ -3,7 +3,9 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
-use fantasma_domain::Rules;
+use std::sync::LazyLock;
+
+use fantasma_domain::{Rules, TEMPLATES as TEMPLATES_LIST};
 use fantasma_store::{LeagueSeason, Published, Refusal, RulesVersion};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -17,6 +19,51 @@ use crate::oidc::bearer_account;
 use crate::{AppState, Problem, cached, etag};
 
 const PAGE: i64 = 50;
+/// Templates change only with the binary.
+const TEMPLATES_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
+
+/// A rules document ready to store.
+pub struct Document {
+    pub schema_version: i16,
+    pub document: String,
+}
+
+/// The rules a league season starts with.
+pub static DEFAULT: LazyLock<Document> = LazyLock::new(|| {
+    let rules = fantasma_domain::default_rules();
+    Document {
+        schema_version: i16::try_from(rules.schema_version).unwrap_or(i16::MAX),
+        document: serde_json::to_string(&rules).expect("rules serialize"),
+    }
+});
+
+static TEMPLATES: LazyLock<(Bytes, HeaderValue)> = LazyLock::new(|| {
+    let templates: Vec<TemplateView> = TEMPLATES_LIST
+        .iter()
+        .map(|template| TemplateView {
+            name: template.name,
+            rules: (template.rules)(),
+        })
+        .collect();
+    let body =
+        Bytes::from(serde_json::to_vec(&TemplatesView { templates }).expect("templates serialize"));
+    let etag = etag(&body);
+    (body, etag)
+});
+
+/// A rules document a league can start from.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TemplateView {
+    #[schema(example = "classic")]
+    name: &'static str,
+    rules: Rules,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TemplatesView {
+    /// The default, which new league seasons start with, comes first.
+    templates: Vec<TemplateView>,
+}
 /// A version never changes, but it is league data: only the member's own caches may keep it.
 const VERSION_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("private, max-age=86400");
 
@@ -297,4 +344,19 @@ pub async fn for_matchday(
         .map_err(|error| database(&error))?
         .ok_or_else(not_found)?;
     Ok(private(StatusCode::OK, RulesView::new(&version)?))
+}
+
+/// The rules templates leagues can start from. Public: they hold no league data.
+#[utoipa::path(
+    get,
+    path = "/v1/rules/templates",
+    tag = "leagues",
+    responses(
+        (status = 200, description = "Every template, the default first", body = TemplatesView),
+        (status = 304, description = "The cached copy is current")
+    )
+)]
+pub async fn templates(headers: HeaderMap) -> Response {
+    let (body, etag) = &*TEMPLATES;
+    cached(&headers, body.clone(), etag, TEMPLATES_CACHE_CONTROL)
 }

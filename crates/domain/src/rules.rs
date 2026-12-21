@@ -26,8 +26,9 @@ pub struct Rules {
     pub substitutions: Substitutions,
     /// CEL over one player's match: `vote`, `goals`, `assists`, `penalties_scored`,
     /// `penalties_missed`, `penalties_saved`, `own_goals`, `yellow_cards`, `red_cards`,
-    /// `goals_conceded`, `clean_sheet`, `role`. Returns hundredths. Clients evaluate it with
-    /// their own data; Fantasma never does.
+    /// `goals_conceded`, `clean_sheet`, `role`. `goals` counts every goal, penalties included;
+    /// `penalties_scored` counts the ones from the spot. Returns hundredths. Clients evaluate it
+    /// with their own data; Fantasma never does.
     pub fantavoto: String,
     /// CEL over `players` (the eleven who count, each `{role, vote, fantavoto}`) and `home`.
     /// Returns the team's total in hundredths.

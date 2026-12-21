@@ -2632,7 +2632,7 @@
         "tags": [
           "leagues"
         ],
-        "summary": "Enters the league in a registry season. Owner and admins.",
+        "summary": "Enters the league in a registry season. Owner and admins. The season starts with the default\ntemplate, Classic, as version 1 of its rules, from the first matchday.",
         "operationId": "add_season",
         "parameters": [
           {
@@ -3191,6 +3191,30 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/rules/templates": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The rules templates leagues can start from. Public: they hold no league data.",
+        "operationId": "templates",
+        "responses": {
+          "200": {
+            "description": "Every template, the default first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplatesView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
           }
         }
       }
@@ -4724,7 +4748,7 @@
         "properties": {
           "fantavoto": {
             "type": "string",
-            "description": "CEL over one player's match: `vote`, `goals`, `assists`, `penalties_scored`,\n`penalties_missed`, `penalties_saved`, `own_goals`, `yellow_cards`, `red_cards`,\n`goals_conceded`, `clean_sheet`, `role`. Returns hundredths. Clients evaluate it with\ntheir own data; Fantasma never does."
+            "description": "CEL over one player's match: `vote`, `goals`, `assists`, `penalties_scored`,\n`penalties_missed`, `penalties_saved`, `own_goals`, `yellow_cards`, `red_cards`,\n`goals_conceded`, `clean_sheet`, `role`. `goals` counts every goal, penalties included;\n`penalties_scored` counts the ones from the spot. Returns hundredths. Clients evaluate it\nwith their own data; Fantasma never does."
           },
           "lineup": {
             "$ref": "#/components/schemas/Lineup"
@@ -4959,6 +4983,38 @@
           }
         ],
         "description": "How the bench covers starters who did not play."
+      },
+      "TemplateView": {
+        "type": "object",
+        "description": "A rules document a league can start from.",
+        "required": [
+          "name",
+          "rules"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "classic"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
+          }
+        }
+      },
+      "TemplatesView": {
+        "type": "object",
+        "required": [
+          "templates"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateView"
+            },
+            "description": "The default, which new league seasons start with, comes first."
+          }
+        }
       },
       "TokenQuery": {
         "type": "object",
