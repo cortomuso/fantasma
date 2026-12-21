@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_rules (league_season_id, version, effective_from_matchday,\n                                           schema_version, document, created_by)\n                 VALUES ($1, 1, 1, $2, $3::text::jsonb, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "246bd056bba2220d335a77053f3f2c3ccef7dbbb3f0ac65ce5a14becead16327"
+}

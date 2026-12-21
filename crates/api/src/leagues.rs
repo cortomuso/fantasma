@@ -823,7 +823,8 @@ pub async fn accept(
     }
 }
 
-/// Enters the league in a registry season. Owner and admins.
+/// Enters the league in a registry season. Owner and admins. The season starts with the default
+/// template, Classic, as version 1 of its rules, from the first matchday.
 #[utoipa::path(
     post,
     path = "/v1/leagues/{league_id}/seasons",
@@ -851,7 +852,13 @@ pub async fn add_season(
     let request = body(request)?;
     match state
         .db
-        .add_season(account_id, league_id, request.season_id)
+        .add_season(
+            account_id,
+            league_id,
+            request.season_id,
+            crate::rules::DEFAULT.schema_version,
+            &crate::rules::DEFAULT.document,
+        )
         .await
         .map_err(|error| database(&error))?
         .map_err(|refusal| refused(refusal, ""))?

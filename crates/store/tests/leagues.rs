@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 /// A well-formed id that names nothing.
 const MISSING: Uuid = Uuid::from_u128(0x01a2_76f3_0000_7000_8000_0000_0000_0000);
+const RULES: &str = r#"{"schema_version": 1}"#;
 const WEEK: Duration = Duration::from_hours(24 * 7);
 
 async fn account(pool: &PgPool, email: &str) -> Uuid {
@@ -294,7 +295,7 @@ async fn deleting_a_league_takes_everything_in_it(pool: PgPool) {
     let owned = league(&db, mario).await;
     let joined = join(&db, mario, &owned, luigi, 1).await;
     invite(&db, mario, owned.id, 2, WEEK, None).await;
-    db.add_season(mario, owned.id, season(&pool).await)
+    db.add_season(mario, owned.id, season(&pool).await, 1, RULES)
         .await
         .expect("season")
         .expect("allowed");
@@ -487,7 +488,7 @@ async fn a_league_plays_each_registry_season_once(pool: PgPool) {
     let owned = league(&db, mario).await;
     let season_id = season(&pool).await;
     let Ok(AddedSeason::Added(added)) = db
-        .add_season(mario, owned.id, season_id)
+        .add_season(mario, owned.id, season_id, 1, RULES)
         .await
         .expect("add")
     else {
@@ -495,13 +496,13 @@ async fn a_league_plays_each_registry_season_once(pool: PgPool) {
     };
     assert_eq!(added.season_id, season_id);
     assert_eq!(
-        db.add_season(mario, owned.id, season_id)
+        db.add_season(mario, owned.id, season_id, 1, RULES)
             .await
             .expect("again"),
         Ok(AddedSeason::AlreadyAdded)
     );
     assert_eq!(
-        db.add_season(mario, owned.id, MISSING)
+        db.add_season(mario, owned.id, MISSING, 1, RULES)
             .await
             .expect("unknown"),
         Ok(AddedSeason::NoSuchSeason)

@@ -584,18 +584,22 @@ impl Db {
         Ok(Joined::Joined(league))
     }
 
-    /// Enters the league in a registry season. Owner and admins.
+    /// Enters the league in a registry season, with `rules` as its first rules version. Owner and
+    /// admins.
     pub async fn add_season(
         &self,
         account_id: Uuid,
         league_id: Uuid,
         season_id: Uuid,
+        rules_schema_version: i16,
+        rules: &str,
     ) -> Result<Result<AddedSeason, Refusal>, Error> {
         let mut tx = self.write().begin().await?;
         let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
-        if let Err(refusal) = permitted(caller, Role::runs_the_league) {
-            return Ok(Err(refusal));
-        }
+        let caller = match permitted(caller, Role::runs_the_league) {
+            Ok(caller) => caller,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let added = sqlx::query_as!(
             LeagueSeason,
             "INSERT INTO league_seasons (league_id, season_id)
@@ -608,6 +612,19 @@ impl Db {
         .fetch_optional(&mut *tx)
         .await?;
         let added = if let Some(added) = added {
+            // Nothing can have been scored for the league before it joined the season, so its
+            // first rules apply from the first matchday, started or not.
+            sqlx::query!(
+                "INSERT INTO league_rules (league_season_id, version, effective_from_matchday,
+                                           schema_version, document, created_by)
+                 VALUES ($1, 1, 1, $2, $3::text::jsonb, $4)",
+                added.id,
+                rules_schema_version,
+                rules,
+                caller.id,
+            )
+            .execute(&mut *tx)
+            .await?;
             AddedSeason::Added(added)
         } else {
             let exists = sqlx::query_scalar!(

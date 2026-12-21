@@ -94,7 +94,7 @@ async fn setup(pool: PgPool) -> Setup {
     };
     let Ok(AddedSeason::Added(season)): Result<AddedSeason, _> = app
         .db
-        .add_season(sub(&owner), league.id, season_id)
+        .add_season(sub(&owner), league.id, season_id, 1, &classic().to_string())
         .await
         .expect("season")
     else {
@@ -142,14 +142,15 @@ async fn the_owner_publishes_versions_members_read(pool: PgPool) {
     let response = s.publish(&s.owner, json!(2), classic()).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let published = json(response).await;
-    assert_eq!(published["version"], 1);
+    assert_eq!(published["version"], 2, "after the initial version");
     assert_eq!(published["effective_from_matchday"], 2);
     assert_eq!(published["rules"], classic());
 
     let page = json(s.call(Method::GET, &s.rules, &s.member, None).await).await;
-    assert_eq!(page["versions"], json!([published]));
+    assert_eq!(page["versions"][0]["version"], 1);
+    assert_eq!(page["versions"][1], published);
 
-    let uri = format!("{}/1", s.rules);
+    let uri = format!("{}/2", s.rules);
     let response = s.call(Method::GET, &uri, &s.member, None).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -179,7 +180,16 @@ async fn the_owner_publishes_versions_members_read(pool: PgPool) {
         )
         .await;
     assert_eq!(json(in_effect).await, published);
-    for missing in ["matchdays/1", "matchdays/x", "2", "x"] {
+    let initial = s
+        .call(
+            Method::GET,
+            &format!("{}/matchdays/1", s.rules),
+            &s.member,
+            None,
+        )
+        .await;
+    assert_eq!(json(initial).await["version"], 1);
+    for missing in ["matchdays/0", "matchdays/x", "3", "x"] {
         assert_problem(
             s.call(
                 Method::GET,
@@ -235,7 +245,11 @@ async fn invalid_rules_are_refused_with_the_reason(pool: PgPool) {
         "the matchday has started; its rules are settled"
     );
     let page = json(s.call(Method::GET, &s.rules, &s.owner, None).await).await;
-    assert_eq!(page["versions"], json!([]));
+    assert_eq!(
+        page["versions"].as_array().expect("versions").len(),
+        1,
+        "only the initial version"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -266,4 +280,86 @@ async fn only_the_league_runs_its_rules(pool: PgPool) {
         )
         .await;
     }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn templates_are_public_and_new_seasons_start_with_classic(pool: PgPool) {
+    let s = setup(pool).await;
+    let response = s
+        .app
+        .send(
+            Request::get("/v1/rules/templates")
+                .header(header::ORIGIN, "https://app.example")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://app.example"
+    );
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "public, max-age=300"
+    );
+    let etag = response.headers()[header::ETAG].clone();
+    let templates = json(response).await;
+    assert_eq!(templates["templates"][0]["name"], "classic");
+    let classic = templates["templates"][0]["rules"].clone();
+    assert_eq!(classic["roster"]["size"], 25);
+    assert_eq!(classic["lineup"]["bench"], 7);
+    let revalidated = s
+        .app
+        .send(
+            Request::get("/v1/rules/templates")
+                .header(header::IF_NONE_MATCH, etag)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+
+    // A league that enters a season through the API plays it under Classic from matchday 1.
+    let league = json(
+        s.call(
+            Method::POST,
+            "/v1/leagues",
+            &s.member,
+            Some(json!({"name": "Lega di Luigi", "display_name": "Luigi"})),
+        )
+        .await,
+    )
+    .await;
+    let season_id: Uuid = sqlx::query_scalar("SELECT id FROM seasons")
+        .fetch_one(s.app.db.write())
+        .await
+        .expect("season");
+    let seasons = format!("/v1/leagues/{}/seasons", league["id"].as_str().expect("id"));
+    let added = json(
+        s.call(
+            Method::POST,
+            &seasons,
+            &s.member,
+            Some(json!({"season_id": season_id})),
+        )
+        .await,
+    )
+    .await;
+    let first = json(
+        s.call(
+            Method::GET,
+            &format!(
+                "{seasons}/{}/rules/matchdays/1",
+                added["id"].as_str().expect("league season")
+            ),
+            &s.member,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(first["version"], 1);
+    assert_eq!(first["effective_from_matchday"], 1);
+    assert_eq!(first["rules"], classic);
 }

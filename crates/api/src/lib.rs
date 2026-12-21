@@ -145,6 +145,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(rules::publish, rules::versions))
         .routes(routes!(rules::version))
         .routes(routes!(rules::for_matchday))
+        .routes(routes!(rules::templates))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
@@ -188,9 +189,14 @@ const CROSS_ORIGIN_PATHS: &[&str] = &[
     "/oauth/userinfo",
 ];
 
-/// The registry's collections, whose reads are public and use no cookies. Only those reads, and
-/// the preflights for them, are open to every origin: other `/v1/` routes stay same-origin.
-const REGISTRY_READS: &[&str] = &["/v1/seasons", "/v1/clubs", "/v1/players"];
+/// Collections whose reads are public and use no cookies: the registry and the rules templates.
+/// Only those reads, and the preflights for them, are open to every origin this way.
+const REGISTRY_READS: &[&str] = &[
+    "/v1/seasons",
+    "/v1/clubs",
+    "/v1/players",
+    "/v1/rules/templates",
+];
 
 fn registry_read(request: &axum::http::request::Parts) -> bool {
     let path = request.uri.path();
