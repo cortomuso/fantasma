@@ -33,7 +33,7 @@ pub static DEFAULT: LazyLock<Document> = LazyLock::new(|| {
     let rules = fantasma_domain::default_rules();
     Document {
         schema_version: i16::try_from(rules.schema_version).unwrap_or(i16::MAX),
-        document: serde_json::to_string(&rules).unwrap_or_default(),
+        document: serde_json::to_string(&rules).expect("rules serialize"),
     }
 });
 
@@ -45,7 +45,8 @@ static TEMPLATES: LazyLock<(Bytes, HeaderValue)> = LazyLock::new(|| {
             rules: (template.rules)(),
         })
         .collect();
-    let body = Bytes::from(serde_json::to_vec(&TemplatesView { templates }).unwrap_or_default());
+    let body =
+        Bytes::from(serde_json::to_vec(&TemplatesView { templates }).expect("templates serialize"));
     let etag = etag(&body);
     (body, etag)
 });
