@@ -3053,6 +3053,262 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/teams": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The league season's teams, ordered by id.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of teams",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a team id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league or league season, or the caller is not in it",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Creates a team for the league season. Members create their own; the owner and admins create\none for any member. Each member has at most one team per league season.",
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or a plain member named someone else",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league, league season or member, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The member already has a team for the league season",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "A team with its roster, its credits left, its players of each role and whether the roster is\ncomplete, all under the league season's newest rules.",
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamRosterView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such team, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/players": {
       "get": {
         "tags": [
@@ -3413,7 +3669,8 @@
           "passkeys",
           "grants",
           "refresh_tokens",
-          "memberships"
+          "memberships",
+          "teams"
         ],
         "properties": {
           "account": {
@@ -3460,6 +3717,13 @@
               "$ref": "#/components/schemas/SessionExport"
             },
             "description": "Browsers signed in now."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamExport"
+            },
+            "description": "Every team the account has played, oldest first."
           },
           "version": {
             "type": "integer",
@@ -4211,6 +4475,26 @@
           }
         }
       },
+      "NewTeam": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "member_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The member who plays it, the caller when absent. Only the owner and admins name someone\nelse."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 40 characters."
+          }
+        }
+      },
       "OAuthError": {
         "type": "object",
         "description": "RFC 6749 §5.2 error responses.",
@@ -4707,6 +4991,38 @@
           }
         }
       },
+      "RoleCounts": {
+        "type": "object",
+        "description": "Players of each role.",
+        "required": [
+          "goalkeeper",
+          "defender",
+          "midfielder",
+          "forward"
+        ],
+        "properties": {
+          "defender": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "forward": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "goalkeeper": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "midfielder": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "Roster": {
         "type": "object",
         "required": [
@@ -4732,6 +5048,35 @@
           }
         },
         "additionalProperties": false
+      },
+      "RosterEntryView": {
+        "type": "object",
+        "description": "A player a team holds.",
+        "required": [
+          "player_id",
+          "role",
+          "price",
+          "acquired_at"
+        ],
+        "properties": {
+          "acquired_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "player_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "role": {
+            "$ref": "#/components/schemas/Position",
+            "description": "The player's registry role for the season when they joined."
+          }
+        }
       },
       "Rules": {
         "type": "object",
@@ -4983,6 +5328,130 @@
           }
         ],
         "description": "How the bench covers starters who did not play."
+      },
+      "TeamExport": {
+        "type": "object",
+        "required": [
+          "team_id",
+          "league_id",
+          "league_season_id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "TeamRosterView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TeamView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "roster",
+              "rules_version",
+              "credits",
+              "roles",
+              "complete"
+            ],
+            "properties": {
+              "complete": {
+                "type": "boolean",
+                "description": "Whether the roster is full with every role within its quota."
+              },
+              "credits": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Credits left: the budget less what the roster cost. Negative when a newer version's budget\nis below that."
+              },
+              "roles": {
+                "$ref": "#/components/schemas/RoleCounts",
+                "description": "Players held of each role."
+              },
+              "roster": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RosterEntryView"
+                },
+                "description": "In the order they joined."
+              },
+              "rules_version": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The rules version the figures below follow: the league season's newest."
+              }
+            }
+          }
+        ],
+        "description": "A team with the players it holds, measured against the league season's newest rules."
+      },
+      "TeamView": {
+        "type": "object",
+        "required": [
+          "id",
+          "member_id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The member who plays it."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamsPage": {
+        "type": "object",
+        "required": [
+          "teams"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamView"
+            }
+          }
+        }
       },
       "TemplateView": {
         "type": "object",

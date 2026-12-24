@@ -8,6 +8,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use utoipa::ToSchema;
 
+use crate::Role;
 use crate::formula::{Formula, FormulaError, Hook};
 
 /// The document version this build reads and writes.
@@ -82,6 +83,16 @@ impl From<Quota> for [u8; 2] {
 }
 
 impl Quotas {
+    #[must_use]
+    pub fn of(self, role: Role) -> Quota {
+        match role {
+            Role::Goalkeeper => self.goalkeeper,
+            Role::Defender => self.defender,
+            Role::Midfielder => self.midfielder,
+            Role::Forward => self.forward,
+        }
+    }
+
     fn all(self) -> [Quota; 4] {
         [
             self.goalkeeper,

@@ -322,6 +322,20 @@ pub struct MembershipExport {
     left_at: Option<OffsetDateTime>,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TeamExport {
+    #[schema(value_type = String, format = "uuid")]
+    team_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    league_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    league_season_id: Uuid,
+    name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    created_at: OffsetDateTime,
+}
+
 /// Everything Fantasma keeps about the account. Secrets are never stored, so none appear.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AccountExport {
@@ -342,6 +356,8 @@ pub struct AccountExport {
     refresh_tokens: Vec<RefreshExport>,
     /// Every league the account has been in, past memberships too, oldest first.
     memberships: Vec<MembershipExport>,
+    /// Every team the account has played, oldest first.
+    teams: Vec<TeamExport>,
 }
 
 impl From<AccountData> for AccountExport {
@@ -383,6 +399,17 @@ impl From<AccountData> for AccountExport {
                     role: membership.role.into(),
                     joined_at: membership.joined_at,
                     left_at: membership.left_at,
+                })
+                .collect(),
+            teams: data
+                .teams
+                .into_iter()
+                .map(|team| TeamExport {
+                    team_id: team.team_id,
+                    league_id: team.league_id,
+                    league_season_id: team.league_season_id,
+                    name: team.name,
+                    created_at: team.created_at,
                 })
                 .collect(),
         }

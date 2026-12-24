@@ -8,6 +8,7 @@ mod passkeys;
 mod refresh;
 mod registry;
 mod rules;
+mod teams;
 
 use std::time::Duration;
 
@@ -17,7 +18,9 @@ use uuid::Uuid;
 
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
-pub use export::{AccountData, DELETED_MEMBER, MembershipRecord, RefreshRecord, SessionRecord};
+pub use export::{
+    AccountData, DELETED_MEMBER, MembershipRecord, RefreshRecord, SessionRecord, TeamRecord,
+};
 pub use grants::Grant;
 pub use leagues::{
     AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Refusal, Role,
@@ -32,6 +35,7 @@ pub use registry::{
 };
 
 pub use rules::{Published, RulesVersion};
+pub use teams::{CreatedTeam, RosterEntry, Team};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 

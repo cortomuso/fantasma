@@ -139,6 +139,8 @@ async fn versions_apply_from_their_matchday_on(pool: PgPool) {
     assert_eq!(published(f.publish(f.mario, 2).await), 4);
     assert_eq!(f.version_for(2).await, Some(4));
     assert_eq!(f.version_for(3).await, Some(4));
+    let newest = f.db.newest_rules(f.season.id).await.expect("newest");
+    assert_eq!(newest.map(|rules| rules.version), Some(4));
 
     let versions =
         f.db.rules_versions(f.season.id, None, 2)

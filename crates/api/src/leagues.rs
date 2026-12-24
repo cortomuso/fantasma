@@ -17,7 +17,7 @@ use crate::auth::{NO_STORE, unavailable};
 use crate::oidc::bearer_account;
 use crate::{AppState, Problem};
 
-const PAGE: i64 = 50;
+pub(crate) const PAGE: i64 = 50;
 pub(crate) const READ: &str = "leagues:read";
 pub(crate) const WRITE: &str = "leagues:write";
 const MAX_NAME: usize = 80;
@@ -267,21 +267,23 @@ pub(crate) fn body<T>(request: Result<Json<T>, JsonRejection>) -> Result<T, Resp
         .map_err(|rejection| problem(StatusCode::BAD_REQUEST, &rejection.body_text()))
 }
 
-fn page_after(query: Result<Query<PageQuery>, QueryRejection>) -> Result<Option<Uuid>, Response> {
+pub(crate) fn page_after(
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Option<Uuid>, Response> {
     query
         .map(|Query(query)| query.after)
         .map_err(|rejection| problem(StatusCode::BAD_REQUEST, &rejection.body_text()))
 }
 
 /// The id after which the next page starts, when this page is full.
-fn next<T>(items: &[T], id: impl Fn(&T) -> Uuid) -> Option<Uuid> {
+pub(crate) fn next<T>(items: &[T], id: impl Fn(&T) -> Uuid) -> Option<Uuid> {
     (items.len() == usize::try_from(PAGE).unwrap_or(usize::MAX))
         .then(|| items.last().map(id))
         .flatten()
 }
 
 /// `text` trimmed, when it has 1 to `max` characters.
-fn bounded<'a>(text: &'a str, field: &str, max: usize) -> Result<&'a str, Response> {
+pub(crate) fn bounded<'a>(text: &'a str, field: &str, max: usize) -> Result<&'a str, Response> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > max {
         return Err(problem(

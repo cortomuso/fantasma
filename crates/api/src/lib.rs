@@ -12,6 +12,7 @@ mod registration;
 mod registry;
 mod rules;
 mod scopes;
+mod teams;
 mod telemetry;
 mod tokens;
 
@@ -146,6 +147,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(rules::version))
         .routes(routes!(rules::for_matchday))
         .routes(routes!(rules::templates))
+        .routes(routes!(teams::create, teams::list))
+        .routes(routes!(teams::read))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))

@@ -1,0 +1,223 @@
+//! A team's roster against its league season's rules: whether it may take one more player, and
+//! how far it is from full.
+
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use crate::Role;
+use crate::rules::Roster;
+
+/// The least a player costs, and so what a team keeps back for each place still empty.
+pub const MIN_PRICE: u32 = 1;
+
+/// Players of each role.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ToSchema)]
+pub struct RoleCounts {
+    pub goalkeeper: u8,
+    pub defender: u8,
+    pub midfielder: u8,
+    pub forward: u8,
+}
+
+impl RoleCounts {
+    #[must_use]
+    pub fn of(self, role: Role) -> u8 {
+        match role {
+            Role::Goalkeeper => self.goalkeeper,
+            Role::Defender => self.defender,
+            Role::Midfielder => self.midfielder,
+            Role::Forward => self.forward,
+        }
+    }
+
+    fn of_mut(&mut self, role: Role) -> &mut u8 {
+        match role {
+            Role::Goalkeeper => &mut self.goalkeeper,
+            Role::Defender => &mut self.defender,
+            Role::Midfielder => &mut self.midfielder,
+            Role::Forward => &mut self.forward,
+        }
+    }
+
+    #[must_use]
+    pub fn total(self) -> u16 {
+        Role::ALL
+            .into_iter()
+            .map(|role| u16::from(self.of(role)))
+            .sum()
+    }
+}
+
+/// The players a team holds now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held {
+    /// Credits paid for them.
+    pub spent: u32,
+    pub roles: RoleCounts,
+}
+
+/// Collects players given as `(role, price)`.
+impl FromIterator<(Role, u32)> for Held {
+    fn from_iter<I: IntoIterator<Item = (Role, u32)>>(players: I) -> Self {
+        let mut held = Self::default();
+        for (role, price) in players {
+            held.spent = held.spent.saturating_add(price);
+            let count = held.roles.of_mut(role);
+            *count = count.saturating_add(1);
+        }
+        held
+    }
+}
+
+impl Held {
+    /// Credits left: the budget less what the players cost. Negative when newer rules cut the
+    /// budget below that.
+    #[must_use]
+    pub fn credits(&self, roster: &Roster) -> i64 {
+        i64::from(roster.budget) - i64::from(self.spent)
+    }
+
+    /// Whether the roster is full with every role within its quota.
+    #[must_use]
+    pub fn complete(&self, roster: &Roster) -> bool {
+        self.roles.total() == u16::from(roster.size)
+            && Role::ALL.into_iter().all(|role| {
+                let quota = roster.roles.of(role);
+                (quota.min..=quota.max).contains(&self.roles.of(role))
+            })
+    }
+}
+
+/// Why a team may not take a player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// The price is below [`MIN_PRICE`].
+    BelowMinimum,
+    /// The roster holds its size.
+    RosterFull,
+    /// The roster holds its quota's max of the player's role.
+    RoleFull,
+    /// Paying the price would leave less than [`MIN_PRICE`] for each place still empty.
+    Unaffordable,
+}
+
+/// Whether a team holding `held` may take a player of `role` for `price`. Role minimums are left
+/// to [`Held::complete`]: a purchase never has to fill them.
+pub fn admit(roster: &Roster, held: &Held, role: Role, price: u32) -> Result<(), Refused> {
+    if price < MIN_PRICE {
+        return Err(Refused::BelowMinimum);
+    }
+    let players = held.roles.total();
+    if players >= u16::from(roster.size) {
+        return Err(Refused::RosterFull);
+    }
+    if held.roles.of(role) >= roster.roles.of(role).max {
+        return Err(Refused::RoleFull);
+    }
+    let empty_after = i64::from(roster.size) - i64::from(players) - 1;
+    if held.credits(roster) - i64::from(price) < empty_after * i64::from(MIN_PRICE) {
+        return Err(Refused::Unaffordable);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Quota, classic};
+    use Refused::{BelowMinimum, RoleFull, RosterFull, Unaffordable};
+    use Role::{Defender, Forward, Goalkeeper, Midfielder};
+
+    fn held(spent: u32, [goalkeeper, defender, midfielder, forward]: [u8; 4]) -> Held {
+        Held {
+            spent,
+            roles: RoleCounts {
+                goalkeeper,
+                defender,
+                midfielder,
+                forward,
+            },
+        }
+    }
+
+    #[test]
+    fn classic_admits_players_within_credits_and_quotas() {
+        let roster = classic().roster;
+        for (held, role, price, expected) in [
+            (held(0, [0; 4]), Goalkeeper, 1, Ok(())),
+            (held(0, [0; 4]), Forward, 0, Err(BelowMinimum)),
+            // 500 credits for 25 places: the first player may cost all but one for each other.
+            (held(0, [0; 4]), Forward, 476, Ok(())),
+            (held(0, [0; 4]), Forward, 477, Err(Unaffordable)),
+            (held(3, [3, 0, 0, 0]), Goalkeeper, 1, Err(RoleFull)),
+            (held(3, [3, 0, 0, 0]), Defender, 1, Ok(())),
+            (held(499, [3, 8, 8, 5]), Forward, 1, Ok(())),
+            (held(499, [3, 8, 8, 5]), Forward, 2, Err(Unaffordable)),
+            (held(500, [3, 8, 8, 5]), Forward, 1, Err(Unaffordable)),
+            (held(500, [3, 8, 8, 6]), Forward, 1, Err(RosterFull)),
+            (held(600, [1, 0, 0, 0]), Defender, 1, Err(Unaffordable)),
+        ] {
+            assert_eq!(
+                admit(&roster, &held, role, price),
+                expected,
+                "{held:?} {role:?} for {price}"
+            );
+        }
+    }
+
+    #[test]
+    fn ranged_quotas_fill_to_the_size_and_minimums_wait_for_complete() {
+        let mut roster = classic().roster;
+        roster.roles.defender = Quota { min: 7, max: 10 };
+        roster.roles.midfielder = Quota { min: 7, max: 10 };
+        roster.roles.forward = Quota { min: 5, max: 7 };
+        assert_eq!(
+            admit(&roster, &held(25, [3, 9, 8, 5]), Forward, 1),
+            Err(RosterFull),
+            "every role has room, the roster does not"
+        );
+        assert_eq!(
+            admit(&roster, &held(9, [0, 9, 0, 0]), Defender, 1),
+            Ok(()),
+            "a tenth defender before any goalkeeper"
+        );
+        assert!(held(25, [3, 9, 8, 5]).complete(&roster));
+        assert!(
+            !held(25, [3, 10, 10, 2]).complete(&roster),
+            "forwards below their minimum"
+        );
+    }
+
+    #[test]
+    fn a_classic_roster_is_complete_at_its_quotas() {
+        let roster = classic().roster;
+        assert!(held(500, [3, 8, 8, 6]).complete(&roster));
+        for counts in [[0; 4], [3, 8, 8, 5], [3, 8, 8, 7], [2, 8, 8, 7]] {
+            assert!(!held(500, counts).complete(&roster), "{counts:?}");
+        }
+    }
+
+    #[test]
+    fn credits_are_the_budget_less_the_prices_held() {
+        let roster = classic().roster;
+        let held: Held = [(Goalkeeper, 1), (Forward, 120), (Forward, 79)]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            held.roles,
+            RoleCounts {
+                goalkeeper: 1,
+                forward: 2,
+                ..RoleCounts::default()
+            }
+        );
+        assert_eq!(held.roles.total(), 3);
+        assert_eq!(held.credits(&roster), 300);
+        let overspent: Held = [(Midfielder, 600)].into_iter().collect();
+        assert_eq!(
+            overspent.credits(&roster),
+            -100,
+            "a newer budget below what was spent"
+        );
+    }
+}

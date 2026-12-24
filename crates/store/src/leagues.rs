@@ -108,7 +108,7 @@ pub enum AddedSeason {
 pub(crate) struct Locked {
     pub(crate) id: Uuid,
     account_id: Option<Uuid>,
-    role: Role,
+    pub(crate) role: Role,
 }
 
 /// Locks the caller's membership of the league and, when given, `member_id`'s, in id order so

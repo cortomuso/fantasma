@@ -8,7 +8,7 @@ use common::{
     form, json, location, query, text, token_request,
 };
 use fantasma_api::{RECENT_SIGN_IN, SESSION_COOKIE};
-use fantasma_store::Client;
+use fantasma_store::{AddedSeason, Client, CreatedTeam};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -102,9 +102,10 @@ async fn exports_everything_but_secrets(pool: PgPool) {
     let cookie = app.signed_in("mario@example.it").await;
     let tokens = connect(&app, &client, &cookie).await;
     let account_id = json(app.account(Some(&cookie)).await).await["id"].clone();
+    let mario = uuid::Uuid::parse_str(account_id.as_str().expect("id")).expect("uuid");
     app.db
         .add_passkey(
-            uuid::Uuid::parse_str(account_id.as_str().expect("id")).expect("uuid"),
+            mario,
             b"phone",
             "Phone",
             r#"{"cred": {"secret-ish": true}}"#,
@@ -113,14 +114,38 @@ async fn exports_everything_but_secrets(pool: PgPool) {
         .expect("passkey");
     let league = app
         .db
-        .create_league(
-            uuid::Uuid::parse_str(account_id.as_str().expect("id")).expect("uuid"),
-            "Fantacalcio del bar",
-            "Mario",
-        )
+        .create_league(mario, "Fantacalcio del bar", "Mario")
         .await
         .expect("league")
         .expect("account");
+    let season_id = sqlx::query_scalar(
+        "WITH serie_a AS (
+             INSERT INTO competitions (name, source, source_id, licence)
+             VALUES ('Serie A', 'wikidata', 'Q15804', 'CC0-1.0') RETURNING id
+         )
+         INSERT INTO seasons (competition_id, name, starts_on, ends_on, source, source_id, licence)
+         SELECT id, '2026-27', '2026-08-23', '2027-05-30', 'wikidata', 'Q1', 'CC0-1.0' FROM serie_a
+         RETURNING id",
+    )
+    .fetch_one(app.db.write())
+    .await
+    .expect("season");
+    let Ok(AddedSeason::Added(league_season)) = app
+        .db
+        .add_season(mario, league.id, season_id, 1, "{}")
+        .await
+        .expect("add season")
+    else {
+        panic!("season not added");
+    };
+    let Ok(CreatedTeam::Created(team)) = app
+        .db
+        .create_team(mario, league.id, league_season.id, None, "Real Mario")
+        .await
+        .expect("create team")
+    else {
+        panic!("team not created");
+    };
 
     let response = app.get("/account/export", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -151,6 +176,16 @@ async fn exports_everything_but_secrets(pool: PgPool) {
             "display_name": "Mario",
             "role": "owner",
             "joined_at": export["memberships"][0]["joined_at"],
+        }])
+    );
+    assert_eq!(
+        export["teams"],
+        json!([{
+            "team_id": team.id,
+            "league_id": league.id,
+            "league_season_id": league_season.id,
+            "name": "Real Mario",
+            "created_at": export["teams"][0]["created_at"],
         }])
     );
     let session = cookie.split_once('=').expect("cookie").1;

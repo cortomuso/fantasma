@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use fantasma_store::{
-    Ceremony, CodeGrant, Db, Joined, RefreshGrant, RefreshLifetime, Role, TokenHash,
+    AddedSeason, Ceremony, CodeGrant, CreatedTeam, Db, Joined, MyLeague, RefreshGrant,
+    RefreshLifetime, Role, Team, TokenHash,
 };
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -89,6 +90,44 @@ async fn populate(db: &Db, account_id: Uuid, seed: u8) {
     .expect("ceremony");
 }
 
+async fn season(db: &Db) -> Uuid {
+    sqlx::query_scalar(
+        "WITH serie_a AS (
+             INSERT INTO competitions (name, source, source_id, licence)
+             VALUES ('Serie A', 'wikidata', 'Q15804', 'CC0-1.0') RETURNING id
+         )
+         INSERT INTO seasons (competition_id, name, starts_on, ends_on, source, source_id, licence)
+         SELECT id, '2026-27', '2026-08-23', '2027-05-30', 'wikidata', 'Q1', 'CC0-1.0' FROM serie_a
+         RETURNING id",
+    )
+    .fetch_one(db.write())
+    .await
+    .expect("season")
+}
+
+/// Enters `league` in the registry season; `by` runs it.
+async fn league_season(db: &Db, by: Uuid, league: &MyLeague, season_id: Uuid) -> Uuid {
+    match db
+        .add_season(by, league.id, season_id, 1, r#"{"schema_version": 1}"#)
+        .await
+        .expect("add season")
+    {
+        Ok(AddedSeason::Added(league_season)) => league_season.id,
+        other => panic!("season not added: {other:?}"),
+    }
+}
+
+async fn team(db: &Db, account_id: Uuid, league: &MyLeague, league_season_id: Uuid) -> Team {
+    match db
+        .create_team(account_id, league.id, league_season_id, None, "Real Mario")
+        .await
+        .expect("create team")
+    {
+        Ok(CreatedTeam::Created(team)) => team,
+        other => panic!("not created: {other:?}"),
+    }
+}
+
 /// `table` is always one of [`OWNED`].
 async fn count(db: &Db, table: &'static str, account_id: Uuid) -> i64 {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -143,6 +182,12 @@ async fn exports_live_data_only(pool: PgPool) {
     else {
         panic!("not joined");
     };
+    let season_id = season(&db).await;
+    let owned_season = league_season(&db, mario, &owned, season_id).await;
+    let other_season = league_season(&db, luigi, &other, season_id).await;
+    let own_team = team(&db, mario, &owned, owned_season).await;
+    let past_team = team(&db, mario, &other, other_season).await;
+    team(&db, luigi, &other, other_season).await;
     db.remove_member(mario, other.id, joined.member_id)
         .await
         .expect("leave")
@@ -197,6 +242,36 @@ async fn exports_live_data_only(pool: PgPool) {
         ],
         "every membership, past ones too, oldest first"
     );
+    let teams: Vec<_> = data
+        .teams
+        .iter()
+        .map(|team| {
+            (
+                team.team_id,
+                team.league_id,
+                team.league_season_id,
+                team.name.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        teams,
+        [
+            (
+                own_team.id,
+                owned.id,
+                own_team.league_season_id,
+                "Real Mario"
+            ),
+            (
+                past_team.id,
+                other.id,
+                past_team.league_season_id,
+                "Real Mario"
+            ),
+        ],
+        "the teams of every membership, oldest first"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -229,6 +304,8 @@ async fn deleting_an_account_takes_everything_it_owns(pool: PgPool) {
     db.accept_invite(&hash(32), mario, "Mario")
         .await
         .expect("join");
+    let league_season_id = league_season(&db, luigi, &league, season(&db).await).await;
+    let marios = team(&db, mario, &league, league_season_id).await;
 
     assert!(db.delete_account(mario, &hash(2)).await.expect("delete"));
     assert_eq!(db.account(mario).await.expect("read"), None);
@@ -250,6 +327,13 @@ async fn deleting_an_account_takes_everything_it_owns(pool: PgPool) {
         members,
         [(None, "Deleted user".into()), (Some(luigi), "Luigi".into())],
         "other members' leagues keep the departed member"
+    );
+    assert_eq!(
+        db.teams(marios.league_season_id, None, 50)
+            .await
+            .expect("teams"),
+        [marios],
+        "and their team"
     );
     assert!(!db.delete_account(mario, &hash(2)).await.expect("delete"));
 }
