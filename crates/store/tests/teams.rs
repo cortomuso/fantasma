@@ -1,8 +1,10 @@
 use std::time::Duration;
 
 use fantasma_store::{
-    AddedSeason, CreatedTeam, Db, Joined, LeagueSeason, MyLeague, Position, Refusal, Role, Team,
+    AddedSeason, Bought, CreatedTeam, Db, Joined, LeagueSeason, MyLeague, Position, Purchase,
+    Refusal, Role, RosterEntry, Team,
 };
+use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -44,7 +46,53 @@ async fn player(pool: &PgPool, name: &str) -> Uuid {
     .expect("player")
 }
 
-/// Records `player` on `team` as #32 will, skipping its checks.
+/// Enters `player` in `club`'s squad for the season, as `role`, from the season's start.
+async fn sign(pool: &PgPool, season_id: Uuid, club: &str, player: Uuid, role: Position) {
+    sqlx::query(
+        "WITH club AS (
+             INSERT INTO clubs (name, source, source_id, licence)
+             VALUES ($2, 'wikidata', $2, 'CC0-1.0')
+             ON CONFLICT (source, source_id) DO UPDATE SET name = EXCLUDED.name
+             RETURNING id
+         ), entered AS (
+             INSERT INTO season_clubs (season_id, club_id, source, licence)
+             SELECT $1, id, 'wikidata', 'CC0-1.0' FROM club
+             ON CONFLICT DO NOTHING
+         )
+         INSERT INTO squad_members (season_id, club_id, player_id, role, joined_on, revision_id,
+                                    source, licence)
+         SELECT $1, id, $3, $4, '2026-07-01', 1, 'wikidata', 'CC0-1.0' FROM club",
+    )
+    .bind(season_id)
+    .bind(club)
+    .bind(player)
+    .bind(role)
+    .execute(pool)
+    .await
+    .expect("sign");
+}
+
+/// A judge that admits every purchase.
+const ADMITTED: fn(&str, Position, &[RosterEntry]) -> Result<(), ()> = |_, _, _| Ok(());
+
+/// Waits until a connection to the test database is blocked on a lock.
+async fn wait_for_a_lock_waiter(pool: &PgPool) {
+    loop {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM pg_stat_activity
+                            WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("waiters");
+        if waiting {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Records `player` on `team` directly, skipping every check.
 async fn hold(
     pool: &PgPool,
     team: &Team,
@@ -118,6 +166,35 @@ async fn join(db: &Db, by: Uuid, league: &MyLeague, account_id: Uuid, seed: u8) 
 }
 
 impl Fixture {
+    /// A player in Inter's squad for the league season's registry season.
+    async fn signed(&self, pool: &PgPool, name: &str, role: Position) -> Uuid {
+        let player = player(pool, name).await;
+        sign(pool, self.season.season_id, "Inter", player, role).await;
+        player
+    }
+
+    /// `account_id` records `team` buying `player` for `price`, judged by `admit`.
+    async fn buy<E>(
+        &self,
+        account_id: Uuid,
+        team: &Team,
+        player_id: Uuid,
+        price: i32,
+        admit: impl FnOnce(&str, Position, &[RosterEntry]) -> Result<(), E>,
+    ) -> Result<Bought<E>, Refusal> {
+        self.db
+            .buy_player(
+                account_id,
+                self.league.id,
+                self.season.id,
+                team.id,
+                Purchase { player_id, price },
+                admit,
+            )
+            .await
+            .expect("buy")
+    }
+
     async fn create(
         &self,
         account_id: Uuid,
@@ -135,6 +212,13 @@ fn created(outcome: Result<CreatedTeam, Refusal>) -> Team {
     match outcome {
         Ok(CreatedTeam::Created(team)) => team,
         other => panic!("not created: {other:?}"),
+    }
+}
+
+fn bought<E: std::fmt::Debug>(outcome: Result<Bought<E>, Refusal>) -> RosterEntry {
+    match outcome {
+        Ok(Bought::Bought(entry)) => entry,
+        other => panic!("not bought: {other:?}"),
     }
 }
 
@@ -324,4 +408,255 @@ async fn deleting_a_league_takes_its_teams(pool: PgPool) {
     .await
     .expect("count");
     assert_eq!(rows, (0, 0));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_owner_and_admins_record_purchases_judged_under_the_newest_rules(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let barella = f.signed(&pool, "Barella", Position::Midfielder).await;
+    sqlx::query(
+        "INSERT INTO league_rules (league_season_id, version, effective_from_matchday,
+                                   schema_version, document, created_by)
+         VALUES ($1, 2, 1, 1, '{\"schema_version\": 1, \"newest\": true}', $2)",
+    )
+    .bind(f.season.id)
+    .bind(f.league.member_id)
+    .execute(&pool)
+    .await
+    .expect("second rules version");
+
+    let first = bought(f.buy(f.mario, &luigis, lautaro, 120, ADMITTED).await);
+    assert_eq!(
+        (first.player_id, first.role, first.price),
+        (lautaro, Position::Forward, 120)
+    );
+    assert_eq!(
+        f.db.roster(luigis.id).await.expect("roster"),
+        std::slice::from_ref(&first)
+    );
+
+    let mut judged = None;
+    let refused = f
+        .buy(f.mario, &luigis, barella, 30, |rules, role, roster| {
+            judged = Some((rules.to_owned(), role, roster.to_vec()));
+            Err("over budget")
+        })
+        .await;
+    assert_eq!(refused, Ok(Bought::Refused("over budget")));
+    let (rules, role, roster) = judged.expect("judged");
+    let rules: Value = serde_json::from_str(&rules).expect("json");
+    assert_eq!(rules["newest"], true);
+    assert_eq!(role, Position::Midfielder);
+    assert_eq!(roster, std::slice::from_ref(&first));
+    assert_eq!(
+        f.db.roster(luigis.id).await.expect("roster"),
+        std::slice::from_ref(&first),
+        "a refused purchase writes nothing"
+    );
+
+    assert_eq!(
+        f.buy(f.luigi, &luigis, barella, 30, ADMITTED).await,
+        Err(Refusal::NotAllowed)
+    );
+    f.db.set_role(f.mario, f.league.id, f.luigi_member, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    let second = bought(f.buy(f.luigi, &luigis, barella, 30, ADMITTED).await);
+    assert_eq!(
+        (second.player_id, second.role, second.price),
+        (barella, Position::Midfielder, 30)
+    );
+    assert_eq!(
+        f.db.roster(luigis.id).await.expect("roster"),
+        [first, second]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn purchases_reach_only_the_callers_league_teams(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let daisy = account(&pool, "daisy@example.it").await;
+    assert_eq!(
+        f.buy(daisy, &luigis, lautaro, 1, ADMITTED).await,
+        Err(Refusal::NotMember)
+    );
+
+    let other =
+        f.db.create_league(daisy, "Lega di Daisy", "Daisy")
+            .await
+            .expect("league")
+            .expect("account");
+    let Ok(AddedSeason::Added(others)) =
+        f.db.add_season(daisy, other.id, f.season.season_id, 1, RULES)
+            .await
+            .expect("add season")
+    else {
+        panic!("season not added");
+    };
+    let daisys = match f
+        .db
+        .create_team(daisy, other.id, others.id, None, "Daisy FC")
+        .await
+        .expect("create team")
+    {
+        Ok(CreatedTeam::Created(team)) => team,
+        other => panic!("not created: {other:?}"),
+    };
+    for (league_season_id, team_id) in [
+        (f.season.id, daisys.id),
+        (f.season.id, MISSING),
+        (others.id, luigis.id),
+        (others.id, daisys.id),
+    ] {
+        assert_eq!(
+            f.db.buy_player(
+                f.mario,
+                f.league.id,
+                league_season_id,
+                team_id,
+                Purchase {
+                    player_id: lautaro,
+                    price: 1
+                },
+                ADMITTED,
+            )
+            .await
+            .expect("buy"),
+            Err(Refusal::NotFound),
+            "{league_season_id} {team_id}"
+        );
+    }
+    assert_eq!(f.db.roster(daisys.id).await.expect("roster"), []);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn only_players_in_the_season_squads_are_bought(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let unsigned = player(&pool, "Nobody").await;
+    let departed = f.signed(&pool, "Departed", Position::Defender).await;
+    sqlx::query("UPDATE squad_members SET left_on = '2026-09-01' WHERE player_id = $1")
+        .bind(departed)
+        .execute(&pool)
+        .await
+        .expect("leave");
+    let last_season: Uuid = sqlx::query_scalar(
+        "INSERT INTO seasons (competition_id, name, starts_on, ends_on, source, source_id, licence)
+         SELECT competition_id, '2025-26', '2025-08-23', '2026-05-24', 'wikidata', 'Q0', 'CC0-1.0'
+         FROM seasons WHERE id = $1
+         RETURNING id",
+    )
+    .bind(f.season.season_id)
+    .fetch_one(&pool)
+    .await
+    .expect("last season");
+    let retired = player(&pool, "Retired").await;
+    sign(&pool, last_season, "Inter", retired, Position::Forward).await;
+    for player in [unsigned, departed, retired, MISSING] {
+        assert_eq!(
+            f.buy(f.mario, &luigis, player, 1, ADMITTED).await,
+            Ok(Bought::NotInSquads),
+            "{player}"
+        );
+    }
+
+    let moved = f.signed(&pool, "Moved", Position::Midfielder).await;
+    sign(&pool, f.season.season_id, "Milan", moved, Position::Forward).await;
+    sqlx::query(
+        "UPDATE squad_members SET joined_on = '2027-01-10'
+         FROM clubs WHERE clubs.id = squad_members.club_id AND clubs.name = 'Milan'",
+    )
+    .execute(&pool)
+    .await
+    .expect("join Milan later");
+    let entry = bought(f.buy(f.mario, &luigis, moved, 1, ADMITTED).await);
+    assert_eq!(
+        entry.role,
+        Position::Forward,
+        "the role at the club joined last"
+    );
+    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), [entry]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_player_is_bought_by_one_team_at_a_time(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let first = bought(f.buy(f.mario, &marios, lautaro, 120, ADMITTED).await);
+    for team in [&luigis, &marios] {
+        assert_eq!(
+            f.buy(f.mario, team, lautaro, 1, |_, _, _| Err(())).await,
+            Ok(Bought::Taken),
+            "{}",
+            team.name
+        );
+    }
+    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), []);
+    assert_eq!(f.db.roster(marios.id).await.expect("roster"), [first]);
+
+    sqlx::query("UPDATE roster_entries SET released_at = now() WHERE player_id = $1")
+        .bind(lautaro)
+        .execute(&pool)
+        .await
+        .expect("release");
+    let again = bought(f.buy(f.mario, &luigis, lautaro, 90, ADMITTED).await);
+    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), [again]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_purchase_that_loses_the_race_for_a_player_is_taken(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+
+    // Mario's team takes Lautaro in a transaction still open when Luigi's purchase checks him.
+    let mut rival = pool.begin().await.expect("begin");
+    sqlx::query(
+        "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)
+         VALUES ($1, $2, $3, 'forward', 120)",
+    )
+    .bind(marios.id)
+    .bind(f.season.id)
+    .bind(lautaro)
+    .execute(&mut *rival)
+    .await
+    .expect("rival purchase");
+    let buying = {
+        let (db, league_id, season_id, team_id) =
+            (f.db.clone(), f.league.id, f.season.id, luigis.id);
+        let mario = f.mario;
+        tokio::spawn(async move {
+            db.buy_player(
+                mario,
+                league_id,
+                season_id,
+                team_id,
+                Purchase {
+                    player_id: lautaro,
+                    price: 1,
+                },
+                ADMITTED,
+            )
+            .await
+            .expect("buy")
+        })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    rival.commit().await.expect("commit");
+
+    assert_eq!(buying.await.expect("task"), Ok(Bought::Taken));
+    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), []);
+    let held = f.db.roster(marios.id).await.expect("roster");
+    assert_eq!(
+        held.iter().map(|entry| entry.player_id).collect::<Vec<_>>(),
+        [lautaro]
+    );
 }

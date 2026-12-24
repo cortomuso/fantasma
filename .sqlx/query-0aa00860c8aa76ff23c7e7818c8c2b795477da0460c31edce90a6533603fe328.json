@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT version, effective_from_matchday, schema_version,\n                      document::text AS \"document!\", created_by, created_at\n               FROM league_rules WHERE league_season_id = $1\n               ORDER BY version DESC\n               LIMIT 1",
+  "query": "SELECT version, effective_from_matchday, schema_version,\n                  document::text AS \"document!\", created_by, created_at\n           FROM league_rules WHERE league_season_id = $1\n           ORDER BY version DESC\n           LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -79,5 +79,5 @@
       false
     ]
   },
-  "hash": "786b36de209274f70ca2af175ee87c76b20400b7b4249a280f221b4597f2d31a"
+  "hash": "0aa00860c8aa76ff23c7e7818c8c2b795477da0460c31edce90a6533603fe328"
 }
