@@ -265,3 +265,52 @@ async fn a_league_season_starts_with_its_rules_from_the_first_matchday(pool: PgP
     assert_eq!(first.document, RULES_STORED);
     assert_eq!(f.version_for(38).await, Some(1));
 }
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn newest_rules_read_the_replica_and_the_primary_only_when_it_lags(pool: PgPool) {
+    let f = fixture(&pool).await;
+    sqlx::raw_sql(
+        "CREATE SCHEMA stalled;
+         CREATE TABLE stalled.league_rules (LIKE public.league_rules);",
+    )
+    .execute(&pool)
+    .await
+    .expect("schema");
+    let options = (*pool.connect_options())
+        .clone()
+        .options([("search_path", "stalled")]);
+    let replica = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("replica");
+    let db = Db::with_replica(pool.clone(), replica.clone());
+
+    let lagging = db
+        .newest_rules(f.season.id)
+        .await
+        .expect("rules")
+        .expect("the primary's rules");
+    assert_eq!(lagging.version, 1);
+
+    sqlx::query(
+        "INSERT INTO league_rules
+             (league_season_id, version, effective_from_matchday, schema_version, document, created_by,
+              created_at)
+         VALUES ($1, 7, 1, 1, '{}', $2, now())",
+    )
+    .bind(f.season.id)
+    .bind(f.league.member_id)
+    .execute(&replica)
+    .await
+    .expect("replica row");
+    let caught_up = db
+        .newest_rules(f.season.id)
+        .await
+        .expect("rules")
+        .expect("the replica's rules");
+    assert_eq!(
+        caught_up.version, 7,
+        "read from the replica once it has rules"
+    );
+}

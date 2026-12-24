@@ -1,3 +1,4 @@
+use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -156,24 +157,17 @@ impl Db {
         .await?)
     }
 
-    /// The league season's newest version, whichever matchday it applies from. Read from the
-    /// primary: a league season has rules from the transaction that creates it, and a lagging
-    /// replica would show it without any.
+    /// The league season's newest version, whichever matchday it applies from. A league season
+    /// has rules from the transaction that creates it, so the replica not having any only means it
+    /// lags: then the primary answers.
     pub async fn newest_rules(
         &self,
         league_season_id: Uuid,
     ) -> Result<Option<RulesVersion>, Error> {
-        Ok(sqlx::query_as!(
-            RulesVersion,
-            r#"SELECT version, effective_from_matchday, schema_version,
-                      document::text AS "document!", created_by, created_at
-               FROM league_rules WHERE league_season_id = $1
-               ORDER BY version DESC
-               LIMIT 1"#,
-            league_season_id,
-        )
-        .fetch_optional(self.write())
-        .await?)
+        if let Some(rules) = newest_rules(self.read(), league_season_id).await? {
+            return Ok(Some(rules));
+        }
+        newest_rules(self.write(), league_season_id).await
     }
 
     /// The rules a matchday is played under: the newest version that applies from it or earlier.
@@ -196,4 +190,21 @@ impl Db {
         .fetch_optional(self.read())
         .await?)
     }
+}
+
+async fn newest_rules(
+    pool: &PgPool,
+    league_season_id: Uuid,
+) -> Result<Option<RulesVersion>, Error> {
+    Ok(sqlx::query_as!(
+        RulesVersion,
+        r#"SELECT version, effective_from_matchday, schema_version,
+                  document::text AS "document!", created_by, created_at
+           FROM league_rules WHERE league_season_id = $1
+           ORDER BY version DESC
+           LIMIT 1"#,
+        league_season_id,
+    )
+    .fetch_optional(pool)
+    .await?)
 }
