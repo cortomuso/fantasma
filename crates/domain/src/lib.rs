@@ -1,10 +1,12 @@
 //! Fantacalcio rules and scoring, free of I/O, clocks and randomness.
 
 pub mod formula;
+pub mod roster;
 pub mod rules;
 pub mod templates;
 
 pub use formula::{Counted, Formula, FormulaError, Hook, Performance};
+pub use roster::{Held, MIN_PRICE, Refused, RoleCounts, admit};
 pub use rules::{
     Checked, Formation, Invalid, Lineup, Points, Quota, Quotas, Roster, Rules, Substitutions,
 };
@@ -20,6 +22,13 @@ pub enum Role {
 }
 
 impl Role {
+    pub const ALL: [Self; 4] = [
+        Self::Goalkeeper,
+        Self::Defender,
+        Self::Midfielder,
+        Self::Forward,
+    ];
+
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
