@@ -1,8 +1,9 @@
+use sqlx::PgExecutor;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::leagues::lock;
-use crate::{Db, Error, Position, Refusal};
+use crate::leagues::{lock, permitted};
+use crate::{Db, Error, Position, Refusal, Role};
 
 /// A member's team for a league season.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +32,25 @@ pub enum CreatedTeam {
     Created(Team),
     /// The member already has a team for the league season.
     AlreadyHasTeam,
+}
+
+/// A player won at the auction, for `price` credits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Purchase {
+    pub player_id: Uuid,
+    pub price: i32,
+}
+
+/// What came of recording a purchase; only `Bought` wrote anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bought<E> {
+    Bought(RosterEntry),
+    /// The roster check turned it down.
+    Refused(E),
+    /// The player is in none of the registry season's squads, or has left them.
+    NotInSquads,
+    /// A team of the league season holds the player.
+    Taken,
 }
 
 impl Db {
@@ -92,6 +112,84 @@ impl Db {
         Ok(Ok(created))
     }
 
+    /// Records a purchase on `team_id`. Owner and admins. While the team stays locked, `admit`
+    /// judges it from the league season's newest rules document, the player's role for the season
+    /// and the players the team holds.
+    pub async fn buy_player<E>(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        league_season_id: Uuid,
+        team_id: Uuid,
+        purchase: Purchase,
+        admit: impl FnOnce(&str, Position, &[RosterEntry]) -> Result<(), E>,
+    ) -> Result<Result<Bought<E>, Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        if let Err(refusal) = permitted(caller, Role::runs_the_league) {
+            return Ok(Err(refusal));
+        }
+        // A player in two clubs' squads at once takes the role of the one they joined last.
+        let Some(team) = sqlx::query!(
+            r#"SELECT (SELECT document::text FROM league_rules WHERE league_season_id = $2
+                       ORDER BY version DESC LIMIT 1) AS "rules!",
+                      (SELECT role FROM squad_members
+                       WHERE season_id = league_seasons.season_id AND player_id = $4
+                         AND left_on IS NULL
+                       ORDER BY joined_on DESC NULLS LAST LIMIT 1) AS "role: Position",
+                      EXISTS (SELECT FROM roster_entries
+                              WHERE league_season_id = $2 AND player_id = $4
+                                AND released_at IS NULL) AS "taken!"
+               FROM teams JOIN league_seasons ON league_seasons.id = teams.league_season_id
+               WHERE teams.id = $1 AND teams.league_season_id = $2
+                 AND league_seasons.league_id = $3
+               FOR UPDATE OF teams"#,
+            team_id,
+            league_season_id,
+            league_id,
+            purchase.player_id,
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            return Ok(Err(Refusal::NotFound));
+        };
+        let Some(role) = team.role else {
+            return Ok(Ok(Bought::NotInSquads));
+        };
+        if team.taken {
+            return Ok(Ok(Bought::Taken));
+        }
+        if let Err(refused) = admit(&team.rules, role, &roster(&mut *tx, team_id).await?) {
+            return Ok(Ok(Bought::Refused(refused)));
+        }
+        let entry = sqlx::query_as!(
+            RosterEntry,
+            r#"INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)
+               VALUES ($1, $2, $3, $4, $5)
+               RETURNING player_id, role AS "role: Position", price, acquired_at"#,
+            team_id,
+            league_season_id,
+            purchase.player_id,
+            role as Position,
+            purchase.price,
+        )
+        .fetch_one(&mut *tx)
+        .await;
+        let entry = match entry {
+            Ok(entry) => entry,
+            // Another purchase of the player committed after the check above.
+            Err(sqlx::Error::Database(error))
+                if error.constraint() == Some("roster_entries_held") =>
+            {
+                return Ok(Ok(Bought::Taken));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        tx.commit().await?;
+        Ok(Ok(Bought::Bought(entry)))
+    }
+
     /// A page of the league season's teams, ordered by id, after `after`.
     pub async fn teams(
         &self,
@@ -127,14 +225,18 @@ impl Db {
 
     /// The players the team holds now, in the order they joined.
     pub async fn roster(&self, team_id: Uuid) -> Result<Vec<RosterEntry>, Error> {
-        Ok(sqlx::query_as!(
-            RosterEntry,
-            r#"SELECT player_id, role AS "role: Position", price, acquired_at FROM roster_entries
-               WHERE team_id = $1 AND released_at IS NULL
-               ORDER BY acquired_at, id"#,
-            team_id,
-        )
-        .fetch_all(self.write())
-        .await?)
+        roster(self.write(), team_id).await
     }
+}
+
+async fn roster(executor: impl PgExecutor<'_>, team_id: Uuid) -> Result<Vec<RosterEntry>, Error> {
+    Ok(sqlx::query_as!(
+        RosterEntry,
+        r#"SELECT player_id, role AS "role: Position", price, acquired_at FROM roster_entries
+           WHERE team_id = $1 AND released_at IS NULL
+           ORDER BY acquired_at, id"#,
+        team_id,
+    )
+    .fetch_all(executor)
+    .await?)
 }
