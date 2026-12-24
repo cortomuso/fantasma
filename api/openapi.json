@@ -3669,7 +3669,8 @@
           "passkeys",
           "grants",
           "refresh_tokens",
-          "memberships"
+          "memberships",
+          "teams"
         ],
         "properties": {
           "account": {
@@ -3716,6 +3717,13 @@
               "$ref": "#/components/schemas/SessionExport"
             },
             "description": "Browsers signed in now."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamExport"
+            },
+            "description": "Every team the account has played, oldest first."
           },
           "version": {
             "type": "integer",
@@ -5320,6 +5328,37 @@
           }
         ],
         "description": "How the bench covers starters who did not play."
+      },
+      "TeamExport": {
+        "type": "object",
+        "required": [
+          "team_id",
+          "league_id",
+          "league_season_id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "TeamRosterView": {
         "allOf": [

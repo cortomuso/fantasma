@@ -17,6 +17,8 @@ pub struct AccountData {
     pub refresh_tokens: Vec<RefreshRecord>,
     /// Every league membership, past ones too, oldest first.
     pub memberships: Vec<MembershipRecord>,
+    /// Every team of those memberships, oldest first.
+    pub teams: Vec<TeamRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +30,15 @@ pub struct MembershipRecord {
     pub role: Role,
     pub joined_at: OffsetDateTime,
     pub left_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamRecord {
+    pub team_id: Uuid,
+    pub league_id: Uuid,
+    pub league_season_id: Uuid,
+    pub name: String,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +125,17 @@ impl Db {
         )
         .fetch_all(&mut *tx)
         .await?;
+        let teams = sqlx::query_as!(
+            TeamRecord,
+            "SELECT teams.id AS team_id, league_members.league_id, teams.league_season_id,
+                    teams.name, teams.created_at
+             FROM teams JOIN league_members ON league_members.id = teams.member_id
+             WHERE league_members.account_id = $1
+             ORDER BY teams.created_at, teams.id",
+            account_id,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(Some(AccountData {
             account,
@@ -122,6 +144,7 @@ impl Db {
             grants,
             refresh_tokens,
             memberships,
+            teams,
         }))
     }
 
