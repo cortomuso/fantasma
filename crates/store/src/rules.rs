@@ -156,6 +156,24 @@ impl Db {
         .await?)
     }
 
+    /// The league season's newest version, whichever matchday it applies from.
+    pub async fn newest_rules(
+        &self,
+        league_season_id: Uuid,
+    ) -> Result<Option<RulesVersion>, Error> {
+        Ok(sqlx::query_as!(
+            RulesVersion,
+            r#"SELECT version, effective_from_matchday, schema_version,
+                      document::text AS "document!", created_by, created_at
+               FROM league_rules WHERE league_season_id = $1
+               ORDER BY version DESC
+               LIMIT 1"#,
+            league_season_id,
+        )
+        .fetch_optional(self.read())
+        .await?)
+    }
+
     /// The rules a matchday is played under: the newest version that applies from it or earlier.
     pub async fn rules_for_matchday(
         &self,

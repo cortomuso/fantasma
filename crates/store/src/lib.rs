@@ -8,6 +8,7 @@ mod passkeys;
 mod refresh;
 mod registry;
 mod rules;
+mod teams;
 
 use std::time::Duration;
 
@@ -32,6 +33,7 @@ pub use registry::{
 };
 
 pub use rules::{Published, RulesVersion};
+pub use teams::{CreatedTeam, RosterEntry, Team};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 
