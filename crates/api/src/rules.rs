@@ -127,7 +127,7 @@ pub struct Publication {
 }
 
 /// The league season, when the caller is a member of its league.
-async fn league_season(
+pub(crate) async fn league_season(
     state: &AppState,
     account_id: Uuid,
     league_id: &str,
