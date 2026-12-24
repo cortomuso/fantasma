@@ -156,7 +156,9 @@ impl Db {
         .await?)
     }
 
-    /// The league season's newest version, whichever matchday it applies from.
+    /// The league season's newest version, whichever matchday it applies from. Read from the
+    /// primary: a league season has rules from the transaction that creates it, and a lagging
+    /// replica would show it without any.
     pub async fn newest_rules(
         &self,
         league_season_id: Uuid,
@@ -170,7 +172,7 @@ impl Db {
                LIMIT 1"#,
             league_season_id,
         )
-        .fetch_optional(self.read())
+        .fetch_optional(self.write())
         .await?)
     }
 
