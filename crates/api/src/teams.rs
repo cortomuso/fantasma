@@ -2,8 +2,10 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use fantasma_domain::{Held, Role, RoleCounts, Rules};
-use fantasma_store::{CreatedTeam, Position as StoredPosition, RosterEntry, Team};
+use fantasma_domain::{Held, MIN_PRICE, Refused, Role, RoleCounts, Rules, admit};
+use fantasma_store::{
+    Bought, CreatedTeam, Position as StoredPosition, Purchase, RosterEntry, Team,
+};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -107,6 +109,16 @@ pub struct NewTeam {
     member_id: Option<Uuid>,
 }
 
+/// A player won at the auction.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewPurchase {
+    #[schema(value_type = String, format = "uuid")]
+    player_id: Uuid,
+    /// Credits paid.
+    #[schema(minimum = 1)]
+    price: i32,
+}
+
 fn role(position: StoredPosition) -> Role {
     match position {
         StoredPosition::Goalkeeper => Role::Goalkeeper,
@@ -116,11 +128,49 @@ fn role(position: StoredPosition) -> Role {
     }
 }
 
+fn held(roster: &[RosterEntry]) -> Held {
+    roster
+        .iter()
+        .map(|entry| (role(entry.role), entry.price.unsigned_abs()))
+        .collect()
+}
+
 fn unreadable_rules() -> Response {
     problem(
         StatusCode::INTERNAL_SERVER_ERROR,
         "the league season's rules are unreadable",
     )
+}
+
+fn rules(document: &str) -> Result<Rules, Response> {
+    serde_json::from_str(document).map_err(|error| {
+        tracing::error!(%error, "stored rules do not parse");
+        unreadable_rules()
+    })
+}
+
+/// A purchase the roster rules turn down, as a response naming the rule.
+fn rejected(refused: Refused, role: Role) -> Response {
+    match refused {
+        Refused::BelowMinimum => problem(
+            StatusCode::BAD_REQUEST,
+            &format!("a player costs at least {MIN_PRICE} credit"),
+        ),
+        Refused::RosterFull => problem(StatusCode::CONFLICT, "the roster is full"),
+        Refused::RoleFull => problem(
+            StatusCode::CONFLICT,
+            &format!(
+                "the roster holds as many {}s as the rules allow",
+                role.name()
+            ),
+        ),
+        Refused::Unaffordable => problem(
+            StatusCode::CONFLICT,
+            &format!(
+                "the team cannot pay that and keep {MIN_PRICE} credit for each place still empty"
+            ),
+        ),
+    }
 }
 
 /// Creates a team for the league season. Members create their own; the owner and admins create
@@ -262,14 +312,8 @@ pub async fn read(
         .await
         .map_err(|error| database(&error))?
         .ok_or_else(unreadable_rules)?;
-    let rules: Rules = serde_json::from_str(&version.document).map_err(|error| {
-        tracing::error!(%error, "stored rules do not parse");
-        unreadable_rules()
-    })?;
-    let held: Held = roster
-        .iter()
-        .map(|entry| (role(entry.role), entry.price.unsigned_abs()))
-        .collect();
+    let rules = rules(&version.document)?;
+    let held = held(&roster);
     Ok(private(
         StatusCode::OK,
         TeamRosterView {
@@ -281,4 +325,72 @@ pub async fn read(
             complete: held.complete(&rules.roster),
         },
     ))
+}
+
+/// Records a player won at the auction on the team. Owner and admins. The player must be in the
+/// registry season's squads and held by no team of the league season, and the team must afford
+/// them within its roster's size and role quotas, under the league season's newest rules.
+#[utoipa::path(
+    post,
+    path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/players",
+    tag = "leagues",
+    params(
+        ("league_id" = String, Path, format = "uuid"),
+        ("league_season_id" = String, Path, format = "uuid"),
+        ("team_id" = String, Path, format = "uuid")
+    ),
+    request_body = NewPurchase,
+    security(("bearer" = ["leagues:write"])),
+    responses(
+        (status = 201, description = "Bought", body = RosterEntryView),
+        (status = 400, description = "The price is below the minimum or not an integer, or the player is not in the season's squads", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "No valid access token"),
+        (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such league, league season or team, or the caller is not in the league", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The roster or the player's role is full, the team cannot afford the price, or a team holds the player", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn buy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((league_id, league_season_id, team_id)): Path<(String, String, String)>,
+    request: Result<Json<NewPurchase>, JsonRejection>,
+) -> Reply {
+    let account_id = bearer_account(&state, &headers, WRITE)?;
+    let league_id = id(&league_id)?;
+    let league_season_id = id(&league_season_id)?;
+    let team_id = id(&team_id)?;
+    let NewPurchase { player_id, price } = body(request)?;
+    match state
+        .db
+        .buy_player(
+            account_id,
+            league_id,
+            league_season_id,
+            team_id,
+            Purchase { player_id, price },
+            |document, position, roster| {
+                let rules = rules(document)?;
+                let role = role(position);
+                u32::try_from(price)
+                    .map_err(|_| Refused::BelowMinimum)
+                    .and_then(|price| admit(&rules.roster, &held(roster), role, price))
+                    .map_err(|refused| rejected(refused, role))
+            },
+        )
+        .await
+        .map_err(|error| database(&error))?
+        .map_err(|refusal| refused(refusal, ""))?
+    {
+        Bought::Bought(entry) => Ok(private(StatusCode::CREATED, RosterEntryView::from(entry))),
+        Bought::Refused(response) => Err(response),
+        Bought::NotInSquads => Err(problem(
+            StatusCode::BAD_REQUEST,
+            "the player is not in the season's squads",
+        )),
+        Bought::Taken => Err(problem(
+            StatusCode::CONFLICT,
+            "a team of the league season already holds the player",
+        )),
+    }
 }

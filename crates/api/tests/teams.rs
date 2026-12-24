@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use common::{App, access_token, assert_problem, claims, json};
-use fantasma_store::{AddedSeason, Joined, MyLeague};
+use fantasma_store::{AddedSeason, Joined, MyLeague, Role};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -29,7 +29,7 @@ struct Setup {
 }
 
 /// Mario's league plays a season under Classic, whose matchday 2 has not started; Luigi is a
-/// plain member and Peach an outsider.
+/// plain member and Peach an outsider. Inter is in the season.
 async fn setup(pool: PgPool) -> Setup {
     sqlx::raw_sql(
         "INSERT INTO competitions (name, source, source_id, licence)
@@ -40,7 +40,11 @@ async fn setup(pool: PgPool) -> Setup {
          INSERT INTO matchdays (season_id, number, starts_at, source, licence)
          SELECT id, n, starts_at, 'openfootball', 'CC0-1.0'
          FROM seasons, (VALUES (1, now() - interval '30 days'), (2, now() + interval '1 day'))
-                       AS m (n, starts_at);",
+                       AS m (n, starts_at);
+         INSERT INTO clubs (name, source, source_id, licence)
+         VALUES ('Inter', 'wikidata', 'Q631', 'CC0-1.0');
+         INSERT INTO season_clubs (season_id, club_id, source, licence)
+         SELECT seasons.id, clubs.id, 'wikidata', 'CC0-1.0' FROM seasons, clubs;",
     )
     .execute(&pool)
     .await
@@ -120,6 +124,36 @@ impl Setup {
     async fn create(&self, token: &str, body: Value) -> Response {
         self.call(Method::POST, &self.teams, token, Some(body))
             .await
+    }
+
+    async fn buy(&self, token: &str, team_id: &str, body: Value) -> Response {
+        self.call(
+            Method::POST,
+            &format!("{}/{team_id}/players", self.teams),
+            token,
+            Some(body),
+        )
+        .await
+    }
+
+    /// A player in Inter's squad for the season, as `role`.
+    async fn sign(&self, name: &str, role: &str) -> Uuid {
+        sqlx::query_scalar(
+            "WITH player AS (
+                 INSERT INTO players (name, source, source_id, licence)
+                 VALUES ($1, 'wikidata', $1, 'CC0-1.0') RETURNING id
+             )
+             INSERT INTO squad_members (season_id, club_id, player_id, role, revision_id, source,
+                                        licence)
+             SELECT season_id, club_id, player.id, $2::player_position, 1, 'wikidata', 'CC0-1.0'
+             FROM season_clubs, player
+             RETURNING player_id",
+        )
+        .bind(name)
+        .bind(role)
+        .fetch_one(self.app.db.write())
+        .await
+        .expect("sign")
     }
 
     async fn team(&self, token: &str, team_id: &str) -> Value {
@@ -369,4 +403,259 @@ async fn names_and_scopes_are_checked(pool: PgPool) {
         s.call(Method::GET, &s.teams, &reader, None).await.status(),
         StatusCode::OK
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_owner_records_a_purchase_and_the_team_counts_it(pool: PgPool) {
+    let s = setup(pool).await;
+    let team = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let team_id = team["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await;
+    let response = s
+        .buy(
+            &s.owner,
+            team_id,
+            json!({"player_id": lautaro, "price": 120}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let entry = json(response).await;
+    assert_eq!(entry["player_id"], lautaro.to_string());
+    assert_eq!(entry["role"], "forward");
+    assert_eq!(entry["price"], 120);
+    assert!(entry["acquired_at"].is_string());
+
+    let read = s.team(&s.member, team_id).await;
+    assert_eq!(read["roster"], json!([entry]));
+    assert_eq!(read["credits"], 500 - 120);
+    assert_eq!(
+        read["roles"],
+        json!({"goalkeeper": 0, "defender": 0, "midfielder": 0, "forward": 1})
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_refused_purchase_says_which_rule_it_breaks(pool: PgPool) {
+    let s = setup(pool).await;
+    let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let luigis = luigis["id"].as_str().expect("id");
+    let marios = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let marios = marios["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await;
+    let refused = async |team_id: &str, body: Value, status: StatusCode| {
+        assert_problem(s.buy(&s.owner, team_id, body).await, status).await["detail"].clone()
+    };
+
+    for price in [0, -5] {
+        assert_eq!(
+            refused(
+                luigis,
+                json!({"player_id": lautaro, "price": price}),
+                StatusCode::BAD_REQUEST
+            )
+            .await,
+            "a player costs at least 1 credit"
+        );
+    }
+    for price in [json!(1.5), json!("1"), json!(2_147_483_648_i64)] {
+        refused(
+            luigis,
+            json!({"player_id": lautaro, "price": price}),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    assert_eq!(
+        refused(
+            luigis,
+            json!({"player_id": MISSING, "price": 1}),
+            StatusCode::BAD_REQUEST
+        )
+        .await,
+        "the player is not in the season's squads"
+    );
+    // Classic gives 500 credits for 25 places, so the first player costs at most 476.
+    assert_eq!(
+        refused(
+            luigis,
+            json!({"player_id": lautaro, "price": 477}),
+            StatusCode::CONFLICT
+        )
+        .await,
+        "the team cannot pay that and keep 1 credit for each place still empty"
+    );
+
+    for name in ["Sommer", "Martinez", "Di Gennaro"] {
+        let keeper = s.sign(name, "goalkeeper").await;
+        let response = s
+            .buy(&s.owner, luigis, json!({"player_id": keeper, "price": 1}))
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let fourth = s.sign("Calligaris", "goalkeeper").await;
+    assert_eq!(
+        refused(
+            luigis,
+            json!({"player_id": fourth, "price": 1}),
+            StatusCode::CONFLICT
+        )
+        .await,
+        "the roster holds as many goalkeepers as the rules allow"
+    );
+
+    let mut richer = classic();
+    richer["roster"]["budget"] = json!(600);
+    let published = s
+        .call(
+            Method::POST,
+            &format!(
+                "/v1/leagues/{}/seasons/{}/rules",
+                s.league.id, s.league_season_id
+            ),
+            &s.owner,
+            Some(json!({"effective_from_matchday": 2, "rules": richer})),
+        )
+        .await;
+    assert_eq!(published.status(), StatusCode::CREATED);
+    let response = s
+        .buy(
+            &s.owner,
+            luigis,
+            json!({"player_id": lautaro, "price": 477}),
+        )
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::CREATED,
+        "judged under the newest rules"
+    );
+    assert_eq!(
+        refused(
+            marios,
+            json!({"player_id": lautaro, "price": 1}),
+            StatusCode::CONFLICT
+        )
+        .await,
+        "a team of the league season already holds the player"
+    );
+    let read = s.team(&s.owner, luigis).await;
+    assert_eq!(read["credits"], 600 - 3 - 477);
+    assert_eq!(read["roster"].as_array().expect("roster").len(), 4);
+    assert_eq!(s.team(&s.owner, marios).await["roster"], json!([]));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_full_roster_takes_no_one(pool: PgPool) {
+    let s = setup(pool).await;
+    let team = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let team_id = team["id"].as_str().expect("id");
+    s.fill(team_id).await;
+    let extra = s.sign("Lautaro", "forward").await;
+    let refused = assert_problem(
+        s.buy(&s.owner, team_id, json!({"player_id": extra, "price": 1}))
+            .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(refused["detail"], "the roster is full");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn only_the_owner_and_admins_record_purchases(pool: PgPool) {
+    let s = setup(pool).await;
+    let team = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let team_id = team["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await;
+    let purchase = json!({"player_id": lautaro, "price": 1});
+
+    let refused = assert_problem(
+        s.buy(&s.member, team_id, purchase.clone()).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(
+        refused["detail"],
+        "the caller's role in the league does not allow this"
+    );
+    assert_problem(
+        s.buy(&s.outsider, team_id, purchase.clone()).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let elsewhere = format!("/v1/leagues/{}/seasons/{MISSING}/teams", s.league.id);
+    for uri in [
+        format!("{elsewhere}/{team_id}/players"),
+        format!("{}/{MISSING}/players", s.teams),
+        format!("{}/x/players", s.teams),
+        format!(
+            "/v1/leagues/{MISSING}/seasons/{}/teams/{team_id}/players",
+            s.league_season_id
+        ),
+    ] {
+        assert_problem(
+            s.call(Method::POST, &uri, &s.owner, Some(purchase.clone()))
+                .await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+    let client = s.app.public_client().await;
+    let reader = access_token(&s.app, &client, "mario@example.it", "leagues:read").await;
+    assert_eq!(
+        s.buy(&reader, team_id, purchase).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(s.team(&s.owner, team_id).await["roster"], json!([]));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn two_purchases_of_one_player_at_once_leave_one_holder(pool: PgPool) {
+    let s = setup(pool).await;
+    let mario = Uuid::parse_str(claims(&s.owner)["sub"].as_str().expect("sub")).expect("uuid");
+    s.app
+        .db
+        .set_role(mario, s.league.id, s.luigi_member, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let luigis = luigis["id"].as_str().expect("id");
+    let marios = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let marios = marios["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await;
+
+    let (by_mario, by_luigi) = tokio::join!(
+        s.buy(
+            &s.owner,
+            marios,
+            json!({"player_id": lautaro, "price": 120})
+        ),
+        s.buy(
+            &s.member,
+            luigis,
+            json!({"player_id": lautaro, "price": 121})
+        ),
+    );
+    let mut statuses = [by_mario.status(), by_luigi.status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    let loser = if by_mario.status() == StatusCode::CONFLICT {
+        by_mario
+    } else {
+        by_luigi
+    };
+    assert_eq!(
+        assert_problem(loser, StatusCode::CONFLICT).await["detail"],
+        "a team of the league season already holds the player"
+    );
+    let holders: Vec<Value> = [
+        s.team(&s.owner, marios).await,
+        s.team(&s.owner, luigis).await,
+    ]
+    .into_iter()
+    .flat_map(|team| team["roster"].as_array().expect("roster").clone())
+    .collect();
+    assert_eq!(holders.len(), 1);
+    assert_eq!(holders[0]["player_id"], lautaro.to_string());
 }

@@ -3309,6 +3309,116 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/players": {
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Records a player won at the auction on the team. Owner and admins. The player must be in the\nregistry season's squads and held by no team of the league season, and the team must afford\nthem within its roster's size and role quotas, under the league season's newest rules.",
+        "operationId": "buy",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPurchase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Bought",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterEntryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The price is below the minimum or not an integer, or the player is not in the season's squads",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league, league season or team, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The roster or the player's role is full, the team cannot afford the price, or a team holds the player",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/players": {
       "get": {
         "tags": [
@@ -4472,6 +4582,26 @@
             "type": "string",
             "description": "What the user calls this passkey, to tell it apart from their others.",
             "example": "Phone"
+          }
+        }
+      },
+      "NewPurchase": {
+        "type": "object",
+        "description": "A player won at the auction.",
+        "required": [
+          "player_id",
+          "price"
+        ],
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Credits paid.",
+            "minimum": 1
           }
         }
       },
