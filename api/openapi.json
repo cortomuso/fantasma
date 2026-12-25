@@ -4152,6 +4152,276 @@
         }
       }
     },
+    "/v1/publishers": {
+      "get": {
+        "tags": [
+          "publishers"
+        ],
+        "summary": "The caller's publishers.",
+        "operationId": "list_publishers",
+        "responses": {
+          "200": {
+            "description": "All of them, at most ten",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishersView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `fantavoti:write`"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fantavoti:write"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "publishers"
+        ],
+        "summary": "Creates a publisher, which sends fantavoti under its own name and id. An account can have ten,\nand none is ever removed.",
+        "operationId": "create_publisher",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPublisher"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublisherView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `fantavoti:write`"
+          },
+          "409": {
+            "description": "The account has ten publishers already",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fantavoti:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/publishers/{publisher_id}/fantavoti/{fantavoti_set_id}": {
+      "get": {
+        "tags": [
+          "publishers"
+        ],
+        "summary": "One version of the fantavoti a publisher of the caller sent. Versions never change, so this\ncarries a strong `ETag`.",
+        "operationId": "read_fantavoti_set",
+        "parameters": [
+          {
+            "name": "publisher_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fantavoti_set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FantavotiSetView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `fantavoti:write`"
+          },
+          "404": {
+            "description": "No such version, or the caller has no such publisher",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fantavoti:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/publishers/{publisher_id}/seasons/{season_id}/matchdays/{matchday}/fantavoti": {
+      "put": {
+        "tags": [
+          "publishers"
+        ],
+        "summary": "Publishes a matchday's fantavoti for one formula, once the matchday is complete. They replace\nthe previous version whole, which stays readable. Sending the current version again, in any\nplayer order, changes nothing and returns it, so a request is safe to retry.",
+        "operationId": "publish_fantavoti",
+        "parameters": [
+          {
+            "name": "publisher_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewFantavoti"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The current version for the matchday and the formula",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FantavotiSetView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No players or too many, a player twice or in no squad of the season, a fantavoto out of bounds, a formula that does not compile, or a field that is not a fantavoto",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `fantavoti:write`"
+          },
+          "404": {
+            "description": "No such season or matchday, or the caller has no such publisher",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The matchday has not started",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over 64 KiB"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fantavoti:write"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/rules/templates": {
       "get": {
         "tags": [
@@ -4616,6 +4886,59 @@
           "token": {
             "type": "string",
             "description": "The anti-forgery token the account page carried."
+          }
+        }
+      },
+      "FantavotiSetView": {
+        "type": "object",
+        "description": "One version of a matchday's fantavoti. It never changes.",
+        "required": [
+          "id",
+          "publisher_id",
+          "season_id",
+          "matchday",
+          "formula",
+          "version",
+          "published_at",
+          "fantavoti"
+        ],
+        "properties": {
+          "fantavoti": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlayerFantavoto"
+            },
+            "description": "Ordered by player id."
+          },
+          "formula": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publisher_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts what the publisher sent for the matchday and the formula.",
+            "minimum": 1
           }
         }
       },
@@ -5388,6 +5711,31 @@
         ],
         "description": "A player on the team they joined in a trade."
       },
+      "NewFantavoti": {
+        "type": "object",
+        "description": "What one formula gives the players of a matchday. Votes, stats and events stay with the client:\na request that carries any other field is refused.",
+        "required": [
+          "formula",
+          "fantavoti"
+        ],
+        "properties": {
+          "fantavoti": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlayerFantavoto"
+            },
+            "description": "In any order, each player once. A player left out did not play.",
+            "maxItems": 800,
+            "minItems": 1
+          },
+          "formula": {
+            "type": "string",
+            "description": "The fantavoto formula they were computed with, exactly as the league rules have it: another\nspacing is another formula.",
+            "maxLength": 4096
+          }
+        },
+        "additionalProperties": false
+      },
       "NewInvite": {
         "type": "object",
         "properties": {
@@ -5501,6 +5849,21 @@
             "example": "Phone"
           }
         }
+      },
+      "NewPublisher": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters.",
+            "maxLength": 80,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
       },
       "NewPurchase": {
         "type": "object",
@@ -5651,6 +6014,27 @@
           }
         }
       },
+      "PlayerFantavoto": {
+        "type": "object",
+        "required": [
+          "player_id",
+          "fantavoto"
+        ],
+        "properties": {
+          "fantavoto": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In hundredths, so 650 is 6.5.",
+            "maximum": 10000,
+            "minimum": -10000
+          },
+          "player_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "PlayerView": {
         "type": "object",
         "required": [
@@ -5793,6 +6177,43 @@
           }
         },
         "additionalProperties": false
+      },
+      "PublisherView": {
+        "type": "object",
+        "description": "Who fantavoti come from. Its id is what an account gives a league to follow.",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishersView": {
+        "type": "object",
+        "required": [
+          "publishers"
+        ],
+        "properties": {
+          "publishers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublisherView"
+            },
+            "description": "Oldest first."
+          }
+        }
       },
       "Quotas": {
         "type": "object",
