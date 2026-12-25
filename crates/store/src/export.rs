@@ -1,6 +1,7 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::teams::release_departed;
 use crate::{Account, Db, Error, Grant, Passkey, Role, TokenHash};
 
 /// What a membership is called once its account is deleted.
@@ -150,7 +151,8 @@ impl Db {
 
     /// Deletes an account and everything hanging off it: sessions, passkeys, grants, refresh
     /// tokens, codes and sign-in links to its address. Its league memberships stay, so other
-    /// members' history does, but end and lose their name. A league it owned passes to its
+    /// members' history does, but end and lose their name, and their teams put every player they
+    /// hold back in the pool with no refund. A league it owned passes to its
     /// longest-standing admin, else its longest-standing member, and is deleted when nobody with
     /// an account is left. Then waits for the replica to drop
     /// `session`, the one asking, as sign-out does; unlike sign-out it does not fail when the
@@ -170,14 +172,16 @@ impl Db {
         )
         .fetch_all(&mut *tx)
         .await?;
-        sqlx::query!(
+        let ended = sqlx::query_scalar!(
             "UPDATE league_members SET display_name = $2, left_at = coalesce(left_at, now())
-             WHERE account_id = $1",
+             WHERE account_id = $1
+             RETURNING id",
             account_id,
             DELETED_MEMBER,
         )
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
+        release_departed(&mut tx, &ended).await?;
         for league_id in owned {
             let successor = sqlx::query_scalar!(
                 "SELECT id FROM league_members

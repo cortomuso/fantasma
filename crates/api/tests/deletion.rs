@@ -245,12 +245,18 @@ async fn deleting_the_account_cuts_everything_off(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn a_deleted_owner_leaves_the_league_to_its_members(pool: PgPool) {
+async fn a_deleted_owner_leaves_the_league_and_its_players_to_its_members(pool: PgPool) {
     let app = App::new(pool).await;
     let client = app.public_client().await;
     let cookie = app.signed_in("mario@example.it").await;
     let mario = account_id(&app, &cookie).await;
-    let luigi_token = access_token(&app, &client, "luigi@example.it", "leagues:read").await;
+    let luigi_token = access_token(
+        &app,
+        &client,
+        "luigi@example.it",
+        "leagues:read leagues:write",
+    )
+    .await;
     let luigi =
         uuid::Uuid::parse_str(claims(&luigi_token)["sub"].as_str().expect("sub")).expect("uuid");
     let league = app
@@ -274,6 +280,70 @@ async fn a_deleted_owner_leaves_the_league_to_its_members(pool: PgPool) {
         .accept_invite(&[7; 32], luigi, "Luigi")
         .await
         .expect("join");
+    let (season_id, lautaro): (uuid::Uuid, uuid::Uuid) = sqlx::query_as(
+        "WITH serie_a AS (
+             INSERT INTO competitions (name, source, source_id, licence)
+             VALUES ('Serie A', 'wikidata', 'Q15804', 'CC0-1.0') RETURNING id
+         ), season AS (
+             INSERT INTO seasons (competition_id, name, starts_on, ends_on, source, source_id,
+                                  licence)
+             SELECT id, '2026-27', '2026-08-23', '2027-05-30', 'wikidata', 'Q1', 'CC0-1.0'
+             FROM serie_a
+             RETURNING id
+         ), inter AS (
+             INSERT INTO clubs (name, source, source_id, licence)
+             VALUES ('Inter', 'wikidata', 'Q631', 'CC0-1.0') RETURNING id
+         ), entered AS (
+             INSERT INTO season_clubs (season_id, club_id, source, licence)
+             SELECT season.id, inter.id, 'wikidata', 'CC0-1.0' FROM season, inter
+             RETURNING season_id, club_id
+         ), lautaro AS (
+             INSERT INTO players (name, source, source_id, licence)
+             VALUES ('Lautaro', 'wikidata', 'Q25929326', 'CC0-1.0') RETURNING id
+         )
+         INSERT INTO squad_members (season_id, club_id, player_id, role, revision_id, source,
+                                    licence)
+         SELECT season_id, club_id, lautaro.id, 'forward', 1, 'wikidata', 'CC0-1.0'
+         FROM entered, lautaro
+         RETURNING season_id, player_id",
+    )
+    .fetch_one(app.db.write())
+    .await
+    .expect("season");
+    let rules = serde_json::to_string(&fantasma_domain::classic()).expect("rules");
+    let Ok(AddedSeason::Added(league_season)) = app
+        .db
+        .add_season(mario, league.id, season_id, 1, &rules)
+        .await
+        .expect("add season")
+    else {
+        panic!("season not added");
+    };
+    let mut teams = Vec::new();
+    for account_id in [mario, luigi] {
+        let Ok(CreatedTeam::Created(team)) = app
+            .db
+            .create_team(account_id, league.id, league_season.id, None, "Team")
+            .await
+            .expect("create team")
+        else {
+            panic!("team not created");
+        };
+        teams.push(team.id);
+    }
+    let [marios, luigis] = teams[..] else {
+        panic!("two teams");
+    };
+    sqlx::query(
+        "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)
+         VALUES ($1, $2, $3, 'forward', 120)",
+    )
+    .bind(marios)
+    .bind(league_season.id)
+    .bind(lautaro)
+    .execute(app.db.write())
+    .await
+    .expect("Mario holds Lautaro");
 
     let response = app.send(delete(Some(&cookie), Some(ORIGIN))).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
@@ -294,6 +364,30 @@ async fn a_deleted_owner_leaves_the_league_to_its_members(pool: PgPool) {
     .await;
     assert_eq!(members["members"].as_array().expect("members").len(), 1);
     assert_eq!(members["members"][0]["display_name"], "Luigi");
+
+    let teams = format!(
+        "/v1/leagues/{}/seasons/{}/teams",
+        league.id, league_season.id
+    );
+    let marios_team = json(app.send(get(format!("{teams}/{marios}"))).await).await;
+    assert_eq!(marios_team["roster"], json!([]));
+    assert_eq!(marios_team["credits"], 500 - 120);
+    let bought = app
+        .send(
+            Request::post(format!("{teams}/{luigis}/players"))
+                .header(header::AUTHORIZATION, &bearer)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"player_id": lautaro, "price": 1}).to_string(),
+                ))
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(
+        bought.status(),
+        StatusCode::CREATED,
+        "Lautaro is back in the pool"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

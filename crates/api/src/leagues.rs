@@ -323,6 +323,10 @@ pub(crate) fn refused(refusal: Refusal, owner: &str) -> Response {
             "the caller's role in the league does not allow this",
         ),
         Refusal::Owner => problem(StatusCode::CONFLICT, owner),
+        Refusal::Frozen(team_id) => problem(
+            StatusCode::CONFLICT,
+            &format!("the member who plays team {team_id} has left the league"),
+        ),
     }
 }
 
@@ -574,7 +578,8 @@ pub async fn change_role(
 }
 
 /// Ends a membership. Members may leave, except the owner, who hands the league over first.
-/// Admins remove plain members; the owner removes anyone.
+/// Admins remove plain members; the owner removes anyone. The member's teams put their players
+/// back in the pool with no refund.
 #[utoipa::path(
     delete,
     path = "/v1/leagues/{league_id}/members/{member_id}",

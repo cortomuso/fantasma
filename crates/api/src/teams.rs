@@ -409,7 +409,7 @@ pub async fn read(
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such league, league season or team, or the caller is not in the league", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The roster or the player's role is full, the team cannot afford the price, or a team holds the player", body = Problem, content_type = "application/problem+json")
+        (status = 409, description = "The roster or the player's role is full, the team cannot afford the price, a team holds the player, or the team's member has left the league", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn buy(
@@ -474,7 +474,8 @@ pub async fn buy(
         (status = 204, description = "Released"),
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "No such league, league season or team, the team does not hold the player, or the caller is not in the league", body = Problem, content_type = "application/problem+json")
+        (status = 404, description = "No such league, league season or team, the team does not hold the player, or the caller is not in the league", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The team's member has left the league", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn release(
@@ -529,7 +530,7 @@ pub async fn release(
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such league, league season or team, or the caller is not in the league", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "A team's roster after the trade breaks the rules", body = Problem, content_type = "application/problem+json")
+        (status = 409, description = "A team's roster after the trade breaks the rules, or a team's member has left the league", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn trade(

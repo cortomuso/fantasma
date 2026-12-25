@@ -453,8 +453,9 @@ pub async fn export(
 
 /// Deletes the signed-in account and everything Fantasma keeps about it. Applications lose
 /// access at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.
-/// Leagues keep the account's past as "Deleted user"; a league it owned passes to its
-/// longest-standing admin, else member, or is deleted when nobody is left.
+/// Leagues keep the account's past as "Deleted user", and its teams put their players back in the
+/// pool with no refund; a league it owned passes to its longest-standing admin, else member, or is
+/// deleted when nobody is left.
 #[utoipa::path(
     delete,
     path = "/account",

@@ -1084,3 +1084,181 @@ async fn a_trade_needs_two_teams_of_the_league_and_players_they_hold(pool: PgPoo
     );
     assert_eq!(s.team(&s.owner, marios).await["roster"], json!([]));
 }
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_member_who_leaves_puts_their_players_back_and_their_team_stays_readable(pool: PgPool) {
+    let s = setup(pool).await;
+    let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let luigis = luigis["id"].as_str().expect("id");
+    let marios = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let marios = marios["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await;
+    let barella = s.sign("Barella", "midfielder").await;
+    for (player_id, price) in [(lautaro, 120), (barella, 30)] {
+        let bought = s
+            .buy(
+                &s.owner,
+                luigis,
+                json!({"player_id": player_id, "price": price}),
+            )
+            .await;
+        assert_eq!(bought.status(), StatusCode::CREATED);
+    }
+
+    let left = s
+        .call(
+            Method::DELETE,
+            &format!("/v1/leagues/{}/members/{}", s.league.id, s.luigi_member),
+            &s.member,
+            None,
+        )
+        .await;
+    assert_eq!(left.status(), StatusCode::NO_CONTENT);
+
+    let read = s.team(&s.owner, luigis).await;
+    assert_eq!(read["member_id"], s.luigi_member.to_string());
+    assert_eq!(read["roster"], json!([]));
+    assert_eq!(
+        read["roles"],
+        json!({"goalkeeper": 0, "defender": 0, "midfielder": 0, "forward": 0})
+    );
+    assert_eq!(
+        read["credits"],
+        500 - 120 - 30,
+        "players who go back with their member refund nothing"
+    );
+    let listed = json(s.call(Method::GET, &s.teams, &s.owner, None).await).await;
+    let listed: Vec<&str> = listed["teams"]
+        .as_array()
+        .expect("teams")
+        .iter()
+        .map(|team| team["id"].as_str().expect("id"))
+        .collect();
+    assert!(listed.contains(&luigis), "{listed:?}");
+    for player_id in [lautaro, barella] {
+        let bought = s
+            .buy(
+                &s.owner,
+                marios,
+                json!({"player_id": player_id, "price": 1}),
+            )
+            .await;
+        assert_eq!(bought.status(), StatusCode::CREATED, "back in the pool");
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_team_whose_member_left_takes_no_purchase_release_or_trade(pool: PgPool) {
+    let s = setup(pool).await;
+    let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let luigis = luigis["id"].as_str().expect("id");
+    let marios = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let marios = marios["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await;
+    let barella = s.sign("Barella", "midfielder").await;
+    for (team_id, player_id, price) in [(luigis, lautaro, 120), (marios, barella, 30)] {
+        let bought = s
+            .buy(
+                &s.owner,
+                team_id,
+                json!({"player_id": player_id, "price": price}),
+            )
+            .await;
+        assert_eq!(bought.status(), StatusCode::CREATED);
+    }
+    let removed = s
+        .call(
+            Method::DELETE,
+            &format!("/v1/leagues/{}/members/{}", s.league.id, s.luigi_member),
+            &s.owner,
+            None,
+        )
+        .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+
+    let frozen = format!("the member who plays team {luigis} has left the league");
+    for response in [
+        s.buy(&s.owner, luigis, json!({"player_id": lautaro, "price": 1}))
+            .await,
+        s.release(&s.owner, luigis, &lautaro.to_string()).await,
+        s.trade(
+            &s.owner,
+            json!({"teams": [marios, luigis], "players": [barella]}),
+        )
+        .await,
+    ] {
+        let refused = assert_problem(response, StatusCode::CONFLICT).await;
+        assert_eq!(refused["detail"], frozen);
+    }
+    let luigis_team = s.team(&s.owner, luigis).await;
+    assert_eq!(luigis_team["roster"], json!([]));
+    assert_eq!(luigis_team["credits"], 500 - 120);
+    let marios_team = s.team(&s.owner, marios).await;
+    assert_eq!(marios_team["roster"][0]["player_id"], barella.to_string());
+    assert_eq!(marios_team["credits"], 500 - 30, "nothing written");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_member_who_rejoins_starts_a_new_team_and_the_old_one_stays(pool: PgPool) {
+    let s = setup(pool).await;
+    let sub =
+        |token: &str| Uuid::parse_str(claims(token)["sub"].as_str().expect("sub")).expect("uuid");
+    let old = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let old = old["id"].as_str().expect("id");
+    let removed = s
+        .call(
+            Method::DELETE,
+            &format!("/v1/leagues/{}/members/{}", s.league.id, s.luigi_member),
+            &s.owner,
+            None,
+        )
+        .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    s.app
+        .db
+        .create_invite(
+            sub(&s.owner),
+            s.league.id,
+            &[2; 32],
+            std::time::Duration::from_hours(1),
+            None,
+        )
+        .await
+        .expect("invite")
+        .expect("allowed");
+    let Joined::Joined(rejoined) = s
+        .app
+        .db
+        .accept_invite(&[2; 32], sub(&s.member), "Luigi")
+        .await
+        .expect("rejoin")
+    else {
+        panic!("not rejoined");
+    };
+
+    assert_problem(
+        s.create(
+            &s.owner,
+            json!({"name": "Luigi City", "member_id": s.luigi_member}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let response = s.create(&s.member, json!({"name": "Luigi City"})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let new = json(response).await;
+    assert_eq!(new["member_id"], rejoined.member_id.to_string());
+
+    let kept = s.team(&s.member, old).await;
+    assert_eq!(kept["name"], "Luigi United");
+    assert_eq!(kept["member_id"], s.luigi_member.to_string());
+    let listed = json(s.call(Method::GET, &s.teams, &s.member, None).await).await;
+    let listed: Vec<&str> = listed["teams"]
+        .as_array()
+        .expect("teams")
+        .iter()
+        .map(|team| team["id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(listed, [old, new["id"].as_str().expect("id")]);
+}

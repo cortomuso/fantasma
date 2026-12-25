@@ -79,19 +79,27 @@ const FITS: fn(&str, Uuid, &[RosterEntry]) -> Result<(), ()> = |_, _, _| Ok(());
 /// Refunds half the price, rounded down.
 const HALF: fn(&str, i32) -> Result<i32, ()> = |_, price| Ok(price / 2);
 
+/// How many connections to the test database are blocked on a lock.
+async fn lock_waiters(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("waiters")
+}
+
 /// Waits until a connection to the test database is blocked on a lock.
 async fn wait_for_a_lock_waiter(pool: &PgPool) {
-    loop {
-        let waiting: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM pg_stat_activity
-                            WHERE datname = current_database() AND wait_event_type = 'Lock')",
-        )
-        .fetch_one(pool)
-        .await
-        .expect("waiters");
-        if waiting {
-            return;
-        }
+    while lock_waiters(pool).await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Waits until `task` blocks on a lock behind one other connection, or ends.
+async fn wait_until_blocked<T>(pool: &PgPool, task: &tokio::task::JoinHandle<T>) {
+    while !task.is_finished() && lock_waiters(pool).await < 2 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
@@ -1048,5 +1056,286 @@ async fn a_trade_moves_only_players_the_two_teams_of_the_callers_league_hold(poo
     assert_eq!(
         f.db.roster_entries(peachs.id).await.expect("entries"),
         [peachs_thuram]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn members_who_leave_or_are_removed_put_their_players_back_in_the_pool(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let peach = account(&pool, "peach@example.it").await;
+    let peach_member = join(&f.db, f.mario, &f.league, peach, 2).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let peachs = created(f.create(peach, None, "Peach FC").await);
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let barella = f.signed(&pool, "Barella", Position::Midfielder).await;
+    let thuram = f.signed(&pool, "Thuram", Position::Forward).await;
+    let luigis_lautaro = bought(f.buy(f.mario, &luigis, lautaro, 120, ADMITTED).await);
+    bought(f.buy(f.mario, &luigis, barella, 30, ADMITTED).await);
+    let Ok(Released::Released(sold)) = f.release(f.mario, &luigis, barella, HALF).await else {
+        panic!("not released");
+    };
+    let peachs_thuram = bought(f.buy(f.mario, &peachs, thuram, 10, ADMITTED).await);
+
+    f.db.remove_member(f.mario, f.league.id, f.luigi_member)
+        .await
+        .expect("remove")
+        .expect("allowed");
+    f.db.remove_member(peach, f.league.id, peach_member)
+        .await
+        .expect("leave")
+        .expect("allowed");
+
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        [
+            RosterEntry {
+                refund: Some(0),
+                ..luigis_lautaro
+            },
+            sold
+        ],
+        "a removed member's players go back with no refund; an earlier release keeps its refund"
+    );
+    assert_eq!(
+        f.db.roster_entries(peachs.id).await.expect("entries"),
+        [RosterEntry {
+            refund: Some(0),
+            ..peachs_thuram
+        }],
+        "so do the players of a member who leaves"
+    );
+    assert_eq!(
+        f.db.teams(f.season.id, None, 50).await.expect("teams"),
+        [luigis, peachs, marios.clone()],
+        "their teams stay"
+    );
+    for player in [lautaro, thuram] {
+        bought(f.buy(f.mario, &marios, player, 1, ADMITTED).await);
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_owners_players_go_back_in_the_pool_of_the_league_they_hand_over(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let marios_lautaro = bought(f.buy(f.mario, &marios, lautaro, 120, ADMITTED).await);
+
+    assert!(
+        f.db.delete_account(f.mario, &[0; 32])
+            .await
+            .expect("delete account")
+    );
+
+    assert_eq!(
+        f.db.my_league(f.luigi, f.league.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Owner),
+        "the league passes to Luigi"
+    );
+    assert_eq!(
+        f.db.team(f.season.id, marios.id).await.expect("team"),
+        Some(marios.clone())
+    );
+    assert_eq!(
+        f.db.roster_entries(marios.id).await.expect("entries"),
+        [RosterEntry {
+            refund: Some(0),
+            ..marios_lautaro
+        }]
+    );
+    bought(f.buy(f.luigi, &luigis, lautaro, 1, ADMITTED).await);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_team_whose_member_left_takes_no_purchase_release_or_trade(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let barella = f.signed(&pool, "Barella", Position::Midfielder).await;
+    bought(f.buy(f.mario, &luigis, lautaro, 120, ADMITTED).await);
+    let marios_barella = bought(f.buy(f.mario, &marios, barella, 30, ADMITTED).await);
+    f.db.remove_member(f.mario, f.league.id, f.luigi_member)
+        .await
+        .expect("remove")
+        .expect("allowed");
+    let luigis_entries = f.db.roster_entries(luigis.id).await.expect("entries");
+
+    assert_eq!(
+        f.buy(f.mario, &luigis, lautaro, 1, ADMITTED).await,
+        Err(Refusal::Frozen(luigis.id))
+    );
+    assert_eq!(
+        f.release(f.mario, &luigis, lautaro, HALF).await,
+        Err(Refusal::Frozen(luigis.id))
+    );
+    for teams in [[&marios, &luigis], [&luigis, &marios]] {
+        assert_eq!(
+            f.trade(f.mario, teams, &[barella], FITS).await,
+            Err(Refusal::Frozen(luigis.id)),
+            "{}",
+            teams[0].name
+        );
+    }
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        luigis_entries,
+        "nothing written"
+    );
+    assert_eq!(
+        f.db.roster_entries(marios.id).await.expect("entries"),
+        [marios_barella]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_member_who_rejoins_plays_a_new_team_and_the_old_one_stays_frozen(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let old = created(f.create(f.luigi, None, "Luigi United").await);
+    f.db.remove_member(f.mario, f.league.id, f.luigi_member)
+        .await
+        .expect("remove")
+        .expect("allowed");
+    let rejoined = join(&f.db, f.mario, &f.league, f.luigi, 2).await;
+    assert_ne!(rejoined, f.luigi_member);
+    assert_eq!(
+        f.create(f.mario, Some(f.luigi_member), "Luigi City").await,
+        Err(Refusal::NotFound),
+        "the old membership has ended"
+    );
+
+    let new = created(f.create(f.luigi, None, "Luigi City").await);
+    assert_eq!(new.member_id, rejoined);
+    assert_eq!(
+        f.db.teams(f.season.id, None, 50).await.expect("teams"),
+        [old.clone(), new.clone()]
+    );
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    assert_eq!(
+        f.buy(f.mario, &old, lautaro, 1, ADMITTED).await,
+        Err(Refusal::Frozen(old.id))
+    );
+    bought(f.buy(f.mario, &new, lautaro, 1, ADMITTED).await);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_member_leaving_mid_purchase_sends_the_player_back_to_the_pool(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+
+    // Holding Luigi's team pauses Mario's purchase for it partway; Luigi leaves meanwhile.
+    let mut pause = pool.begin().await.expect("begin");
+    sqlx::query("SELECT FROM teams WHERE id = $1 FOR UPDATE")
+        .bind(luigis.id)
+        .execute(&mut *pause)
+        .await
+        .expect("hold the team");
+    let buying = {
+        let (db, league_id, season_id, team_id, mario) =
+            (f.db.clone(), f.league.id, f.season.id, luigis.id, f.mario);
+        tokio::spawn(async move {
+            db.buy_player(
+                mario,
+                league_id,
+                season_id,
+                team_id,
+                Purchase {
+                    player_id: lautaro,
+                    price: 120,
+                },
+                ADMITTED,
+            )
+            .await
+            .expect("buy")
+        })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let leaving = {
+        let (db, league_id, luigi, member_id) =
+            (f.db.clone(), f.league.id, f.luigi, f.luigi_member);
+        tokio::spawn(async move {
+            db.remove_member(luigi, league_id, member_id)
+                .await
+                .expect("leave")
+        })
+    };
+    wait_until_blocked(&pool, &leaving).await;
+    pause.commit().await.expect("commit");
+
+    assert!(matches!(buying.await.expect("task"), Ok(Bought::Bought(_))));
+    assert_eq!(leaving.await.expect("task"), Ok(()));
+    let entries = f.db.roster_entries(luigis.id).await.expect("entries");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (entry.player_id, entry.refund))
+            .collect::<Vec<_>>(),
+        [(lautaro, Some(0))],
+        "the purchase lands first and goes back with Luigi"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_purchase_mid_departure_finds_the_team_frozen(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let thuram = f.signed(&pool, "Thuram", Position::Forward).await;
+    bought(f.buy(f.mario, &luigis, lautaro, 120, ADMITTED).await);
+
+    // Holding Luigi's entry pauses his leaving after it ends his membership; Mario buys meanwhile.
+    let mut pause = pool.begin().await.expect("begin");
+    sqlx::query("SELECT FROM roster_entries WHERE team_id = $1 FOR UPDATE")
+        .bind(luigis.id)
+        .execute(&mut *pause)
+        .await
+        .expect("hold the entry");
+    let leaving = {
+        let (db, league_id, luigi, member_id) =
+            (f.db.clone(), f.league.id, f.luigi, f.luigi_member);
+        tokio::spawn(async move {
+            db.remove_member(luigi, league_id, member_id)
+                .await
+                .expect("leave")
+        })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let buying = {
+        let (db, league_id, season_id, team_id, mario) =
+            (f.db.clone(), f.league.id, f.season.id, luigis.id, f.mario);
+        tokio::spawn(async move {
+            db.buy_player(
+                mario,
+                league_id,
+                season_id,
+                team_id,
+                Purchase {
+                    player_id: thuram,
+                    price: 10,
+                },
+                ADMITTED,
+            )
+            .await
+            .expect("buy")
+        })
+    };
+    wait_until_blocked(&pool, &buying).await;
+    pause.commit().await.expect("commit");
+
+    assert_eq!(leaving.await.expect("task"), Ok(()));
+    assert_eq!(buying.await.expect("task"), Err(Refusal::Frozen(luigis.id)));
+    let entries = f.db.roster_entries(luigis.id).await.expect("entries");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (entry.player_id, entry.refund))
+            .collect::<Vec<_>>(),
+        [(lautaro, Some(0))]
     );
 }
