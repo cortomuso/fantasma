@@ -109,7 +109,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.\nLeagues keep the account's past as \"Deleted user\", and its teams put their players back in the\npool with no refund; a league it owned passes to its longest-standing admin, else member, or is\ndeleted when nobody is left.",
+        "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.\nLeagues keep the account's past as \"Deleted user\", and its teams put their players back in the\npool with no refund; a league it owned passes to its longest-standing admin, else member, or is\ndeleted when nobody is left. What its publishers sent stays too, from a \"Deleted publisher\".",
         "operationId": "delete",
         "responses": {
           "204": {
@@ -4642,7 +4642,9 @@
           "refresh_tokens",
           "memberships",
           "teams",
-          "lineups"
+          "lineups",
+          "publishers",
+          "fantavoti_sets"
         ],
         "properties": {
           "account": {
@@ -4651,6 +4653,13 @@
           "exported_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "fantavoti_sets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FantavotiSetExport"
+            },
+            "description": "Every version of the fantavoti those publishers sent, oldest first."
           },
           "format": {
             "type": "string",
@@ -4682,6 +4691,13 @@
             "items": {
               "$ref": "#/components/schemas/PasskeyView"
             }
+          },
+          "publishers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublisherView"
+            },
+            "description": "The publishers the account sends fantavoti as, oldest first."
           },
           "refresh_tokens": {
             "type": "array",
@@ -4886,6 +4902,48 @@
           "token": {
             "type": "string",
             "description": "The anti-forgery token the account page carried."
+          }
+        }
+      },
+      "FantavotiSetExport": {
+        "type": "object",
+        "description": "A set without its fantavoti: `GET /v1/publishers/{publisher_id}/fantavoti/{id}` has them.",
+        "required": [
+          "id",
+          "publisher_id",
+          "season_id",
+          "matchday",
+          "formula",
+          "version",
+          "published_at"
+        ],
+        "properties": {
+          "formula": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publisher_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

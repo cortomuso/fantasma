@@ -20,6 +20,7 @@ use crate::leagues::Role;
 use crate::lineups::LineupView;
 use crate::pages::{escape, page, page_with_passkeys};
 use crate::passkeys::{PasskeyView, remove_token};
+use crate::publishers::PublisherView;
 use crate::{AppState, Problem, scopes};
 
 /// What a withdraw button acts on; its token is bound to this and the client.
@@ -349,6 +350,23 @@ pub struct LineupExport {
     lineup: LineupView,
 }
 
+/// A set without its fantavoti: `GET /v1/publishers/{publisher_id}/fantavoti/{id}` has them.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FantavotiSetExport {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    publisher_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    season_id: Uuid,
+    matchday: i16,
+    formula: String,
+    version: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    published_at: OffsetDateTime,
+}
+
 /// Everything Fantasma keeps about the account. Secrets are never stored, so none appear.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AccountExport {
@@ -374,6 +392,10 @@ pub struct AccountExport {
     /// Every lineup the account submitted, for its own teams or, running a league, for other
     /// members', oldest first.
     lineups: Vec<LineupExport>,
+    /// The publishers the account sends fantavoti as, oldest first.
+    publishers: Vec<PublisherView>,
+    /// Every version of the fantavoti those publishers sent, oldest first.
+    fantavoti_sets: Vec<FantavotiSetExport>,
 }
 
 impl From<AccountData> for AccountExport {
@@ -438,6 +460,24 @@ impl From<AccountData> for AccountExport {
                     lineup: record.lineup.into(),
                 })
                 .collect(),
+            publishers: data
+                .publishers
+                .into_iter()
+                .map(PublisherView::from)
+                .collect(),
+            fantavoti_sets: data
+                .fantavoti_sets
+                .into_iter()
+                .map(|set| FantavotiSetExport {
+                    id: set.id,
+                    publisher_id: set.publisher_id,
+                    season_id: set.season_id,
+                    matchday: set.matchday,
+                    formula: set.formula,
+                    version: set.version,
+                    published_at: set.published_at,
+                })
+                .collect(),
         }
     }
 }
@@ -481,7 +521,7 @@ pub async fn export(
 /// access at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.
 /// Leagues keep the account's past as "Deleted user", and its teams put their players back in the
 /// pool with no refund; a league it owned passes to its longest-standing admin, else member, or is
-/// deleted when nobody is left.
+/// deleted when nobody is left. What its publishers sent stays too, from a "Deleted publisher".
 #[utoipa::path(
     delete,
     path = "/account",

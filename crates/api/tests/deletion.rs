@@ -8,7 +8,7 @@ use common::{
     form, json, location, query, text, token_request,
 };
 use fantasma_api::{RECENT_SIGN_IN, SESSION_COOKIE};
-use fantasma_store::{AddedSeason, Client, CreatedTeam};
+use fantasma_store::{AddedSeason, Client, CreatedPublisher, CreatedTeam};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -118,7 +118,7 @@ async fn exports_everything_but_secrets(pool: PgPool) {
         .await
         .expect("league")
         .expect("account");
-    let season_id = sqlx::query_scalar(
+    let season_id: uuid::Uuid = sqlx::query_scalar(
         "WITH serie_a AS (
              INSERT INTO competitions (name, source, source_id, licence)
              VALUES ('Serie A', 'wikidata', 'Q15804', 'CC0-1.0') RETURNING id
@@ -158,6 +158,29 @@ async fn exports_everything_but_secrets(pool: PgPool) {
     .execute(app.db.write())
     .await
     .expect("lineup");
+    let Ok(CreatedPublisher::Created(publisher)) =
+        app.db.create_publisher(mario, "Voti del bar").await
+    else {
+        panic!("publisher not created");
+    };
+    let set_id: uuid::Uuid = sqlx::query_scalar(
+        "WITH matchday AS (
+             INSERT INTO matchdays (season_id, number, source, licence)
+             VALUES ($2, 3, 'openfootball', 'CC0-1.0')
+         ), formula AS (
+             INSERT INTO fantavoto_formulas (hash, source) VALUES (sha256('vote'), 'vote')
+         )
+         INSERT INTO fantavoti_sets (publisher_id, season_id, matchday, formula_hash, version,
+                                     players, fantavoti, published_at)
+         VALUES ($1, $2, 3, sha256('vote'), 1, ARRAY[$3], '{650}', '2026-09-15T10:00:00Z')
+         RETURNING id",
+    )
+    .bind(publisher.id)
+    .bind(season_id)
+    .bind(player)
+    .fetch_one(app.db.write())
+    .await
+    .expect("set");
 
     let response = app.get("/account/export", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -214,6 +237,26 @@ async fn exports_everything_but_secrets(pool: PgPool) {
             "late": false,
             "submitted_by": league.member_id,
             "submitted_at": "2026-09-12T10:00:00Z",
+        }])
+    );
+    assert_eq!(
+        export["publishers"],
+        json!([{
+            "id": publisher.id,
+            "name": "Voti del bar",
+            "created_at": export["publishers"][0]["created_at"],
+        }])
+    );
+    assert_eq!(
+        export["fantavoti_sets"],
+        json!([{
+            "id": set_id,
+            "publisher_id": publisher.id,
+            "season_id": season_id,
+            "matchday": 3,
+            "formula": "vote",
+            "version": 1,
+            "published_at": "2026-09-15T10:00:00Z",
         }])
     );
     let session = cookie.split_once('=').expect("cookie").1;

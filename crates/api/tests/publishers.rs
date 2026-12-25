@@ -3,7 +3,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
-use common::{App, access_token, assert_problem, claims, json};
+use common::{App, ORIGIN, access_token, assert_problem, json};
 use fantasma_store::Client;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -215,25 +215,48 @@ async fn an_account_has_at_most_ten_publishers(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn a_deleted_account_creates_no_publisher(pool: PgPool) {
-    let s = setup(pool.clone()).await;
-    let sub = Uuid::parse_str(claims(&s.luigi)["sub"].as_str().expect("sub")).expect("uuid");
-    sqlx::query("DELETE FROM accounts WHERE id = $1")
-        .bind(sub)
-        .execute(&pool)
-        .await
-        .expect("delete");
-    assert_problem(
-        s.call(
+async fn a_token_that_outlives_its_account_publishes_nothing(pool: PgPool) {
+    let s = setup(pool).await;
+    let body = s.body(FORMULA, &[650]);
+    let set = s.published(&body).await;
+    let read = format!(
+        "{}/fantavoti/{}",
+        s.publisher,
+        set["id"].as_str().expect("id")
+    );
+    let cookie = s.app.signed_in("mario@example.it").await;
+    let deleted = s
+        .app
+        .send(
+            Request::delete("/account")
+                .header(header::COOKIE, cookie)
+                .header(header::ORIGIN, ORIGIN)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+
+    let listed = s.call(Method::GET, "/v1/publishers", &s.mario, None).await;
+    assert_eq!(json(listed).await, json!({"publishers": []}));
+    let name = json!({"name": "Voti del bar"});
+    for (method, uri, body, status) in [
+        (
             Method::POST,
             "/v1/publishers",
-            &s.luigi,
-            Some(&json!({"name": "Voti di Luigi"})),
-        )
-        .await,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await;
+            Some(&name),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            Method::PUT,
+            &*s.matchday("1"),
+            Some(&body),
+            StatusCode::NOT_FOUND,
+        ),
+        (Method::GET, &*read, None, StatusCode::NOT_FOUND),
+    ] {
+        assert_problem(s.call(method, uri, &s.mario, body).await, status).await;
+    }
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
