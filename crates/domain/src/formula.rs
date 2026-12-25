@@ -13,7 +13,8 @@ pub const MAX_SOURCE: usize = 4096;
 /// Stack for compiling a formula; only touched as deep as the formula nests.
 const COMPILE_STACK: usize = 64 * 1024 * 1024;
 /// Comprehension iterations one evaluation may run, across every `map`, `filter` and `all`.
-pub const MAX_ITERATIONS: u64 = 10_000;
+/// Saving rules evaluates `team_score` two dozen times, so this bounds that too.
+pub const MAX_ITERATIONS: u64 = 1_000;
 
 /// Where a formula plugs into scoring, and so what it can see and must return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -473,6 +474,32 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn a_defence_modifier_written_the_long_way_is_within_the_bounds() {
+        let defenders = "players.filter(p, p.role == 'defender')";
+        let best_three = format!(
+            "{defenders}.filter(d, {defenders}.filter(e, e.fantavoto > d.fantavoto).size() < 3)\
+             .map(d, d.fantavoto).sum() / 3"
+        );
+        let tiers = [(700, 600), (675, 500), (650, 300), (625, 200), (600, 100)]
+            .map(|(average, bonus)| format!("{best_three} >= {average} ? {bonus} : "))
+            .concat();
+        let formula = Formula::compile(
+            Hook::TeamScore,
+            &format!("players.map(p, p.fantavoto).sum() + ({defenders}.size() < 4 ? 0 : {tiers}0)"),
+        )
+        .expect("compile");
+        let back_five: Vec<Counted> = [700, 680, 650, 550, 500]
+            .map(|fantavoto| Counted {
+                role: Role::Defender,
+                fantavoto,
+            })
+            .to_vec();
+        assert_eq!(formula.team_score(&back_five, false), Ok(3080 + 500));
+        assert_eq!(formula.team_score(&back_five[..3], false), Ok(2030));
+        assert!(formula.team_score(&eleven(500), false).is_ok());
     }
 
     #[test]
