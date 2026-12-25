@@ -28,8 +28,8 @@ pub const CATALOG: &[Scope] = &[
         description: "Create and change your leagues, teams and lineups",
     },
     Scope {
-        name: "scores:submit",
-        description: "Submit fantavoti to your leagues",
+        name: "fantavoti:write",
+        description: "Publish fantavoti as you and see what you published",
     },
 ];
 
@@ -75,8 +75,8 @@ mod tests {
             assert_eq!(names().filter(|name| *name == scope.name).count(), 1);
         }
         assert_eq!(
-            find("scores:submit").map(|scope| scope.name),
-            Some("scores:submit")
+            find("fantavoti:write").map(|scope| scope.name),
+            Some("fantavoti:write")
         );
     }
 }
