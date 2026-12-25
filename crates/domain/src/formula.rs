@@ -216,15 +216,28 @@ impl Formula {
                     ..Performance::default()
                 })
                 .map(drop),
-            Hook::TeamScore => {
-                let player = Counted {
-                    role: crate::Role::Midfielder,
-                    fantavoto: 600,
-                };
-                self.team_score(&[player; 11], true).map(drop)
-            }
+            Hook::TeamScore => self.check_team_score(),
             Hook::MatchResult => self.match_result(6600, 6600).map(drop),
         }
+    }
+
+    /// Tries every number of players a team can be left with, from a 4-4-2 down to nobody.
+    fn check_team_score(&self) -> Result<(), FormulaError> {
+        use crate::Role::{Defender as D, Forward as F, Goalkeeper as G, Midfielder as M};
+        let eleven = [G, D, D, D, D, M, M, M, M, F, F].map(|role| Counted {
+            role,
+            fantavoto: 600,
+        });
+        for count in (0..=eleven.len()).rev() {
+            for home in [true, false] {
+                self.team_score(&eleven[..count], home).map_err(|error| {
+                    FormulaError::Evaluation(format!(
+                        "with {count} players and `home` = {home}: {error}"
+                    ))
+                })?;
+            }
+        }
+        Ok(())
     }
 
     fn run(&self, bind: impl FnOnce(&mut Context<'_, 'static>)) -> Result<Value, FormulaError> {
@@ -275,7 +288,8 @@ impl Formula {
         self.integer(value)
     }
 
-    /// The team's total from `players`, the eleven who count.
+    /// The team's total from `players`, those who count: eleven at most, fewer when nobody on
+    /// the bench covers an absent starter.
     pub fn team_score(&self, players: &[Counted], home: bool) -> Result<i64, FormulaError> {
         debug_assert_eq!(self.hook, Hook::TeamScore);
         let players: Vec<Value> = players
@@ -418,6 +432,47 @@ mod tests {
             Formula::compile(Hook::TeamScore, "players.map("),
             Err(FormulaError::Syntax(_))
         ));
+    }
+
+    #[test]
+    fn team_score_is_tried_on_every_number_of_players_a_team_can_be_left_with() {
+        for (source, failure) in [
+            (
+                "players.map(p, p.fantavoto).sum() / players.size()",
+                "with 0 players and `home` = true: Division by zero",
+            ),
+            (
+                "players[10].fantavoto",
+                "with 10 players and `home` = true: ",
+            ),
+            (
+                "players.filter(p, p.role == 'forward')[0].fantavoto",
+                "with 9 players and `home` = true: ",
+            ),
+            ("1 / players.size()", "with 0 players and `home` = true: "),
+            (
+                "home ? 0 : 1 / players.size()",
+                "with 0 players and `home` = false: ",
+            ),
+            (
+                "players.map(p, p.vote).sum()",
+                "with 11 players and `home` = true: ",
+            ),
+        ] {
+            let error = Formula::compile(Hook::TeamScore, source)
+                .expect_err(source)
+                .to_string();
+            assert!(error.starts_with(failure), "{source}: {error}");
+        }
+        for source in [
+            "players.map(p, p.fantavoto).sum()",
+            "players.size() == 0 ? 0 : players.map(p, p.fantavoto).sum() / players.size() * 11",
+        ] {
+            assert!(
+                Formula::compile(Hook::TeamScore, source).is_ok(),
+                "{source}"
+            );
+        }
     }
 
     #[test]
