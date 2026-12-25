@@ -35,7 +35,7 @@ pub use registry::{
 };
 
 pub use rules::{Published, RulesVersion};
-pub use teams::{Bought, CreatedTeam, Purchase, RosterEntry, Team};
+pub use teams::{Bought, CreatedTeam, Moved, Purchase, Released, RosterEntry, Team, Traded};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 

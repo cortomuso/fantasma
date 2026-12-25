@@ -218,6 +218,15 @@ async fn invalid_rules_are_refused_with_the_reason(pool: PgPool) {
         refused["detail"],
         "team_score: uses `vote`, which this formula cannot see"
     );
+    let mut over_refunding = classic();
+    over_refunding["schema_version"] = json!(2);
+    over_refunding["releases"] = json!({"refund_percent": 101});
+    let refused = assert_problem(
+        s.publish(&s.owner, json!(2), over_refunding).await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(refused["detail"], "releases: refund_percent is above 100");
 
     let mut unknown_field = classic();
     unknown_field["salary_cap"] = json!(1);

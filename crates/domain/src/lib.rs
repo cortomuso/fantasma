@@ -6,9 +6,10 @@ pub mod rules;
 pub mod templates;
 
 pub use formula::{Counted, Formula, FormulaError, Hook, Performance};
-pub use roster::{Held, MIN_PRICE, Refused, RoleCounts, admit};
+pub use roster::{Entry, Held, MIN_PRICE, Refused, RoleCounts, Unfit, admit, fits};
 pub use rules::{
-    Checked, Formation, Invalid, Lineup, Points, Quota, Quotas, Roster, Rules, Substitutions,
+    Checked, Formation, Invalid, Lineup, Points, Quota, Quotas, Releases, Roster, Rules,
+    Substitutions,
 };
 pub use templates::{TEMPLATES, Template, classic, default_rules};
 

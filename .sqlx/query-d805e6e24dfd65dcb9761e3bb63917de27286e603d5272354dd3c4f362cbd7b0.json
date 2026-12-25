@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)\n               VALUES ($1, $2, $3, $4, $5)\n               RETURNING player_id, role AS \"role: Position\", price, acquired_at",
+  "query": "UPDATE roster_entries SET released_at = statement_timestamp(), refund = $2\n               WHERE id = $1\n               RETURNING player_id, role AS \"role: Position\", price, refund, acquired_at",
   "describe": {
     "columns": [
       {
@@ -50,6 +50,17 @@
       },
       {
         "ordinal": 3,
+        "name": "refund",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "refund"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "acquired_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -63,21 +74,6 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Uuid",
-        {
-          "Custom": {
-            "name": "player_position",
-            "kind": {
-              "Enum": [
-                "goalkeeper",
-                "defender",
-                "midfielder",
-                "forward"
-              ]
-            }
-          }
-        },
         "Int4"
       ]
     },
@@ -85,8 +81,9 @@
       false,
       false,
       false,
+      true,
       false
     ]
   },
-  "hash": "08b3de9055e1d6524c12580d7446d1d3845cf28b8b15aa8d36d907e41e7d601d"
+  "hash": "d805e6e24dfd65dcb9761e3bb63917de27286e603d5272354dd3c4f362cbd7b0"
 }

@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT player_id, role AS \"role: Position\", price, refund, acquired_at\n           FROM roster_entries WHERE team_id = $1\n           ORDER BY acquired_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "player_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "player_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "role: Position",
+        "type_info": {
+          "Custom": {
+            "name": "player_position",
+            "kind": {
+              "Enum": [
+                "goalkeeper",
+                "defender",
+                "midfielder",
+                "forward"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "price",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "price"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "refund",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "refund"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "acquired_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "acquired_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "8fa0368c184ac268198e09bb023e36ac1c305afb07cf67f3eeaa7d7583ff175b"
+}

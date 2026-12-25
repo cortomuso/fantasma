@@ -1,0 +1,102 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price,\n                                           acquired_at)\n               SELECT CASE team_id WHEN $2 THEN $3 ELSE $2 END, league_season_id, player_id,\n                      role, price, released_at\n               FROM roster_entries WHERE id = ANY($1)\n               RETURNING team_id, player_id, role AS \"role: Position\", price, refund,\n                         acquired_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "player_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "player_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role: Position",
+        "type_info": {
+          "Custom": {
+            "name": "player_position",
+            "kind": {
+              "Enum": [
+                "goalkeeper",
+                "defender",
+                "midfielder",
+                "forward"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "price",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "price"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "refund",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "refund"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "acquired_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "acquired_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "0d1be9a1b557f08f4f605d1cd8f3382bb87220652362c3be309ecc3b7a793e28"
+}
