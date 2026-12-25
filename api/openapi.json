@@ -2719,6 +2719,100 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/lineups": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Every team's lineup for a matchday, ordered by team id, each as the team's own read returns it.\nA lineup submitted moments ago may not be listed yet. The team's own read has it at once.",
+        "operationId": "list_matchday_lineups",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of lineups",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineupsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a team id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league, league season or matchday, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/leagues/{league_id}/seasons/{league_season_id}/rules": {
       "get": {
         "tags": [
@@ -3505,6 +3599,109 @@
           {
             "bearer": [
               "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/lineups/{matchday}/versions": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Every version of the lineup the team submitted for a matchday, oldest first. A version still\nhidden from the caller says nothing else. A lineup carried over from an earlier matchday is\namong that one's versions.",
+        "operationId": "list_lineup_versions",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of versions, empty when the team submitted none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineupVersionsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a version",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league, league season, team or matchday, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
             ]
           }
         ]
@@ -4742,6 +4939,70 @@
         },
         "additionalProperties": false
       },
+      "LineupVersionView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Only the member who plays the team sees it yet.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "hidden"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LineupView"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "visible"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "description": "One version of a team's lineup, as far as the caller may see it."
+      },
+      "LineupVersionsPage": {
+        "type": "object",
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Pass as `after` for the next page; absent on the last one."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineupVersionView"
+            },
+            "description": "Oldest first."
+          }
+        }
+      },
       "LineupView": {
         "type": "object",
         "description": "A submitted lineup.",
@@ -4808,6 +5069,29 @@
           "after_deadline",
           "on_submission"
         ]
+      },
+      "LineupsPage": {
+        "type": "object",
+        "required": [
+          "lineups"
+        ],
+        "properties": {
+          "lineups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamLineupView"
+            },
+            "description": "One for each team, ordered by team id."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after` for the next page; absent on the last one."
+          }
+        }
       },
       "MagicLink": {
         "type": "object",
@@ -6139,6 +6423,26 @@
             "format": "uuid"
           }
         }
+      },
+      "TeamLineupView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MatchdayLineupView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "team_id"
+            ],
+            "properties": {
+              "team_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "description": "What a team has for a matchday."
       },
       "TeamRosterView": {
         "allOf": [

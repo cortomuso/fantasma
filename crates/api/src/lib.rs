@@ -154,6 +154,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(teams::release))
         .routes(routes!(teams::trade))
         .routes(routes!(lineups::submit, lineups::read))
+        .routes(routes!(lineups::versions))
+        .routes(routes!(lineups::for_matchday))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
