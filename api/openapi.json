@@ -109,7 +109,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.\nLeagues keep the account's past as \"Deleted user\"; a league it owned passes to its\nlongest-standing admin, else member, or is deleted when nobody is left.",
+        "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.\nLeagues keep the account's past as \"Deleted user\", and its teams put their players back in the\npool with no refund; a league it owned passes to its longest-standing admin, else member, or is\ndeleted when nobody is left.",
         "operationId": "delete",
         "responses": {
           "204": {
@@ -2321,7 +2321,7 @@
         "tags": [
           "leagues"
         ],
-        "summary": "Ends a membership. Members may leave, except the owner, who hands the league over first.\nAdmins remove plain members; the owner removes anyone.",
+        "summary": "Ends a membership. Members may leave, except the owner, who hands the league over first.\nAdmins remove plain members; the owner removes anyone. The member's teams put their players\nback in the pool with no refund.",
         "operationId": "remove_member",
         "parameters": [
           {

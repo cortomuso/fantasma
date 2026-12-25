@@ -414,6 +414,23 @@ async fn lock_teams(
     Ok(rows.into_iter().next())
 }
 
+/// Puts every player the teams of `member_ids` hold back in the pool with no refund, as those
+/// memberships end: nobody is left to hold the credits.
+pub(crate) async fn release_departed(
+    connection: &mut PgConnection,
+    member_ids: &[Uuid],
+) -> Result<(), Error> {
+    sqlx::query!(
+        "UPDATE roster_entries SET released_at = statement_timestamp(), refund = 0
+         WHERE released_at IS NULL
+           AND team_id IN (SELECT id FROM teams WHERE member_id = ANY($1))",
+        member_ids,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 async fn roster_entries(
     executor: impl PgExecutor<'_>,
     team_id: Uuid,

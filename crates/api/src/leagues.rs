@@ -574,7 +574,8 @@ pub async fn change_role(
 }
 
 /// Ends a membership. Members may leave, except the owner, who hands the league over first.
-/// Admins remove plain members; the owner removes anyone.
+/// Admins remove plain members; the owner removes anyone. The member's teams put their players
+/// back in the pool with no refund.
 #[utoipa::path(
     delete,
     path = "/v1/leagues/{league_id}/members/{member_id}",

@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use sqlx::PgConnection;
 
+use crate::teams::release_departed;
 use crate::{Db, Error, TokenHash};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
@@ -349,8 +350,9 @@ impl Db {
         Ok(Ok(member))
     }
 
-    /// Ends a membership, keeping its row for the league's history. Members may leave, except
-    /// the owner; admins remove plain members and the owner removes anyone.
+    /// Ends a membership, keeping its row for the league's history, and puts every player its
+    /// teams hold back in the pool with no refund. Members may leave, except the owner; admins
+    /// remove plain members and the owner removes anyone.
     pub async fn remove_member(
         &self,
         account_id: Uuid,
@@ -379,6 +381,7 @@ impl Db {
         )
         .execute(&mut *tx)
         .await?;
+        release_departed(&mut tx, &[member.id]).await?;
         tx.commit().await?;
         Ok(Ok(()))
     }
