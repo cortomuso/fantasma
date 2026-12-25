@@ -3501,6 +3501,107 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/trades": {
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Trades players between two teams of the league season. Owner and admins. Each player moves\nfrom the team holding them to the other at the price paid for them, which the old team gets\nback in full and the new one pays. Afterwards both rosters must fit the league season's newest\nrules: their size, every role's max, and 1 credit kept for each place still empty.",
+        "operationId": "trade",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTrade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Traded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The teams are the same, no player is listed, or neither team holds a listed player",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league, league season or team, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A team's roster after the trade breaks the rules",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/players": {
       "get": {
         "tags": [
@@ -4579,6 +4680,27 @@
           }
         }
       },
+      "MovedView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RosterEntryView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "team_id"
+            ],
+            "properties": {
+              "team_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The team they joined."
+              }
+            }
+          }
+        ],
+        "description": "A player on the team they joined in a trade."
+      },
       "NewInvite": {
         "type": "object",
         "properties": {
@@ -4704,6 +4826,33 @@
           "name": {
             "type": "string",
             "description": "1 to 40 characters."
+          }
+        }
+      },
+      "NewTrade": {
+        "type": "object",
+        "description": "Players moving between two teams of the league season.",
+        "required": [
+          "teams",
+          "players"
+        ],
+        "properties": {
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "At least one. Each moves from whichever of the two teams holds them to the other.",
+            "minItems": 1
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Two different teams.",
+            "maxItems": 2,
+            "minItems": 2
           }
         }
       },
@@ -5846,6 +5995,21 @@
           },
           "token_type": {
             "type": "string"
+          }
+        }
+      },
+      "TradeView": {
+        "type": "object",
+        "required": [
+          "players"
+        ],
+        "properties": {
+          "players": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovedView"
+            },
+            "description": "Every player the trade moved, at the price their old team paid."
           }
         }
       },

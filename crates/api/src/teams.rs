@@ -2,9 +2,12 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use fantasma_domain::{Entry, Held, MIN_PRICE, Refused, Role, RoleCounts, Rules, admit};
+use fantasma_domain::{
+    Entry, Held, MIN_PRICE, Refused, Role, RoleCounts, Rules, Unfit, admit, fits,
+};
 use fantasma_store::{
-    Bought, CreatedTeam, Position as StoredPosition, Purchase, Released, RosterEntry, Team,
+    Bought, CreatedTeam, Moved, Position as StoredPosition, Purchase, Released, RosterEntry, Team,
+    Traded,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -119,6 +122,42 @@ pub struct NewPurchase {
     price: i32,
 }
 
+/// Players moving between two teams of the league season.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewTrade {
+    /// Two different teams.
+    #[schema(value_type = Vec<String>, min_items = 2, max_items = 2)]
+    teams: [Uuid; 2],
+    /// At least one. Each moves from whichever of the two teams holds them to the other.
+    #[schema(value_type = Vec<String>, min_items = 1)]
+    players: Vec<Uuid>,
+}
+
+/// A player on the team they joined in a trade.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MovedView {
+    /// The team they joined.
+    #[schema(value_type = String, format = "uuid")]
+    team_id: Uuid,
+    #[serde(flatten)]
+    entry: RosterEntryView,
+}
+
+impl From<Moved> for MovedView {
+    fn from(moved: Moved) -> Self {
+        Self {
+            team_id: moved.team_id,
+            entry: moved.entry.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TradeView {
+    /// Every player the trade moved, at the price their old team paid.
+    players: Vec<MovedView>,
+}
+
 fn role(position: StoredPosition) -> Role {
     match position {
         StoredPosition::Goalkeeper => Role::Goalkeeper,
@@ -176,6 +215,20 @@ fn rejected(refused: Refused, role: Role) -> Response {
             ),
         ),
     }
+}
+
+/// A trade that leaves `team_id` breaking a roster rule, as a response naming the team and the
+/// rule.
+fn unfitting(unfit: Unfit, team_id: Uuid) -> Response {
+    let rule = match unfit {
+        Unfit::OverSize => "more players than a roster holds".to_owned(),
+        Unfit::OverQuota(role) => format!("more {}s than the rules allow", role.name()),
+        Unfit::Unaffordable => format!("less than {MIN_PRICE} credit for each place still empty"),
+    };
+    problem(
+        StatusCode::CONFLICT,
+        &format!("the trade leaves team {team_id} with {rule}"),
+    )
 }
 
 /// Creates a team for the league season. Members create their own; the owner and admins create
@@ -452,6 +505,82 @@ pub async fn release(
         Released::NotHeld => Err(problem(
             StatusCode::NOT_FOUND,
             "the team does not hold the player",
+        )),
+    }
+}
+
+/// Trades players between two teams of the league season. Owner and admins. Each player moves
+/// from the team holding them to the other at the price paid for them, which the old team gets
+/// back in full and the new one pays. Afterwards both rosters must fit the league season's newest
+/// rules: their size, every role's max, and 1 credit kept for each place still empty.
+#[utoipa::path(
+    post,
+    path = "/v1/leagues/{league_id}/seasons/{league_season_id}/trades",
+    tag = "leagues",
+    params(
+        ("league_id" = String, Path, format = "uuid"),
+        ("league_season_id" = String, Path, format = "uuid")
+    ),
+    request_body = NewTrade,
+    security(("bearer" = ["leagues:write"])),
+    responses(
+        (status = 201, description = "Traded", body = TradeView),
+        (status = 400, description = "The teams are the same, no player is listed, or neither team holds a listed player", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "No valid access token"),
+        (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such league, league season or team, or the caller is not in the league", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "A team's roster after the trade breaks the rules", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn trade(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((league_id, league_season_id)): Path<(String, String)>,
+    request: Result<Json<NewTrade>, JsonRejection>,
+) -> Reply {
+    let account_id = bearer_account(&state, &headers, WRITE)?;
+    let league_id = id(&league_id)?;
+    let league_season_id = id(&league_season_id)?;
+    let NewTrade { teams, players } = body(request)?;
+    if teams[0] == teams[1] {
+        return Err(problem(
+            StatusCode::BAD_REQUEST,
+            "a trade is between two different teams",
+        ));
+    }
+    if players.is_empty() {
+        return Err(problem(
+            StatusCode::BAD_REQUEST,
+            "a trade moves at least one player",
+        ));
+    }
+    match state
+        .db
+        .trade(
+            account_id,
+            league_id,
+            league_season_id,
+            teams,
+            &players,
+            |document, team_id, entries| {
+                fits(&rules(document)?.roster, &held(entries))
+                    .map_err(|unfit| unfitting(unfit, team_id))
+            },
+        )
+        .await
+        .map_err(|error| database(&error))?
+        .map_err(|refusal| refused(refusal, ""))?
+    {
+        Traded::Traded(moved) => Ok(private(
+            StatusCode::CREATED,
+            TradeView {
+                players: moved.into_iter().map(MovedView::from).collect(),
+            },
+        )),
+        Traded::Refused(response) => Err(response),
+        Traded::NotHeld(player_id) => Err(problem(
+            StatusCode::BAD_REQUEST,
+            &format!("neither team holds player {player_id}"),
         )),
     }
 }

@@ -1,5 +1,5 @@
-//! A team's roster against its league season's rules: whether it may take one more player, and
-//! how far it is from full.
+//! A team's roster against its league season's rules: whether it may take one more player,
+//! whether it fits them as it stands, and how far it is from full.
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -142,6 +142,38 @@ pub fn admit(roster: &Roster, held: &Held, role: Role, price: u32) -> Result<(),
     Ok(())
 }
 
+/// How a roster breaks its rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfit {
+    /// More players than the roster's size.
+    OverSize,
+    /// More players of the role than its quota's max.
+    OverQuota(Role),
+    /// Less than [`MIN_PRICE`] left for each place still empty.
+    Unaffordable,
+}
+
+/// Whether a team may hold `held` as it stands: no more players than the roster's size or a
+/// role's max, and [`MIN_PRICE`] left for each place still empty. Role minimums are left to
+/// [`Held::complete`].
+pub fn fits(roster: &Roster, held: &Held) -> Result<(), Unfit> {
+    let players = held.roles.total();
+    if players > u16::from(roster.size) {
+        return Err(Unfit::OverSize);
+    }
+    if let Some(role) = Role::ALL
+        .into_iter()
+        .find(|&role| held.roles.of(role) > roster.roles.of(role).max)
+    {
+        return Err(Unfit::OverQuota(role));
+    }
+    let empty = i64::from(roster.size) - i64::from(players);
+    if held.credits(roster) < empty * i64::from(MIN_PRICE) {
+        return Err(Unfit::Unaffordable);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +215,25 @@ mod tests {
                 expected,
                 "{held:?} {role:?} for {price}"
             );
+        }
+    }
+
+    #[test]
+    fn classic_fits_rosters_within_size_quotas_and_credits() {
+        let roster = classic().roster;
+        for (held, expected) in [
+            (held(0, [0; 4]), Ok(())),
+            (held(500, [3, 8, 8, 6]), Ok(())),
+            // 24 places still empty keep 24 credits.
+            (held(476, [0, 0, 0, 1]), Ok(())),
+            (held(477, [0, 0, 0, 1]), Err(Unfit::Unaffordable)),
+            (held(600, [1, 0, 0, 0]), Err(Unfit::Unaffordable)),
+            (held(20, [3, 8, 8, 7]), Err(Unfit::OverSize)),
+            (held(20, [3, 8, 7, 7]), Err(Unfit::OverQuota(Forward))),
+            (held(4, [4, 0, 0, 0]), Err(Unfit::OverQuota(Goalkeeper))),
+            (held(0, [0, 9, 0, 0]), Err(Unfit::OverQuota(Defender))),
+        ] {
+            assert_eq!(fits(&roster, &held), expected, "{held:?}");
         }
     }
 

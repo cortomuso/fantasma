@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use fantasma_store::{
     AddedSeason, Bought, CreatedTeam, Db, Joined, LeagueSeason, MyLeague, Position, Purchase,
-    Refusal, Released, Role, RosterEntry, Team,
+    Refusal, Released, Role, RosterEntry, Team, Traded,
 };
 use serde_json::Value;
 use sqlx::PgPool;
@@ -74,6 +74,8 @@ async fn sign(pool: &PgPool, season_id: Uuid, club: &str, player: Uuid, role: Po
 
 /// A judge that admits every purchase.
 const ADMITTED: fn(&str, Position, &[RosterEntry]) -> Result<(), ()> = |_, _, _| Ok(());
+/// A judge that lets every team's roster stand.
+const FITS: fn(&str, Uuid, &[RosterEntry]) -> Result<(), ()> = |_, _, _| Ok(());
 /// Refunds half the price, rounded down.
 const HALF: fn(&str, i32) -> Result<i32, ()> = |_, price| Ok(price / 2);
 
@@ -216,6 +218,27 @@ impl Fixture {
             )
             .await
             .expect("release")
+    }
+
+    /// `account_id` trades `players` between `teams`, judged by `fits`.
+    async fn trade<E>(
+        &self,
+        account_id: Uuid,
+        teams: [&Team; 2],
+        players: &[Uuid],
+        fits: impl Fn(&str, Uuid, &[RosterEntry]) -> Result<(), E>,
+    ) -> Result<Traded<E>, Refusal> {
+        self.db
+            .trade(
+                account_id,
+                self.league.id,
+                self.season.id,
+                teams.map(|team| team.id),
+                players,
+                fits,
+            )
+            .await
+            .expect("trade")
     }
 
     async fn create(
@@ -828,5 +851,202 @@ async fn releases_reach_only_players_the_callers_league_teams_hold(pool: PgPool)
     assert_eq!(
         f.db.roster_entries(marios.id).await.expect("entries"),
         [held]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_trade_moves_players_at_their_price_once_both_rosters_fit(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let barella = f.signed(&pool, "Barella", Position::Midfielder).await;
+    let leao = f.signed(&pool, "Leao", Position::Forward).await;
+    let luigis_lautaro = bought(f.buy(f.mario, &luigis, lautaro, 120, ADMITTED).await);
+    let marios_barella = bought(f.buy(f.mario, &marios, barella, 30, ADMITTED).await);
+    let marios_leao = bought(f.buy(f.mario, &marios, leao, 50, ADMITTED).await);
+    sqlx::query(
+        "INSERT INTO league_rules (league_season_id, version, effective_from_matchday,
+                                   schema_version, document, created_by)
+         VALUES ($1, 2, 1, 2, '{\"schema_version\": 2, \"newest\": true}', $2)",
+    )
+    .bind(f.season.id)
+    .bind(f.league.member_id)
+    .execute(&pool)
+    .await
+    .expect("second rules version");
+
+    assert_eq!(
+        f.trade(
+            f.mario,
+            [&luigis, &marios],
+            &[lautaro, barella],
+            |_, team_id, _| {
+                if team_id == marios.id {
+                    Err("marios")
+                } else {
+                    Ok(())
+                }
+            }
+        )
+        .await,
+        Ok(Traded::Refused("marios"))
+    );
+    assert_eq!(
+        f.trade(f.luigi, [&luigis, &marios], &[lautaro, barella], FITS)
+            .await,
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        std::slice::from_ref(&luigis_lautaro),
+        "a refused trade writes nothing"
+    );
+    assert_eq!(
+        f.db.roster_entries(marios.id).await.expect("entries"),
+        [marios_barella.clone(), marios_leao.clone()]
+    );
+
+    let judged = std::sync::Mutex::new(Vec::new());
+    let Ok(Traded::Traded(mut moved)) = f
+        .trade(
+            f.mario,
+            [&luigis, &marios],
+            &[barella, lautaro, barella],
+            |rules, team_id, entries| {
+                let rules: Value = serde_json::from_str(rules).expect("json");
+                judged.lock().expect("judged").push((
+                    rules["newest"].clone(),
+                    team_id,
+                    entries.to_vec(),
+                ));
+                Ok::<_, ()>(())
+            },
+        )
+        .await
+    else {
+        panic!("not traded");
+    };
+    moved.sort_by_key(|moved| moved.entry.player_id);
+    let mut expected = vec![(marios.id, lautaro, 120), (luigis.id, barella, 30)];
+    expected.sort_by_key(|&(_, player_id, _)| player_id);
+    assert_eq!(
+        moved
+            .iter()
+            .map(|moved| (moved.team_id, moved.entry.player_id, moved.entry.price))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(moved.iter().all(|moved| moved.entry.refund.is_none()));
+
+    let luigis_entries = f.db.roster_entries(luigis.id).await.expect("entries");
+    let marios_entries = f.db.roster_entries(marios.id).await.expect("entries");
+    let summary = |entries: &[RosterEntry]| -> Vec<_> {
+        entries
+            .iter()
+            .map(|entry| (entry.player_id, entry.role, entry.price, entry.refund))
+            .collect()
+    };
+    assert_eq!(
+        summary(&luigis_entries),
+        [
+            (lautaro, Position::Forward, 120, Some(120)),
+            (barella, Position::Midfielder, 30, None)
+        ],
+        "the old team gets the whole price back"
+    );
+    assert_eq!(
+        summary(&marios_entries),
+        [
+            (barella, Position::Midfielder, 30, Some(30)),
+            (leao, Position::Forward, 50, None),
+            (lautaro, Position::Forward, 120, None)
+        ]
+    );
+    assert_eq!(
+        judged.into_inner().expect("judged"),
+        [
+            (Value::Bool(true), luigis.id, luigis_entries),
+            (Value::Bool(true), marios.id, marios_entries)
+        ],
+        "each team judged on its entries after the trade, under the newest rules"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_trade_moves_only_players_the_two_teams_of_the_callers_league_hold(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let peach = account(&pool, "peach@example.it").await;
+    let peach_member = join(&f.db, f.mario, &f.league, peach, 2).await;
+    let peachs = created(f.create(f.mario, Some(peach_member), "Peach FC").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let thuram = f.signed(&pool, "Thuram", Position::Forward).await;
+    let held = bought(f.buy(f.mario, &luigis, lautaro, 120, ADMITTED).await);
+    let peachs_thuram = bought(f.buy(f.mario, &peachs, thuram, 10, ADMITTED).await);
+    for player in [thuram, MISSING] {
+        assert_eq!(
+            f.trade(f.mario, [&luigis, &marios], &[lautaro, player], FITS)
+                .await,
+            Ok(Traded::NotHeld(player)),
+            "{player}"
+        );
+    }
+
+    let daisy = account(&pool, "daisy@example.it").await;
+    assert_eq!(
+        f.trade(daisy, [&luigis, &marios], &[lautaro], FITS).await,
+        Err(Refusal::NotMember)
+    );
+    for (league_id, league_season_id, teams, refusal) in [
+        (
+            f.league.id,
+            f.season.id,
+            [luigis.id, MISSING],
+            Refusal::NotFound,
+        ),
+        (
+            f.league.id,
+            f.season.id,
+            [luigis.id, luigis.id],
+            Refusal::NotFound,
+        ),
+        (
+            f.league.id,
+            MISSING,
+            [luigis.id, marios.id],
+            Refusal::NotFound,
+        ),
+        (
+            MISSING,
+            f.season.id,
+            [luigis.id, marios.id],
+            Refusal::NotMember,
+        ),
+    ] {
+        assert_eq!(
+            f.db.trade(
+                f.mario,
+                league_id,
+                league_season_id,
+                teams,
+                &[lautaro],
+                FITS
+            )
+            .await
+            .expect("trade"),
+            Err(refusal),
+            "{league_id} {league_season_id} {teams:?}"
+        );
+    }
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        [held]
+    );
+    assert_eq!(f.db.roster_entries(marios.id).await.expect("entries"), []);
+    assert_eq!(
+        f.db.roster_entries(peachs.id).await.expect("entries"),
+        [peachs_thuram]
     );
 }

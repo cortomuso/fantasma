@@ -67,6 +67,24 @@ pub enum Released<E> {
     NotHeld,
 }
 
+/// A player who changed teams in a trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    /// The team they joined.
+    pub team_id: Uuid,
+    pub entry: RosterEntry,
+}
+
+/// What came of a trade; only `Traded` wrote anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Traded<E> {
+    Traded(Vec<Moved>),
+    /// A team's roster after the trade turned it down.
+    Refused(E),
+    /// Neither team holds this player.
+    NotHeld(Uuid),
+}
+
 impl Db {
     /// A team for the league season, played by `member_id`, or by the caller when `None`. Members
     /// create their own; the owner and admins create one for any current member.
@@ -254,6 +272,78 @@ impl Db {
         .await?;
         tx.commit().await?;
         Ok(Ok(Released::Released(entry)))
+    }
+
+    /// Moves each of `player_ids` from whichever of `team_ids` holds them to the other, at the
+    /// price paid for them: the old entry is released with all of it back, and the new one costs
+    /// the same. Owner and admins. While both teams stay locked, `fits` judges each team's entries
+    /// after the trade against the league season's newest rules document.
+    pub async fn trade<E>(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        league_season_id: Uuid,
+        team_ids: [Uuid; 2],
+        player_ids: &[Uuid],
+        fits: impl Fn(&str, Uuid, &[RosterEntry]) -> Result<(), E>,
+    ) -> Result<Result<Traded<E>, Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        if let Err(refusal) = permitted(caller, Role::runs_the_league) {
+            return Ok(Err(refusal));
+        }
+        let Some(rules) = lock_teams(&mut tx, league_id, league_season_id, &team_ids).await? else {
+            return Ok(Err(Refusal::NotFound));
+        };
+        let released = sqlx::query!(
+            "UPDATE roster_entries SET released_at = statement_timestamp(), refund = price
+             WHERE team_id = ANY($1) AND player_id = ANY($2) AND released_at IS NULL
+             RETURNING id, player_id",
+            &team_ids,
+            player_ids,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if let Some(&player_id) = player_ids
+            .iter()
+            .find(|&&player_id| !released.iter().any(|row| row.player_id == player_id))
+        {
+            return Ok(Ok(Traded::NotHeld(player_id)));
+        }
+        let [a, b] = team_ids;
+        let moved = sqlx::query!(
+            r#"INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price,
+                                           acquired_at)
+               SELECT CASE team_id WHEN $2 THEN $3 ELSE $2 END, league_season_id, player_id,
+                      role, price, released_at
+               FROM roster_entries WHERE id = ANY($1)
+               RETURNING team_id, player_id, role AS "role: Position", price, refund,
+                         acquired_at"#,
+            &released.iter().map(|row| row.id).collect::<Vec<_>>(),
+            a,
+            b,
+        )
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|row| Moved {
+            team_id: row.team_id,
+            entry: RosterEntry {
+                player_id: row.player_id,
+                role: row.role,
+                price: row.price,
+                refund: row.refund,
+                acquired_at: row.acquired_at,
+            },
+        })
+        .collect();
+        for team_id in team_ids {
+            if let Err(refused) = fits(&rules, team_id, &roster_entries(&mut *tx, team_id).await?) {
+                return Ok(Ok(Traded::Refused(refused)));
+            }
+        }
+        tx.commit().await?;
+        Ok(Ok(Traded::Traded(moved)))
     }
 
     /// A page of the league season's teams, ordered by id, after `after`.

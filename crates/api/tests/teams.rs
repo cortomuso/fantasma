@@ -146,6 +146,19 @@ impl Setup {
         .await
     }
 
+    async fn trade(&self, token: &str, body: Value) -> Response {
+        self.call(
+            Method::POST,
+            &format!(
+                "/v1/leagues/{}/seasons/{}/trades",
+                self.league.id, self.league_season_id
+            ),
+            token,
+            Some(body),
+        )
+        .await
+    }
+
     /// Publishes `rules` as the league season's newest version, from matchday 2.
     async fn publish(&self, rules: Value) {
         let published = self
@@ -825,4 +838,249 @@ async fn only_the_owner_and_admins_release_players(pool: PgPool) {
             .len(),
         1
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_trade_swaps_players_and_each_keeps_its_price(pool: PgPool) {
+    let s = setup(pool).await;
+    let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let luigis = luigis["id"].as_str().expect("id");
+    let marios = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let marios = marios["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await.to_string();
+    let barella = s.sign("Barella", "midfielder").await.to_string();
+    for (team_id, player_id) in [(luigis, &lautaro), (marios, &barella)] {
+        let bought = s
+            .buy(
+                &s.owner,
+                team_id,
+                json!({"player_id": player_id, "price": 40}),
+            )
+            .await;
+        assert_eq!(bought.status(), StatusCode::CREATED);
+    }
+
+    let response = s
+        .trade(
+            &s.owner,
+            json!({"teams": [luigis, marios], "players": [lautaro, barella]}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let mut moved = json(response).await["players"]
+        .as_array()
+        .expect("players")
+        .clone();
+    moved.sort_by_key(|entry| entry["team_id"] == luigis);
+    for entry in &mut moved {
+        assert!(entry["acquired_at"].is_string());
+        entry.as_object_mut().expect("entry").remove("acquired_at");
+    }
+    assert_eq!(
+        moved,
+        [
+            json!({"team_id": marios, "player_id": lautaro, "role": "forward", "price": 40}),
+            json!({"team_id": luigis, "player_id": barella, "role": "midfielder", "price": 40}),
+        ]
+    );
+    let luigis_read = s.team(&s.member, luigis).await;
+    let marios_read = s.team(&s.member, marios).await;
+    assert_eq!(luigis_read["roster"][0]["player_id"], barella);
+    assert_eq!(marios_read["roster"][0]["player_id"], lautaro);
+    for (read, roles) in [
+        (
+            &luigis_read,
+            json!({"goalkeeper": 0, "defender": 0, "midfielder": 1, "forward": 0}),
+        ),
+        (
+            &marios_read,
+            json!({"goalkeeper": 0, "defender": 0, "midfielder": 0, "forward": 1}),
+        ),
+    ] {
+        assert_eq!(read["roster"].as_array().expect("roster").len(), 1);
+        assert_eq!(read["roles"], roles);
+        assert_eq!(read["credits"], 460, "the same price both ways");
+    }
+
+    let thuram = s.sign("Thuram", "forward").await.to_string();
+    let bought = s
+        .buy(&s.owner, luigis, json!({"player_id": thuram, "price": 100}))
+        .await;
+    assert_eq!(bought.status(), StatusCode::CREATED);
+    let response = s
+        .trade(
+            &s.owner,
+            json!({"teams": [marios, luigis], "players": [thuram]}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        s.team(&s.member, luigis).await["credits"],
+        460,
+        "the old team gets the whole price back"
+    );
+    assert_eq!(
+        s.team(&s.member, marios).await["credits"],
+        360,
+        "the new team pays it"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_trade_that_breaks_a_roster_rule_names_the_team_and_writes_nothing(pool: PgPool) {
+    let s = setup(pool).await;
+    let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let luigis = luigis["id"].as_str().expect("id");
+    s.fill(luigis).await;
+    let marios = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let marios = marios["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await.to_string();
+    let bought = s
+        .buy(
+            &s.owner,
+            marios,
+            json!({"player_id": lautaro, "price": 470}),
+        )
+        .await;
+    assert_eq!(bought.status(), StatusCode::CREATED);
+    let luigis_before = s.team(&s.owner, luigis).await;
+    let marios_before = s.team(&s.owner, marios).await;
+    let held = |role: &str| -> String {
+        luigis_before["roster"]
+            .as_array()
+            .expect("roster")
+            .iter()
+            .find(|entry| entry["role"] == role)
+            .and_then(|entry| entry["player_id"].as_str())
+            .expect("held")
+            .to_owned()
+    };
+    let (midfielder, forward) = (held("midfielder"), held("forward"));
+
+    for (teams, players, detail) in [
+        (
+            [luigis, marios],
+            vec![&lautaro, &midfielder],
+            format!("the trade leaves team {luigis} with more forwards than the rules allow"),
+        ),
+        (
+            [luigis, marios],
+            vec![&lautaro],
+            format!("the trade leaves team {luigis} with more players than a roster holds"),
+        ),
+        // 30 credits less a forward's 20 leave 10 for 23 empty places.
+        (
+            [marios, luigis],
+            vec![&forward],
+            format!(
+                "the trade leaves team {marios} with less than 1 credit for each place still empty"
+            ),
+        ),
+    ] {
+        let refused = assert_problem(
+            s.trade(&s.owner, json!({"teams": teams, "players": players}))
+                .await,
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert_eq!(refused["detail"], detail);
+    }
+    assert_eq!(s.team(&s.owner, luigis).await, luigis_before);
+    assert_eq!(s.team(&s.owner, marios).await, marios_before);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_trade_needs_two_teams_of_the_league_and_players_they_hold(pool: PgPool) {
+    let s = setup(pool).await;
+    let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;
+    let luigis = luigis["id"].as_str().expect("id");
+    let marios = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let marios = marios["id"].as_str().expect("id");
+    let lautaro = s.sign("Lautaro", "forward").await.to_string();
+    let bought = s
+        .buy(&s.owner, luigis, json!({"player_id": lautaro, "price": 10}))
+        .await;
+    assert_eq!(bought.status(), StatusCode::CREATED);
+
+    for (body, detail) in [
+        (
+            json!({"teams": [luigis, luigis], "players": [lautaro]}),
+            Some("a trade is between two different teams".to_owned()),
+        ),
+        (
+            json!({"teams": [luigis, marios], "players": []}),
+            Some("a trade moves at least one player".to_owned()),
+        ),
+        (
+            json!({"teams": [luigis, marios], "players": [lautaro, MISSING]}),
+            Some(format!("neither team holds player {MISSING}")),
+        ),
+        (json!({"teams": [luigis], "players": [lautaro]}), None),
+        (
+            json!({"teams": [luigis, marios, luigis], "players": [lautaro]}),
+            None,
+        ),
+        (json!({"teams": [luigis, "x"], "players": [lautaro]}), None),
+    ] {
+        let refused = assert_problem(
+            s.trade(&s.owner, body.clone()).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        if let Some(detail) = detail {
+            assert_eq!(refused["detail"], detail, "{body}");
+        }
+    }
+
+    let trade = json!({"teams": [luigis, marios], "players": [lautaro]});
+    let refused = assert_problem(
+        s.trade(&s.member, trade.clone()).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(
+        refused["detail"],
+        "the caller's role in the league does not allow this"
+    );
+    assert_problem(
+        s.trade(&s.outsider, trade.clone()).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_problem(
+        s.trade(
+            &s.owner,
+            json!({"teams": [luigis, MISSING], "players": [lautaro]}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    for uri in [
+        format!("/v1/leagues/{}/seasons/{MISSING}/trades", s.league.id),
+        format!(
+            "/v1/leagues/{MISSING}/seasons/{}/trades",
+            s.league_season_id
+        ),
+        format!("/v1/leagues/{}/seasons/x/trades", s.league.id),
+    ] {
+        assert_problem(
+            s.call(Method::POST, &uri, &s.owner, Some(trade.clone()))
+                .await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+    let client = s.app.public_client().await;
+    let reader = access_token(&s.app, &client, "mario@example.it", "leagues:read").await;
+    assert_eq!(
+        s.trade(&reader, trade).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.team(&s.owner, luigis).await["roster"][0]["player_id"],
+        lautaro
+    );
+    assert_eq!(s.team(&s.owner, marios).await["roster"], json!([]));
 }
