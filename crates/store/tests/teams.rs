@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use fantasma_store::{
     AddedSeason, Bought, CreatedTeam, Db, Joined, LeagueSeason, MyLeague, Position, Purchase,
-    Refusal, Role, RosterEntry, Team,
+    Refusal, Released, Role, RosterEntry, Team,
 };
 use serde_json::Value;
 use sqlx::PgPool;
@@ -74,6 +74,8 @@ async fn sign(pool: &PgPool, season_id: Uuid, club: &str, player: Uuid, role: Po
 
 /// A judge that admits every purchase.
 const ADMITTED: fn(&str, Position, &[RosterEntry]) -> Result<(), ()> = |_, _, _| Ok(());
+/// Refunds half the price, rounded down.
+const HALF: fn(&str, i32) -> Result<i32, ()> = |_, price| Ok(price / 2);
 
 /// Waits until a connection to the test database is blocked on a lock.
 async fn wait_for_a_lock_waiter(pool: &PgPool) {
@@ -193,6 +195,27 @@ impl Fixture {
             )
             .await
             .expect("buy")
+    }
+
+    /// `account_id` releases `player_id` from `team`, refunded by `refund`.
+    async fn release<E>(
+        &self,
+        account_id: Uuid,
+        team: &Team,
+        player_id: Uuid,
+        refund: impl FnOnce(&str, i32) -> Result<i32, E>,
+    ) -> Result<Released<E>, Refusal> {
+        self.db
+            .release_player(
+                account_id,
+                self.league.id,
+                self.season.id,
+                team.id,
+                player_id,
+                refund,
+            )
+            .await
+            .expect("release")
     }
 
     async fn create(
@@ -626,11 +649,10 @@ async fn a_player_is_bought_by_one_team_at_a_time(pool: PgPool) {
         [first]
     );
 
-    sqlx::query("UPDATE roster_entries SET released_at = now(), refund = 60 WHERE player_id = $1")
-        .bind(lautaro)
-        .execute(&pool)
-        .await
-        .expect("release");
+    assert!(matches!(
+        f.release(f.mario, &marios, lautaro, HALF).await,
+        Ok(Released::Released(_))
+    ));
     let again = bought(f.buy(f.mario, &luigis, lautaro, 90, ADMITTED).await);
     assert_eq!(
         f.db.roster_entries(luigis.id).await.expect("entries"),
@@ -686,5 +708,125 @@ async fn a_purchase_that_loses_the_race_for_a_player_is_taken(pool: PgPool) {
     assert_eq!(
         held.iter().map(|entry| entry.player_id).collect::<Vec<_>>(),
         [lautaro]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn the_owner_and_admins_release_players_for_the_refund_the_newest_rules_set(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let barella = f.signed(&pool, "Barella", Position::Midfielder).await;
+    let bought_lautaro = bought(f.buy(f.mario, &luigis, lautaro, 120, ADMITTED).await);
+    let bought_barella = bought(f.buy(f.mario, &luigis, barella, 31, ADMITTED).await);
+    sqlx::query(
+        "INSERT INTO league_rules (league_season_id, version, effective_from_matchday,
+                                   schema_version, document, created_by)
+         VALUES ($1, 2, 1, 2, '{\"schema_version\": 2, \"newest\": true}', $2)",
+    )
+    .bind(f.season.id)
+    .bind(f.league.member_id)
+    .execute(&pool)
+    .await
+    .expect("second rules version");
+
+    assert_eq!(
+        f.release(f.mario, &luigis, lautaro, |_, _| Err("unreadable rules"))
+            .await,
+        Ok(Released::Refused("unreadable rules"))
+    );
+    assert_eq!(
+        f.release(f.luigi, &luigis, lautaro, HALF).await,
+        Err(Refusal::NotAllowed)
+    );
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        [bought_lautaro.clone(), bought_barella.clone()],
+        "a refused release writes nothing"
+    );
+
+    let mut judged = None;
+    let Ok(Released::Released(released)) = f
+        .release(f.mario, &luigis, lautaro, |rules, price| {
+            judged = Some((rules.to_owned(), price));
+            Ok::<_, ()>(60)
+        })
+        .await
+    else {
+        panic!("not released");
+    };
+    let (rules, price) = judged.expect("judged");
+    let rules: Value = serde_json::from_str(&rules).expect("json");
+    assert_eq!(rules["newest"], true);
+    assert_eq!(price, 120);
+    let released_lautaro = RosterEntry {
+        refund: Some(60),
+        ..bought_lautaro
+    };
+    assert_eq!(released, released_lautaro);
+    assert_eq!(
+        f.release(f.mario, &luigis, lautaro, HALF).await,
+        Ok(Released::NotHeld),
+        "released already"
+    );
+
+    f.db.set_role(f.mario, f.league.id, f.luigi_member, Role::Admin)
+        .await
+        .expect("promote")
+        .expect("allowed");
+    let Ok(Released::Released(released)) = f.release(f.luigi, &luigis, barella, HALF).await else {
+        panic!("not released");
+    };
+    assert_eq!(released.refund, Some(15));
+    let back = bought(f.buy(f.mario, &luigis, lautaro, 90, ADMITTED).await);
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        [
+            released_lautaro,
+            RosterEntry {
+                refund: Some(15),
+                ..bought_barella
+            },
+            back
+        ],
+        "a released player is back in the pool"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn releases_reach_only_players_the_callers_league_teams_hold(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let marios = created(f.create(f.mario, None, "Real Mario").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+    let held = bought(f.buy(f.mario, &marios, lautaro, 120, ADMITTED).await);
+    for player in [lautaro, MISSING] {
+        assert_eq!(
+            f.release(f.mario, &luigis, player, HALF).await,
+            Ok(Released::NotHeld),
+            "{player}"
+        );
+    }
+    let daisy = account(&pool, "daisy@example.it").await;
+    assert_eq!(
+        f.release(daisy, &marios, lautaro, HALF).await,
+        Err(Refusal::NotMember)
+    );
+    for (league_id, league_season_id, team_id, refusal) in [
+        (f.league.id, f.season.id, MISSING, Refusal::NotFound),
+        (f.league.id, MISSING, marios.id, Refusal::NotFound),
+        (MISSING, f.season.id, marios.id, Refusal::NotMember),
+    ] {
+        assert_eq!(
+            f.db.release_player(f.mario, league_id, league_season_id, team_id, lautaro, HALF)
+                .await
+                .expect("release"),
+            Err(refusal),
+            "{league_id} {league_season_id} {team_id}"
+        );
+    }
+    assert_eq!(
+        f.db.roster_entries(marios.id).await.expect("entries"),
+        [held]
     );
 }

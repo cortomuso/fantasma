@@ -3419,6 +3419,88 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/players/{player_id}": {
+      "delete": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Releases a player from the team back to the pool. Owner and admins. The team gets back the\nshare of the price that the league season's newest rules set.",
+        "operationId": "release",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "player_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Released"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league, league season or team, the team does not hold the player, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/players": {
       "get": {
         "tags": [

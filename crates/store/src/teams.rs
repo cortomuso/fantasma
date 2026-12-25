@@ -1,4 +1,4 @@
-use sqlx::PgExecutor;
+use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -54,6 +54,17 @@ pub enum Bought<E> {
     NotInSquads,
     /// A team of the league season holds the player.
     Taken,
+}
+
+/// What came of releasing a player; only `Released` wrote anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Released<E> {
+    /// The entry as released, with its refund.
+    Released(RosterEntry),
+    /// Setting the refund turned it down.
+    Refused(E),
+    /// The team does not hold the player.
+    NotHeld,
 }
 
 impl Db {
@@ -193,6 +204,58 @@ impl Db {
         Ok(Ok(Bought::Bought(entry)))
     }
 
+    /// Releases `player_id` from `team_id` back to the pool. Owner and admins. While the team
+    /// stays locked, `refund` sets what the team gets back from the league season's newest rules
+    /// document and the price it paid.
+    pub async fn release_player<E>(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        league_season_id: Uuid,
+        team_id: Uuid,
+        player_id: Uuid,
+        refund: impl FnOnce(&str, i32) -> Result<i32, E>,
+    ) -> Result<Result<Released<E>, Refusal>, Error> {
+        let mut tx = self.write().begin().await?;
+        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        if let Err(refusal) = permitted(caller, Role::runs_the_league) {
+            return Ok(Err(refusal));
+        }
+        let Some(rules) = lock_teams(&mut tx, league_id, league_season_id, &[team_id]).await?
+        else {
+            return Ok(Err(Refusal::NotFound));
+        };
+        let Some(held) = sqlx::query!(
+            "SELECT id, price FROM roster_entries
+             WHERE team_id = $1 AND player_id = $2 AND released_at IS NULL",
+            team_id,
+            player_id,
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            return Ok(Ok(Released::NotHeld));
+        };
+        let refund = match refund(&rules, held.price) {
+            Ok(refund) => refund,
+            Err(refused) => return Ok(Ok(Released::Refused(refused))),
+        };
+        // The statement's time, not the transaction's: the transaction may have begun before the
+        // purchase it waited on, and an entry cannot be released before it was acquired.
+        let entry = sqlx::query_as!(
+            RosterEntry,
+            r#"UPDATE roster_entries SET released_at = statement_timestamp(), refund = $2
+               WHERE id = $1
+               RETURNING player_id, role AS "role: Position", price, refund, acquired_at"#,
+            held.id,
+            refund,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Ok(Released::Released(entry)))
+    }
+
     /// A page of the league season's teams, ordered by id, after `after`.
     pub async fn teams(
         &self,
@@ -230,6 +293,35 @@ impl Db {
     pub async fn roster_entries(&self, team_id: Uuid) -> Result<Vec<RosterEntry>, Error> {
         roster_entries(self.write(), team_id).await
     }
+}
+
+/// Locks `team_ids` in id order, so two writes locking the same pair cannot deadlock, and reads
+/// the league season's newest rules document. `None` unless every team is in the league season
+/// of the league.
+async fn lock_teams(
+    connection: &mut PgConnection,
+    league_id: Uuid,
+    league_season_id: Uuid,
+    team_ids: &[Uuid],
+) -> Result<Option<String>, Error> {
+    let rows = sqlx::query_scalar!(
+        r#"SELECT (SELECT document::text FROM league_rules WHERE league_season_id = $2
+                   ORDER BY version DESC LIMIT 1) AS "rules!"
+           FROM teams JOIN league_seasons ON league_seasons.id = teams.league_season_id
+           WHERE teams.id = ANY($1) AND teams.league_season_id = $2
+             AND league_seasons.league_id = $3
+           ORDER BY teams.id
+           FOR UPDATE OF teams"#,
+        team_ids,
+        league_season_id,
+        league_id,
+    )
+    .fetch_all(connection)
+    .await?;
+    if rows.len() != team_ids.len() {
+        return Ok(None);
+    }
+    Ok(rows.into_iter().next())
 }
 
 async fn roster_entries(

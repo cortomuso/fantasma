@@ -1,10 +1,10 @@
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use fantasma_domain::{Entry, Held, MIN_PRICE, Refused, Role, RoleCounts, Rules, admit};
 use fantasma_store::{
-    Bought, CreatedTeam, Position as StoredPosition, Purchase, RosterEntry, Team,
+    Bought, CreatedTeam, Position as StoredPosition, Purchase, Released, RosterEntry, Team,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -400,6 +400,58 @@ pub async fn buy(
         Bought::Taken => Err(problem(
             StatusCode::CONFLICT,
             "a team of the league season already holds the player",
+        )),
+    }
+}
+
+/// Releases a player from the team back to the pool. Owner and admins. The team gets back the
+/// share of the price that the league season's newest rules set.
+#[utoipa::path(
+    delete,
+    path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/players/{player_id}",
+    tag = "leagues",
+    params(
+        ("league_id" = String, Path, format = "uuid"),
+        ("league_season_id" = String, Path, format = "uuid"),
+        ("team_id" = String, Path, format = "uuid"),
+        ("player_id" = String, Path, format = "uuid")
+    ),
+    security(("bearer" = ["leagues:write"])),
+    responses(
+        (status = 204, description = "Released"),
+        (status = 401, description = "No valid access token"),
+        (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such league, league season or team, the team does not hold the player, or the caller is not in the league", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn release(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((league_id, league_season_id, team_id, player_id)): Path<(String, String, String, String)>,
+) -> Reply {
+    let account_id = bearer_account(&state, &headers, WRITE)?;
+    match state
+        .db
+        .release_player(
+            account_id,
+            id(&league_id)?,
+            id(&league_season_id)?,
+            id(&team_id)?,
+            id(&player_id)?,
+            |document, price| {
+                let refund = rules(document)?.refund(price.unsigned_abs());
+                Ok(i32::try_from(refund).unwrap_or(price))
+            },
+        )
+        .await
+        .map_err(|error| database(&error))?
+        .map_err(|refusal| refused(refusal, ""))?
+    {
+        Released::Released(_) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Released::Refused(response) => Err(response),
+        Released::NotHeld => Err(problem(
+            StatusCode::NOT_FOUND,
+            "the team does not hold the player",
         )),
     }
 }
