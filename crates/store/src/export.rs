@@ -1,8 +1,9 @@
+use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::teams::release_departed;
-use crate::{Account, Db, Error, Grant, Passkey, Role, TokenHash};
+use crate::{Account, Db, Error, Grant, LineupVersion, Passkey, Role, TokenHash};
 
 /// What a membership is called once its account is deleted.
 pub const DELETED_MEMBER: &str = "Deleted user";
@@ -20,6 +21,8 @@ pub struct AccountData {
     pub memberships: Vec<MembershipRecord>,
     /// Every team of those memberships, oldest first.
     pub teams: Vec<TeamRecord>,
+    /// Every lineup version submitted under those memberships, for whichever team, oldest first.
+    pub lineups: Vec<LineupRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +43,14 @@ pub struct TeamRecord {
     pub league_season_id: Uuid,
     pub name: String,
     pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineupRecord {
+    pub team_id: Uuid,
+    pub league_id: Uuid,
+    pub league_season_id: Uuid,
+    pub lineup: LineupVersion,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +148,7 @@ impl Db {
         )
         .fetch_all(&mut *tx)
         .await?;
+        let lineups = submitted_lineups(&mut tx, account_id).await?;
         tx.commit().await?;
         Ok(Some(AccountData {
             account,
@@ -146,6 +158,7 @@ impl Db {
             refresh_tokens,
             memberships,
             teams,
+            lineups,
         }))
     }
 
@@ -224,4 +237,38 @@ impl Db {
         }
         Ok(true)
     }
+}
+
+/// The lineup versions the account submitted, for any team, oldest first.
+async fn submitted_lineups(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<LineupRecord>, Error> {
+    Ok(sqlx::query!(
+        "SELECT lineups.team_id, league_members.league_id, teams.league_season_id,
+                lineups.matchday, lineups.version, lineups.starters, lineups.bench,
+                lineups.rules_version, lineups.late, lineups.submitted_by, lineups.submitted_at
+         FROM lineups JOIN league_members ON league_members.id = lineups.submitted_by
+                      JOIN teams ON teams.id = lineups.team_id
+         WHERE league_members.account_id = $1
+         ORDER BY lineups.submitted_at, lineups.team_id, lineups.matchday, lineups.version",
+        account_id,
+    )
+    .map(|row| LineupRecord {
+        team_id: row.team_id,
+        league_id: row.league_id,
+        league_season_id: row.league_season_id,
+        lineup: LineupVersion {
+            matchday: row.matchday,
+            version: row.version,
+            starters: row.starters,
+            bench: row.bench,
+            rules_version: row.rules_version,
+            late: row.late,
+            submitted_by: row.submitted_by,
+            submitted_at: row.submitted_at,
+        },
+    })
+    .fetch_all(conn)
+    .await?)
 }

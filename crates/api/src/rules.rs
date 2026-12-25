@@ -13,12 +13,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::leagues::{
-    READ, WRITE, body, database, id, membership, not_found, private, problem, refused,
+    PAGE, READ, WRITE, body, database, id, membership, next, not_found, private, problem, refused,
 };
 use crate::oidc::bearer_account;
 use crate::{AppState, Problem, cached, etag};
 
-const PAGE: i64 = 50;
 /// Templates change only with the binary.
 const TEMPLATES_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
 
@@ -115,6 +114,14 @@ pub struct RulesPage {
 pub struct VersionsQuery {
     /// The `next` value from the previous page.
     after: Option<i32>,
+}
+
+pub(crate) fn version_after(
+    query: Result<Query<VersionsQuery>, QueryRejection>,
+) -> Result<Option<i32>, Response> {
+    query
+        .map(|Query(query)| query.after)
+        .map_err(|rejection| problem(StatusCode::BAD_REQUEST, &rejection.body_text()))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -255,23 +262,19 @@ pub async fn versions(
     Path((league_id, league_season_id)): Path<(String, String)>,
     query: Result<Query<VersionsQuery>, QueryRejection>,
 ) -> Result<Response, Response> {
-    let Query(query) =
-        query.map_err(|rejection| problem(StatusCode::BAD_REQUEST, &rejection.body_text()))?;
+    let after = version_after(query)?;
     let account_id = bearer_account(&state, &headers, READ)?;
     let season = league_season(&state, account_id, &league_id, &league_season_id).await?;
     let versions = state
         .db
-        .rules_versions(season.id, query.after, PAGE)
+        .rules_versions(season.id, after, PAGE)
         .await
         .map_err(|error| database(&error))?;
-    let next = (versions.len() == usize::try_from(PAGE).unwrap_or(usize::MAX))
-        .then(|| versions.last().map(|version| version.version))
-        .flatten();
     Ok(private(
         StatusCode::OK,
         RulesPage {
             versions: views(&versions)?,
-            next,
+            next: next(&versions, |version| version.version),
         },
     ))
 }

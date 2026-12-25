@@ -146,6 +146,18 @@ async fn exports_everything_but_secrets(pool: PgPool) {
     else {
         panic!("team not created");
     };
+    let player = uuid::Uuid::from_u128(7);
+    sqlx::query(
+        "INSERT INTO lineups (team_id, matchday, version, starters, bench, rules_version, late,
+                              submitted_by, submitted_at)
+         VALUES ($1, 3, 1, ARRAY[$2], '{}', 1, false, $3, '2026-09-12T10:00:00Z')",
+    )
+    .bind(team.id)
+    .bind(player)
+    .bind(league.member_id)
+    .execute(app.db.write())
+    .await
+    .expect("lineup");
 
     let response = app.get("/account/export", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -186,6 +198,22 @@ async fn exports_everything_but_secrets(pool: PgPool) {
             "league_season_id": league_season.id,
             "name": "Real Mario",
             "created_at": export["teams"][0]["created_at"],
+        }])
+    );
+    assert_eq!(
+        export["lineups"],
+        json!([{
+            "team_id": team.id,
+            "league_id": league.id,
+            "league_season_id": league_season.id,
+            "matchday": 3,
+            "version": 1,
+            "starters": [player],
+            "bench": [],
+            "rules_version": 1,
+            "late": false,
+            "submitted_by": league.member_id,
+            "submitted_at": "2026-09-12T10:00:00Z",
         }])
     );
     let session = cookie.split_once('=').expect("cookie").1;

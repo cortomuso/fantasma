@@ -20,13 +20,16 @@ fn classic() -> Value {
 struct Setup {
     app: App,
     owner: String,
+    owner_member: Uuid,
     /// Plays the team the lineups are for.
     manager: String,
     manager_member: Uuid,
     admin: String,
     admin_member: Uuid,
     member: String,
+    plain_member: Uuid,
     outsider: String,
+    league_season_id: Uuid,
     /// The path of the league season.
     season: String,
     /// The path of the league.
@@ -37,7 +40,7 @@ struct Setup {
 }
 
 /// A registry season whose matchday 1 started a month ago and whose matchdays 2 and 3 have not
-/// started, and 26 players.
+/// started, and a player no team holds.
 async fn registry(pool: &PgPool) -> Uuid {
     sqlx::raw_sql(
         "INSERT INTO competitions (name, source, source_id, licence)
@@ -49,11 +52,7 @@ async fn registry(pool: &PgPool) -> Uuid {
          SELECT id, n, now() + days * interval '1 day', 'openfootball', 'CC0-1.0'
          FROM seasons, (VALUES (1, -30), (2, 1), (3, 8)) AS m (n, days);
          INSERT INTO players (name, position, source, source_id, licence)
-         SELECT 'Player ' || n,
-                CASE WHEN n <= 3 THEN 'goalkeeper' WHEN n <= 11 THEN 'defender'
-                     WHEN n <= 19 THEN 'midfielder' ELSE 'forward' END::player_position,
-                'wikidata', 'P' || n, 'CC0-1.0'
-         FROM generate_series(1, 26) n;",
+         VALUES ('Free agent', 'forward', 'wikidata', 'P0', 'CC0-1.0');",
     )
     .execute(pool)
     .await
@@ -64,11 +63,12 @@ async fn registry(pool: &PgPool) -> Uuid {
         .expect("season id")
 }
 
-/// The member's team and its full Classic roster, by role, held since before the season.
+/// A team for the member and its full Classic roster, by role, held since before the season.
 async fn full_team(pool: &PgPool, league_season_id: Uuid, member_id: Uuid) -> (Uuid, Vec<Uuid>) {
     let team_id: Uuid = sqlx::query_scalar(
         "INSERT INTO teams (league_season_id, member_id, name)
-         VALUES ($1, $2, 'Luigi United') RETURNING id",
+         SELECT $1, id, display_name || ' United' FROM league_members WHERE id = $2
+         RETURNING id",
     )
     .bind(league_season_id)
     .bind(member_id)
@@ -76,10 +76,18 @@ async fn full_team(pool: &PgPool, league_season_id: Uuid, member_id: Uuid) -> (U
     .await
     .expect("team");
     sqlx::query(
-        "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price,
+        "WITH signed AS (
+             INSERT INTO players (name, position, source, source_id, licence)
+             SELECT 'Player ' || n,
+                    CASE WHEN n <= 3 THEN 'goalkeeper' WHEN n <= 11 THEN 'defender'
+                         WHEN n <= 19 THEN 'midfielder' ELSE 'forward' END::player_position,
+                    'wikidata', 'P' || n || ' of ' || $1, 'CC0-1.0'
+             FROM generate_series(1, 25) n
+             RETURNING id, position
+         )
+         INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price,
                                      acquired_at)
-         SELECT $1, $2, id, position, 20, now() - interval '60 days'
-         FROM players WHERE name <> 'Player 26'",
+         SELECT $1, $2, id, position, 20, now() - interval '60 days' FROM signed",
     )
     .bind(team_id)
     .bind(league_season_id)
@@ -87,9 +95,9 @@ async fn full_team(pool: &PgPool, league_season_id: Uuid, member_id: Uuid) -> (U
     .await
     .expect("roster");
     let players = sqlx::query_scalar(
-        "SELECT player_id FROM roster_entries JOIN players ON players.id = player_id
-         ORDER BY roster_entries.role, player_id",
+        "SELECT player_id FROM roster_entries WHERE team_id = $1 ORDER BY role, player_id",
     )
+    .bind(team_id)
     .fetch_all(pool)
     .await
     .expect("players");
@@ -157,12 +165,15 @@ async fn setup(pool: PgPool) -> Setup {
     Setup {
         app,
         owner,
+        owner_member: league.member_id,
         manager,
         manager_member: members[0],
         admin,
         admin_member: members[1],
         member,
+        plain_member: members[2],
         outsider,
+        league_season_id: season.id,
         season: format!("/v1/leagues/{}/seasons/{}", league.id, season.id),
         league: format!("/v1/leagues/{}", league.id),
         team_id,
@@ -183,6 +194,13 @@ impl Setup {
             None => request.body(Body::empty()),
         };
         self.app.send(request.expect("request")).await
+    }
+
+    /// Turns to a new team, played by the member, in place of the current one.
+    async fn turn_to_team_of(&mut self, member_id: Uuid) -> Uuid {
+        (self.team_id, self.players) =
+            full_team(self.app.db.write(), self.league_season_id, member_id).await;
+        self.team_id
     }
 
     fn uri(&self, matchday: i16) -> String {
@@ -207,13 +225,36 @@ impl Setup {
         json(response).await
     }
 
-    async fn read(&self, token: &str, matchday: i16) -> Value {
-        let response = self
-            .call(Method::GET, &self.uri(matchday), token, None)
-            .await;
+    async fn get(&self, token: &str, uri: &str) -> Value {
+        let response = self.call(Method::GET, uri, token, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         json(response).await
+    }
+
+    /// The team's lineup, which the matchday's list has too.
+    async fn read(&self, token: &str, matchday: i16) -> Value {
+        let lineup = self.get(token, &self.uri(matchday)).await;
+        let page = self.get(token, &self.matchday(matchday)).await;
+        assert!(
+            page["lineups"]
+                .as_array()
+                .expect("lineups")
+                .contains(&entry(self.team_id, &lineup)),
+            "{lineup} is not in {page}"
+        );
+        lineup
+    }
+
+    /// The path of every team's lineup for the matchday.
+    fn matchday(&self, matchday: i16) -> String {
+        format!("{}/matchdays/{matchday}/lineups", self.season)
+    }
+
+    /// The team's `matchday` lineup, by version.
+    async fn versions(&self, token: &str, matchday: i16) -> Value {
+        self.get(token, &format!("{}/versions", self.uri(matchday)))
+            .await
     }
 
     /// Publishes `rules` as the league season's newest version.
@@ -254,6 +295,13 @@ impl Setup {
 fn visible(lineup: &Value) -> Value {
     let mut lineup = lineup.clone();
     lineup["status"] = json!("visible");
+    lineup
+}
+
+/// `lineup`, as a read of the team returns it, in the list of its matchday.
+fn entry(team_id: Uuid, lineup: &Value) -> Value {
+    let mut lineup = lineup.clone();
+    lineup["team_id"] = json!(team_id);
     lineup
 }
 
@@ -320,7 +368,7 @@ async fn the_current_lineup_sent_again_is_returned_as_it_was(pool: PgPool) {
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_lineup_the_rules_turn_down_says_what_is_wrong(pool: PgPool) {
     let s = setup(pool).await;
-    let stranger: Uuid = sqlx::query_scalar("SELECT id FROM players WHERE name = 'Player 26'")
+    let stranger: Uuid = sqlx::query_scalar("SELECT id FROM players WHERE name = 'Free agent'")
         .fetch_one(s.app.db.write())
         .await
         .expect("stranger");
@@ -518,4 +566,210 @@ async fn a_team_whose_member_left_takes_no_lineup(pool: PgPool) {
     }
     s.kick_off(2).await;
     assert_eq!(s.read(&s.member, 2).await, visible(&submitted));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_matchday_lists_what_each_team_has_as_the_caller_may_see_it(pool: PgPool) {
+    let mut s = setup(pool).await;
+    let luigis = s.team_id;
+    let hidden = s.submit(&s.manager, 3, &s.lineup([4, 4, 2], &[1])).await;
+    let mut open = classic();
+    open["lineup"]["visibility"] = json!("on_submission");
+    s.publish(3, open).await;
+    let marios = s.turn_to_team_of(s.owner_member).await;
+    let shown = s.submit(&s.owner, 3, &s.lineup([4, 3, 3], &[])).await;
+    let daisys = s.turn_to_team_of(s.admin_member).await;
+    let carried = s.submit(&s.owner, 1, &s.lineup([3, 4, 3], &[2])).await;
+    assert_eq!(carried["matchday"], 1);
+    let toads = s.turn_to_team_of(s.plain_member).await;
+
+    let listed = |luigis_lineup: Value| {
+        let mut lineups = [
+            (luigis, luigis_lineup),
+            (marios, visible(&shown)),
+            (daisys, visible(&carried)),
+            (toads, json!({"status": "none"})),
+        ];
+        lineups.sort_by_key(|(team_id, _)| *team_id);
+        json!({"lineups": lineups.map(|(team_id, lineup)| entry(team_id, &lineup))})
+    };
+    assert_eq!(
+        s.get(&s.manager, &s.matchday(3)).await,
+        listed(visible(&hidden)),
+        "their own"
+    );
+    for token in [&s.owner, &s.admin, &s.member] {
+        assert_eq!(
+            s.get(token, &s.matchday(3)).await,
+            listed(json!({"status": "hidden"}))
+        );
+    }
+    s.kick_off(3).await;
+    for token in [&s.manager, &s.owner, &s.admin, &s.member] {
+        assert_eq!(s.get(token, &s.matchday(3)).await, listed(visible(&hidden)));
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_matchdays_lineups_come_in_pages(pool: PgPool) {
+    let s = setup(pool).await;
+    let submitted = s.submit(&s.manager, 2, &s.lineup([4, 4, 2], &[1])).await;
+    let mut teams: Vec<Uuid> = sqlx::query_scalar(
+        "WITH joined AS (
+             INSERT INTO league_members (league_id, display_name, role)
+             SELECT id, 'Member ' || n, 'member' FROM leagues, generate_series(1, 50) n
+             RETURNING id, display_name
+         )
+         INSERT INTO teams (league_season_id, member_id, name)
+         SELECT league_seasons.id, joined.id, display_name FROM league_seasons, joined
+         RETURNING id",
+    )
+    .fetch_all(s.app.db.write())
+    .await
+    .expect("teams");
+    teams.push(s.team_id);
+    teams.sort_unstable();
+    let expected: Vec<Value> = teams
+        .iter()
+        .map(|&team_id| {
+            if team_id == s.team_id {
+                entry(team_id, &visible(&submitted))
+            } else {
+                entry(team_id, &json!({"status": "none"}))
+            }
+        })
+        .collect();
+
+    assert_eq!(
+        s.get(&s.manager, &s.matchday(2)).await,
+        json!({"lineups": expected[..50], "next": teams[49]})
+    );
+    let rest = format!("{}?after={}", s.matchday(2), teams[49]);
+    assert_eq!(
+        s.get(&s.manager, &rest).await,
+        json!({"lineups": expected[50..]})
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn each_version_is_shown_to_those_who_may_see_it(pool: PgPool) {
+    let s = setup(pool).await;
+    let first = s.submit(&s.manager, 2, &s.lineup([4, 4, 2], &[1])).await;
+    let second = s.submit(&s.owner, 2, &s.lineup([4, 3, 3], &[1])).await;
+    let hidden = json!({"status": "hidden"});
+    assert_eq!(
+        s.versions(&s.manager, 2).await,
+        json!({"versions": [visible(&first), visible(&second)]})
+    );
+    for token in [&s.owner, &s.admin, &s.member] {
+        assert_eq!(
+            s.versions(token, 2).await,
+            json!({"versions": [hidden, hidden]})
+        );
+    }
+
+    let mut open = classic();
+    open["lineup"]["visibility"] = json!("on_submission");
+    s.publish(2, open).await;
+    let third = s.submit(&s.manager, 2, &s.lineup([3, 4, 3], &[1])).await;
+    assert_eq!(
+        s.versions(&s.owner, 2).await,
+        json!({"versions": [hidden, hidden, visible(&third)]})
+    );
+
+    s.kick_off(2).await;
+    let fourth = s.submit(&s.admin, 2, &s.lineup([5, 3, 2], &[1])).await;
+    assert_eq!(fourth["late"], true);
+    assert_eq!(fourth["submitted_by"], s.admin_member.to_string());
+    for token in [&s.manager, &s.owner, &s.admin, &s.member] {
+        assert_eq!(
+            s.versions(token, 2).await,
+            json!({
+                "versions": [
+                    visible(&first),
+                    visible(&second),
+                    visible(&third),
+                    visible(&fourth)
+                ]
+            })
+        );
+    }
+    assert_eq!(
+        s.versions(&s.manager, 3).await,
+        json!({"versions": []}),
+        "a carried lineup is a version of its own matchday's"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_lineups_versions_come_in_pages(pool: PgPool) {
+    let s = setup(pool).await;
+    s.submit(&s.manager, 2, &s.lineup([4, 4, 2], &[1])).await;
+    sqlx::query(
+        "INSERT INTO lineups
+         SELECT team_id, matchday, n, starters, bench, rules_version, late, submitted_by,
+                submitted_at
+         FROM lineups, generate_series(2, 51) n",
+    )
+    .execute(s.app.db.write())
+    .await
+    .expect("versions");
+    let numbers = |page: &Value| -> Vec<i64> {
+        page["versions"]
+            .as_array()
+            .expect("versions")
+            .iter()
+            .map(|version| version["version"].as_i64().expect("version"))
+            .collect()
+    };
+    let page = s.versions(&s.manager, 2).await;
+    assert_eq!(numbers(&page), Vec::from_iter(1..=50));
+    assert_eq!(page["next"], 50);
+    let rest = s
+        .get(&s.manager, &format!("{}/versions?after=50", s.uri(2)))
+        .await;
+    assert_eq!(numbers(&rest), [51]);
+    assert_eq!(rest.get("next"), None);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn lineups_are_listed_to_members_who_name_what_exists(pool: PgPool) {
+    let s = setup(pool).await;
+    let client = s.app.public_client().await;
+    let write_only = access_token(&s.app, &client, "luigi@example.it", "leagues:write").await;
+    let versions = format!("{}/versions", s.uri(2));
+    for uri in [&s.matchday(2), &versions] {
+        assert_problem(
+            s.call(Method::GET, &format!("{uri}?after=x"), &s.manager, None)
+                .await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_problem(
+            s.call(Method::GET, uri, &s.outsider, None).await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+        for (token, status) in [
+            (write_only.as_str(), StatusCode::FORBIDDEN),
+            ("nope", StatusCode::UNAUTHORIZED),
+        ] {
+            assert_eq!(s.call(Method::GET, uri, token, None).await.status(), status);
+        }
+    }
+    for uri in [
+        s.matchday(99),
+        format!("{}/matchdays/first/lineups", s.season),
+        format!("{}/seasons/{MISSING}/matchdays/2/lineups", s.league),
+        format!("{}/versions", s.uri(99)),
+        format!("{}/teams/{}/lineups/first/versions", s.season, s.team_id),
+        format!("{}/teams/{MISSING}/lineups/2/versions", s.season),
+        format!("{}/teams/nope/lineups/2/versions", s.season),
+    ] {
+        assert_problem(
+            s.call(Method::GET, &uri, &s.manager, None).await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
 }

@@ -20,13 +20,16 @@ use uuid::Uuid;
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
 pub use export::{
-    AccountData, DELETED_MEMBER, MembershipRecord, RefreshRecord, SessionRecord, TeamRecord,
+    AccountData, DELETED_MEMBER, LineupRecord, MembershipRecord, RefreshRecord, SessionRecord,
+    TeamRecord,
 };
 pub use grants::Grant;
 pub use leagues::{
     AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Refusal, Role,
 };
-pub use lineups::{LineupInPlay, LineupVersion, MatchdayLineup, Selection, Submitted};
+pub use lineups::{
+    JudgedLineup, LineupVersion, LineupVersions, MatchdayLineup, Selection, Submitted,
+};
 pub use oidc::{CodeGrant, RedeemedCode, Redemption, RotationPolicy, StoredKey};
 pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};

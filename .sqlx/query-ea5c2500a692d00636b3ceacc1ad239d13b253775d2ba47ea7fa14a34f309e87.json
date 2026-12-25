@@ -1,0 +1,135 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT lineups.*, league_rules.document::text AS \"rules!\"\n               FROM lineups\n                    JOIN league_rules ON league_rules.league_season_id = $1\n                                     AND league_rules.version = lineups.rules_version\n               WHERE lineups.team_id = $2 AND lineups.matchday = $3\n                 AND ($4::integer IS NULL OR lineups.version > $4)\n               ORDER BY lineups.version\n               LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "starters",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "starters"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "bench",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "bench"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "rules_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "rules_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "late",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "late"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "submitted_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "submitted_by"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "submitted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "submitted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "rules!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int2",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "ea5c2500a692d00636b3ceacc1ad239d13b253775d2ba47ea7fa14a34f309e87"
+}

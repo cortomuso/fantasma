@@ -1,20 +1,24 @@
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Json, Path, State};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use fantasma_domain::rules::LINEUP;
 use fantasma_domain::{Lineup, LineupVisibility, MissingLineup, Role, Unfielded, check_lineup};
-use fantasma_store::{LineupVersion, MatchdayLineup, Selection, Submitted};
+use fantasma_store::{JudgedLineup, LineupVersion, MatchdayLineup, Selection, Submitted};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::leagues::{
-    READ, WRITE, body, database, id, membership, not_found, private, problem, refused,
+    PAGE, PageQuery, READ, WRITE, body, database, id, membership, next, not_found, page_after,
+    private, problem, refused,
 };
 use crate::oidc::bearer_account;
-use crate::rules::season_of;
+use crate::rules::{VersionsQuery, season_of, version_after};
 use crate::teams::{role, rules};
 use crate::{AppState, Problem};
 
@@ -85,25 +89,100 @@ pub enum MatchdayLineupView {
     Visible(LineupView),
 }
 
-impl MatchdayLineupView {
-    /// `found`, asked for `matchday`, as the member `viewer` sees it.
-    fn new(found: MatchdayLineup, matchday: i16, viewer: Uuid) -> Result<Self, Response> {
-        let Some(in_play) = found.lineup else {
-            return Ok(Self::None);
-        };
-        if in_play.lineup.matchday != matchday
-            && rules(&found.rules)?.lineup.missing() == MissingLineup::None
-        {
-            return Ok(Self::None);
+/// What a team has for a matchday.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TeamLineupView {
+    #[schema(value_type = String, format = "uuid")]
+    team_id: Uuid,
+    #[serde(flatten)]
+    lineup: MatchdayLineupView,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LineupsPage {
+    /// One for each team, ordered by team id.
+    lineups: Vec<TeamLineupView>,
+    /// Pass as `after` for the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    next: Option<Uuid>,
+}
+
+/// One version of a team's lineup, as far as the caller may see it.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum LineupVersionView {
+    /// Only the member who plays the team sees it yet.
+    Hidden,
+    Visible(LineupView),
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LineupVersionsPage {
+    /// Oldest first.
+    versions: Vec<LineupVersionView>,
+    /// Pass as `after` for the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<i32>,
+}
+
+/// A member reading lineups of one league season.
+struct Viewer {
+    member_id: Uuid,
+    /// The rules read so far, by version.
+    rules: HashMap<i32, Lineup>,
+}
+
+impl Viewer {
+    fn new(member_id: Uuid) -> Self {
+        Self {
+            member_id,
+            rules: HashMap::new(),
         }
-        let visible = viewer == found.member_id
-            || in_play.started
-            || rules(&in_play.rules)?.lineup.visibility() == LineupVisibility::OnSubmission;
-        Ok(if visible {
-            Self::Visible(in_play.lineup.into())
-        } else {
-            Self::Hidden
+    }
+
+    fn rules(&mut self, version: i32, document: &str) -> Result<&Lineup, Response> {
+        Ok(match self.rules.entry(version) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(rules(document)?.lineup),
         })
+    }
+
+    /// The lineup of the team `played_by` plays, unless it is still hidden from this member.
+    fn show(
+        &mut self,
+        played_by: Uuid,
+        judged: JudgedLineup,
+    ) -> Result<Option<LineupView>, Response> {
+        let JudgedLineup {
+            lineup,
+            rules,
+            started,
+        } = judged;
+        let visible = self.member_id == played_by
+            || started
+            || self.rules(lineup.rules_version, &rules)?.visibility()
+                == LineupVisibility::OnSubmission;
+        Ok(visible.then(|| lineup.into()))
+    }
+
+    /// `found`, asked for `matchday`.
+    fn matchday_lineup(
+        &mut self,
+        found: MatchdayLineup,
+        matchday: i16,
+    ) -> Result<MatchdayLineupView, Response> {
+        let Some(judged) = found.lineup else {
+            return Ok(MatchdayLineupView::None);
+        };
+        if judged.lineup.matchday != matchday
+            && self.rules(found.rules_version, &found.rules)?.missing() == MissingLineup::None
+        {
+            return Ok(MatchdayLineupView::None);
+        }
+        Ok(self
+            .show(found.member_id, judged)?
+            .map_or(MatchdayLineupView::Hidden, MatchdayLineupView::Visible))
     }
 }
 
@@ -247,6 +326,117 @@ pub async fn read(
         .ok_or_else(not_found)?;
     Ok(private(
         StatusCode::OK,
-        MatchdayLineupView::new(found, matchday, league.member_id)?,
+        Viewer::new(league.member_id).matchday_lineup(found, matchday)?,
+    ))
+}
+
+/// Every team's lineup for a matchday, ordered by team id, each as the team's own read returns it.
+/// A lineup submitted moments ago may not be listed yet. The team's own read has it at once.
+#[utoipa::path(
+    get,
+    path = "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/lineups",
+    operation_id = "list_matchday_lineups",
+    tag = "leagues",
+    params(
+        ("league_id" = String, Path, format = "uuid"),
+        ("league_season_id" = String, Path, format = "uuid"),
+        ("matchday" = i16, Path, minimum = 1),
+        PageQuery
+    ),
+    security(("bearer" = ["leagues:read"])),
+    responses(
+        (status = 200, description = "A page of lineups", body = LineupsPage),
+        (status = 400, description = "`after` is not a team id", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "No valid access token"),
+        (status = 403, description = "The token lacks `leagues:read`"),
+        (status = 404, description = "No such league, league season or matchday, or the caller is not in the league", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn for_matchday(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((league_id, league_season_id, matchday)): Path<(String, String, String)>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> Reply {
+    let after = page_after(query)?;
+    let account_id = bearer_account(&state, &headers, READ)?;
+    let league = membership(&state, account_id, &league_id).await?;
+    let season = season_of(&state, &league, &league_season_id).await?;
+    let matchday = matchday.parse().map_err(|_| not_found())?;
+    let teams = state
+        .db
+        .matchday_lineups(season.id, matchday, after, PAGE)
+        .await
+        .map_err(|error| database(&error))?
+        .ok_or_else(not_found)?;
+    let next = next(&teams, |team| team.team_id);
+    let mut viewer = Viewer::new(league.member_id);
+    let lineups = teams
+        .into_iter()
+        .map(|team| {
+            Ok(TeamLineupView {
+                team_id: team.team_id,
+                lineup: viewer.matchday_lineup(team, matchday)?,
+            })
+        })
+        .collect::<Result<_, Response>>()?;
+    Ok(private(StatusCode::OK, LineupsPage { lineups, next }))
+}
+
+/// Every version of the lineup the team submitted for a matchday, oldest first. A version still
+/// hidden from the caller says nothing else. A lineup carried over from an earlier matchday is
+/// among that one's versions.
+#[utoipa::path(
+    get,
+    path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/lineups/{matchday}/versions",
+    operation_id = "list_lineup_versions",
+    tag = "leagues",
+    params(
+        ("league_id" = String, Path, format = "uuid"),
+        ("league_season_id" = String, Path, format = "uuid"),
+        ("team_id" = String, Path, format = "uuid"),
+        ("matchday" = i16, Path, minimum = 1),
+        VersionsQuery
+    ),
+    security(("bearer" = ["leagues:read"])),
+    responses(
+        (status = 200, description = "A page of versions, empty when the team submitted none", body = LineupVersionsPage),
+        (status = 400, description = "`after` is not a version", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "No valid access token"),
+        (status = 403, description = "The token lacks `leagues:read`"),
+        (status = 404, description = "No such league, league season, team or matchday, or the caller is not in the league", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn versions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((league_id, league_season_id, team_id, matchday)): Path<(String, String, String, String)>,
+    query: Result<Query<VersionsQuery>, QueryRejection>,
+) -> Reply {
+    let after = version_after(query)?;
+    let account_id = bearer_account(&state, &headers, READ)?;
+    let league = membership(&state, account_id, &league_id).await?;
+    let season = season_of(&state, &league, &league_season_id).await?;
+    let matchday = matchday.parse().map_err(|_| not_found())?;
+    let found = state
+        .db
+        .lineup_versions(season.id, id(&team_id)?, matchday, after, PAGE)
+        .await
+        .map_err(|error| database(&error))?
+        .ok_or_else(not_found)?;
+    let next = next(&found.versions, |judged| judged.lineup.version);
+    let mut viewer = Viewer::new(league.member_id);
+    let versions = found
+        .versions
+        .into_iter()
+        .map(|judged| {
+            Ok(viewer
+                .show(found.member_id, judged)?
+                .map_or(LineupVersionView::Hidden, LineupVersionView::Visible))
+        })
+        .collect::<Result<_, Response>>()?;
+    Ok(private(
+        StatusCode::OK,
+        LineupVersionsPage { versions, next },
     ))
 }

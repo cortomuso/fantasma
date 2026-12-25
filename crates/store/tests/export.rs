@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use fantasma_store::{
-    AddedSeason, Ceremony, CodeGrant, CreatedTeam, Db, Joined, MyLeague, RefreshGrant,
-    RefreshLifetime, Role, Team, TokenHash,
+    AddedSeason, Ceremony, CodeGrant, CreatedTeam, Db, Joined, LineupRecord, MyLeague,
+    RefreshGrant, RefreshLifetime, Role, Selection, Submitted, Team, TokenHash,
 };
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -272,6 +272,94 @@ async fn exports_live_data_only(pool: PgPool) {
         ],
         "the teams of every membership, oldest first"
     );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn exports_the_lineups_the_account_submitted(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let mario = account(&db, "mario@example.it", 1).await;
+    let luigi = account(&db, "luigi@example.it", 3).await;
+    let league = db
+        .create_league(mario, "Fantacalcio del bar", "Mario")
+        .await
+        .expect("league")
+        .expect("account");
+    db.create_invite(mario, league.id, &hash(40), Duration::from_hours(1), None)
+        .await
+        .expect("invite")
+        .expect("allowed");
+    let Joined::Joined(joined) = db
+        .accept_invite(&hash(40), luigi, "Luigi")
+        .await
+        .expect("join")
+    else {
+        panic!("not joined");
+    };
+    let season_id = season(&db).await;
+    sqlx::query(
+        "INSERT INTO matchdays (season_id, number, source, licence)
+         SELECT $1, n, 'openfootball', 'CC0-1.0' FROM generate_series(1, 2) n",
+    )
+    .bind(season_id)
+    .execute(db.write())
+    .await
+    .expect("matchdays");
+    let league_season_id = league_season(&db, mario, &league, season_id).await;
+    let marios = team(&db, mario, &league, league_season_id).await;
+    let luigis = team(&db, luigi, &league, league_season_id).await;
+
+    let mut submitted = Vec::new();
+    for (account_id, team, matchday) in [
+        (mario, &marios, 2),
+        (luigi, &luigis, 1),
+        (mario, &luigis, 1),
+        (mario, &marios, 1),
+    ] {
+        let selection = Selection {
+            matchday,
+            starters: vec![Uuid::from_u128(submitted.len() as u128)],
+            bench: vec![],
+        };
+        let lineup = db
+            .submit_lineup(
+                account_id,
+                league.id,
+                league_season_id,
+                team.id,
+                selection,
+                |_, _| Ok::<_, ()>(()),
+            )
+            .await
+            .expect("submit");
+        let Ok(Submitted::Submitted(lineup)) = lineup else {
+            panic!("not submitted: {lineup:?}");
+        };
+        submitted.push(LineupRecord {
+            team_id: team.id,
+            league_id: league.id,
+            league_season_id,
+            lineup,
+        });
+    }
+    db.remove_member(luigi, league.id, joined.member_id)
+        .await
+        .expect("leave")
+        .expect("allowed");
+
+    let lineups = async |account_id| {
+        db.account_data(account_id)
+            .await
+            .expect("export")
+            .expect("account")
+            .lineups
+    };
+    let [first, luigis_own, for_luigi, last] = submitted.try_into().expect("four");
+    assert_eq!(
+        lineups(mario).await,
+        [first, for_luigi, last],
+        "for another member's team too, oldest first"
+    );
+    assert_eq!(lineups(luigi).await, [luigis_own], "after leaving too");
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
