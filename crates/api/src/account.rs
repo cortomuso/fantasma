@@ -362,6 +362,7 @@ pub struct FantavotiSetExport {
     matchday: i16,
     formula: String,
     version: i32,
+    r#final: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     published_at: OffsetDateTime,
@@ -475,6 +476,7 @@ impl From<AccountData> for AccountExport {
                     matchday: set.matchday,
                     formula: set.formula,
                     version: set.version,
+                    r#final: set.r#final,
                     published_at: set.published_at,
                 })
                 .collect(),

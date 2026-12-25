@@ -76,7 +76,10 @@ pub struct NewFantavoti {
     /// spacing is another formula.
     #[schema(max_length = 4096)]
     formula: String,
-    /// In any order, each player once. A player left out did not play.
+    /// Whether the publisher expects to add nothing. The first final set scores the matchday for
+    /// the leagues it serves, and later ones are corrections. A set that is not final is only read.
+    r#final: bool,
+    /// In any order, each player once. A player left out of a final set did not play.
     #[schema(min_items = 1, max_items = 800)]
     fantavoti: Vec<PlayerFantavoto>,
 }
@@ -109,6 +112,8 @@ pub struct FantavotiSetView {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     published_at: OffsetDateTime,
+    /// Whether the publisher expects to add nothing. A player left out of a final set did not play.
+    r#final: bool,
     /// Ordered by player id.
     fantavoti: Vec<PlayerFantavoto>,
 }
@@ -119,6 +124,7 @@ impl From<FantavotiSet> for FantavotiSetView {
             season_id,
             matchday,
             formula,
+            r#final,
             by_player,
         } = set.fantavoti;
         Self {
@@ -129,6 +135,7 @@ impl From<FantavotiSet> for FantavotiSetView {
             formula,
             version: set.version,
             published_at: set.published_at,
+            r#final,
             fantavoti: by_player
                 .into_iter()
                 .map(|(player_id, fantavoto)| PlayerFantavoto {
@@ -283,9 +290,10 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Reply {
     ))
 }
 
-/// Publishes a matchday's fantavoti for one formula, once the matchday is complete. They replace
-/// the previous version whole, which stays readable. Sending the current version again, in any
-/// player order, changes nothing and returns it, so a request is safe to retry.
+/// Publishes a matchday's fantavoti for one formula, from its first kick-off on. They replace the
+/// previous version whole, which stays readable. Sending the current version again, in any player
+/// order, changes nothing and returns it, so a request is safe to retry. The same fantavoti sent
+/// again as final are a new version.
 #[utoipa::path(
     put,
     path = "/v1/publishers/{publisher_id}/seasons/{season_id}/matchdays/{matchday}/fantavoti",
@@ -318,7 +326,11 @@ pub async fn publish(
     let publisher_id = id(&publisher_id)?;
     let season_id = id(&season_id)?;
     let matchday = matchday.parse().map_err(|_| not_found())?;
-    let NewFantavoti { formula, fantavoti } = body(request)?;
+    let NewFantavoti {
+        formula,
+        r#final,
+        fantavoti,
+    } = body(request)?;
     let by_player = by_player(&fantavoti)?;
     if formula.contains('\0') {
         return Err(refuse("the formula must not contain NUL characters"));
@@ -332,6 +344,7 @@ pub async fn publish(
                 season_id,
                 matchday,
                 formula,
+                r#final,
                 by_player,
             },
             |formula| Formula::compile(Hook::Fantavoto, formula).map(drop),

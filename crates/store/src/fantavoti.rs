@@ -32,7 +32,9 @@ pub struct Fantavoti {
     pub matchday: i16,
     /// Leagues match it by its exact text.
     pub formula: String,
-    /// Hundredths by player. A player left out did not play.
+    /// The publisher expects to add nothing. Only then is a player left out one who did not play.
+    pub r#final: bool,
+    /// Hundredths by player.
     pub by_player: BTreeMap<Uuid, i32>,
 }
 
@@ -127,7 +129,7 @@ impl Db {
         }
         let current = sqlx::query!(
             r#"SELECT id, version, published_at,
-                      players = $5 AND fantavoti = $6 AS "same!"
+                      players = $5 AND fantavoti = $6 AND final = $7 AS "same!"
                FROM fantavoti_sets
                WHERE publisher_id = $1 AND season_id = $2 AND matchday = $3
                  AND formula_hash = fantavoto_formula_hash($4)
@@ -138,6 +140,7 @@ impl Db {
             fantavoti.formula,
             &players,
             &values,
+            fantavoti.r#final,
         )
         .fetch_optional(&mut *tx)
         .await?;
@@ -168,8 +171,9 @@ impl Db {
         }
         let set = sqlx::query!(
             "INSERT INTO fantavoti_sets (publisher_id, season_id, matchday, formula_hash, version,
-                                         players, fantavoti, published_at)
-             VALUES ($1, $2, $3, fantavoto_formula_hash($4), $5, $6, $7, statement_timestamp())
+                                         players, fantavoti, final, published_at)
+             VALUES ($1, $2, $3, fantavoto_formula_hash($4), $5, $6, $7, $8,
+                     statement_timestamp())
              RETURNING id, version, published_at",
             publisher_id,
             fantavoti.season_id,
@@ -178,6 +182,7 @@ impl Db {
             current.map_or(1, |current| current.version + 1),
             &players,
             &values,
+            fantavoti.r#final,
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -329,7 +334,7 @@ async fn keep_formula<E>(
 async fn fantavoti_set(pool: &PgPool, id: Uuid) -> Result<Option<FantavotiSet>, Error> {
     Ok(sqlx::query!(
         "SELECT sets.publisher_id, sets.version, sets.published_at, sets.season_id, sets.matchday,
-                sets.players, sets.fantavoti, fantavoto_formulas.source AS formula
+                sets.players, sets.fantavoti, sets.final, fantavoto_formulas.source AS formula
          FROM fantavoti_sets AS sets
               JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash
          WHERE sets.id = $1",
@@ -346,6 +351,7 @@ async fn fantavoti_set(pool: &PgPool, id: Uuid) -> Result<Option<FantavotiSet>, 
             season_id: row.season_id,
             matchday: row.matchday,
             formula: row.formula,
+            r#final: row.r#final,
             by_player: row.players.into_iter().zip(row.fantavoti).collect(),
         },
     }))

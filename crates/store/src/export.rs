@@ -70,6 +70,7 @@ pub struct FantavotiSetRecord {
     pub matchday: i16,
     pub formula: String,
     pub version: i32,
+    pub r#final: bool,
     pub published_at: OffsetDateTime,
 }
 
@@ -313,7 +314,8 @@ async fn published_sets(
     Ok(sqlx::query_as!(
         FantavotiSetRecord,
         "SELECT sets.id, sets.publisher_id, sets.season_id, sets.matchday,
-                fantavoto_formulas.source AS formula, sets.version, sets.published_at
+                fantavoto_formulas.source AS formula, sets.version, sets.final,
+                sets.published_at
          FROM fantavoti_sets AS sets
               JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash
               JOIN publishers ON publishers.id = sets.publisher_id

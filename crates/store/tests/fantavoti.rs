@@ -136,6 +136,7 @@ impl Fixture {
             season_id: self.season_id,
             matchday: 1,
             formula: FORMULA.into(),
+            r#final: true,
             by_player: self
                 .players
                 .into_iter()
@@ -272,7 +273,18 @@ async fn fantavoti_get_a_version_unless_they_are_the_newest(pool: PgPool) {
 
     let back = published(f.publish(a.clone()).await);
     assert_eq!(back.version, 3, "only the newest version counts as a retry");
-    for set in [first, corrected, back] {
+
+    let partial = Fantavoti {
+        r#final: false,
+        ..a
+    };
+    let reopened = published(f.publish(partial.clone()).await);
+    assert_eq!(
+        reopened.version, 4,
+        "whether a set is final is part of what it says"
+    );
+    assert_eq!(published(f.publish(partial).await), reopened);
+    for set in [first, corrected, back, reopened] {
         assert_eq!(f.read(&set).await.as_ref(), Some(&set));
     }
 }

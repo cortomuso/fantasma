@@ -4715,7 +4715,7 @@
         "tags": [
           "publishers"
         ],
-        "summary": "Publishes a matchday's fantavoti for one formula, once the matchday is complete. They replace\nthe previous version whole, which stays readable. Sending the current version again, in any\nplayer order, changes nothing and returns it, so a request is safe to retry.",
+        "summary": "Publishes a matchday's fantavoti for one formula, from its first kick-off on. They replace the\nprevious version whole, which stays readable. Sending the current version again, in any player\norder, changes nothing and returns it, so a request is safe to retry. The same fantavoti sent\nagain as final are a new version.",
         "operationId": "publish_fantavoti",
         "parameters": [
           {
@@ -5310,9 +5310,13 @@
           "matchday",
           "formula",
           "version",
+          "final",
           "published_at"
         ],
         "properties": {
+          "final": {
+            "type": "boolean"
+          },
           "formula": {
             "type": "string"
           },
@@ -5353,6 +5357,7 @@
           "formula",
           "version",
           "published_at",
+          "final",
           "fantavoti"
         ],
         "properties": {
@@ -5362,6 +5367,10 @@
               "$ref": "#/components/schemas/PlayerFantavoto"
             },
             "description": "Ordered by player id."
+          },
+          "final": {
+            "type": "boolean",
+            "description": "Whether the publisher expects to add nothing. A player left out of a final set did not play."
           },
           "formula": {
             "type": "string"
@@ -6246,6 +6255,7 @@
         "description": "What one formula gives the players of a matchday. Votes, stats and events stay with the client:\na request that carries any other field is refused.",
         "required": [
           "formula",
+          "final",
           "fantavoti"
         ],
         "properties": {
@@ -6254,9 +6264,13 @@
             "items": {
               "$ref": "#/components/schemas/PlayerFantavoto"
             },
-            "description": "In any order, each player once. A player left out did not play.",
+            "description": "In any order, each player once. A player left out of a final set did not play.",
             "maxItems": 800,
             "minItems": 1
+          },
+          "final": {
+            "type": "boolean",
+            "description": "Whether the publisher expects to add nothing. The first final set scores the matchday for\nthe leagues it serves, and later ones are corrections. A set that is not final is only read."
           },
           "formula": {
             "type": "string",

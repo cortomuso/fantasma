@@ -171,8 +171,8 @@ async fn exports_everything_but_secrets(pool: PgPool) {
              INSERT INTO fantavoto_formulas (hash, source) VALUES (sha256('vote'), 'vote')
          )
          INSERT INTO fantavoti_sets (publisher_id, season_id, matchday, formula_hash, version,
-                                     players, fantavoti, published_at)
-         VALUES ($1, $2, 3, sha256('vote'), 1, ARRAY[$3], '{650}', '2026-09-15T10:00:00Z')
+                                     players, fantavoti, final, published_at)
+         VALUES ($1, $2, 3, sha256('vote'), 1, ARRAY[$3], '{650}', true, '2026-09-15T10:00:00Z')
          RETURNING id",
     )
     .bind(publisher.id)
@@ -256,6 +256,7 @@ async fn exports_everything_but_secrets(pool: PgPool) {
             "matchday": 3,
             "formula": "vote",
             "version": 1,
+            "final": true,
             "published_at": "2026-09-15T10:00:00Z",
         }])
     );
