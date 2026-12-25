@@ -249,6 +249,46 @@ async fn a_version_never_reaches_a_later_matchday_that_started(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn rules_that_wait_past_the_start_are_refused(pool: PgPool) {
+    let f = fixture(&pool).await;
+    sqlx::query("DELETE FROM fixtures")
+        .execute(&pool)
+        .await
+        .expect("no early kick-off");
+    let mut pause = pool.begin().await.expect("begin");
+    sqlx::query("SELECT FROM league_seasons WHERE id = $1 FOR UPDATE")
+        .bind(f.season.id)
+        .execute(&mut *pause)
+        .await
+        .expect("hold the league season");
+    let publishing = {
+        let (db, mario, league_id, season_id) = (f.db.clone(), f.mario, f.league.id, f.season.id);
+        tokio::spawn(async move {
+            db.publish_rules(mario, league_id, season_id, 2, 1, RULES)
+                .await
+                .expect("publish")
+        })
+    };
+    while sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("waiters")
+        == 0
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    sqlx::query("UPDATE matchdays SET starts_at = clock_timestamp() WHERE number = 2")
+        .execute(&pool)
+        .await
+        .expect("start");
+    pause.commit().await.expect("commit");
+    assert_eq!(publishing.await.expect("task"), Ok(Published::Started));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_league_season_starts_with_its_rules_from_the_first_matchday(pool: PgPool) {
     let f = fixture(&pool).await;
     let first =

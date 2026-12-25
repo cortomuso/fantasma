@@ -1,0 +1,120 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lineups (team_id, matchday, version, starters, bench, rules_version, late,\n                                  submitted_by, submitted_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n             RETURNING matchday, version, starters, bench, rules_version, late, submitted_by,\n                       submitted_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starters",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "starters"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "bench",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "bench"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "rules_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "rules_version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "late",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "late"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "submitted_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "submitted_by"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "submitted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "submitted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Int4",
+        "UuidArray",
+        "UuidArray",
+        "Int4",
+        "Bool",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c70acf4c8d694aa8b078dcfa4f6f3e965597390e6457b9adde4f89fdce0edada"
+}
