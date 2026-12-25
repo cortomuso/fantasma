@@ -16,7 +16,7 @@ pub struct Team {
     pub created_at: OffsetDateTime,
 }
 
-/// A player a team holds.
+/// A player a team holds or held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RosterEntry {
     pub player_id: Uuid,
@@ -24,6 +24,9 @@ pub struct RosterEntry {
     pub role: Position,
     /// Credits paid, at least 1.
     pub price: i32,
+    /// Credits the team got back when it released the player, at most the price; `None` while it
+    /// holds them.
+    pub refund: Option<i32>,
     pub acquired_at: OffsetDateTime,
 }
 
@@ -114,7 +117,7 @@ impl Db {
 
     /// Records a purchase on `team_id`. Owner and admins. While the team stays locked, `admit`
     /// judges it from the league season's newest rules document, the player's role for the season
-    /// and the players the team holds.
+    /// and every entry the team has had.
     pub async fn buy_player<E>(
         &self,
         account_id: Uuid,
@@ -160,14 +163,14 @@ impl Db {
         if team.taken {
             return Ok(Ok(Bought::Taken));
         }
-        if let Err(refused) = admit(&team.rules, role, &roster(&mut *tx, team_id).await?) {
+        if let Err(refused) = admit(&team.rules, role, &roster_entries(&mut *tx, team_id).await?) {
             return Ok(Ok(Bought::Refused(refused)));
         }
         let entry = sqlx::query_as!(
             RosterEntry,
             r#"INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)
                VALUES ($1, $2, $3, $4, $5)
-               RETURNING player_id, role AS "role: Position", price, acquired_at"#,
+               RETURNING player_id, role AS "role: Position", price, refund, acquired_at"#,
             team_id,
             league_season_id,
             purchase.player_id,
@@ -223,17 +226,20 @@ impl Db {
         .await?)
     }
 
-    /// The players the team holds now, in the order they joined.
-    pub async fn roster(&self, team_id: Uuid) -> Result<Vec<RosterEntry>, Error> {
-        roster(self.write(), team_id).await
+    /// Every player the team has had, held or released, in the order they joined.
+    pub async fn roster_entries(&self, team_id: Uuid) -> Result<Vec<RosterEntry>, Error> {
+        roster_entries(self.write(), team_id).await
     }
 }
 
-async fn roster(executor: impl PgExecutor<'_>, team_id: Uuid) -> Result<Vec<RosterEntry>, Error> {
+async fn roster_entries(
+    executor: impl PgExecutor<'_>,
+    team_id: Uuid,
+) -> Result<Vec<RosterEntry>, Error> {
     Ok(sqlx::query_as!(
         RosterEntry,
-        r#"SELECT player_id, role AS "role: Position", price, acquired_at FROM roster_entries
-           WHERE team_id = $1 AND released_at IS NULL
+        r#"SELECT player_id, role AS "role: Position", price, refund, acquired_at
+           FROM roster_entries WHERE team_id = $1
            ORDER BY acquired_at, id"#,
         team_id,
     )

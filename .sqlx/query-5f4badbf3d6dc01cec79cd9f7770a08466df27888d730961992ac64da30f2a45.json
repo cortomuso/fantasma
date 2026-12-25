@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)\n               VALUES ($1, $2, $3, $4, $5)\n               RETURNING player_id, role AS \"role: Position\", price, acquired_at",
+  "query": "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)\n               VALUES ($1, $2, $3, $4, $5)\n               RETURNING player_id, role AS \"role: Position\", price, refund, acquired_at",
   "describe": {
     "columns": [
       {
@@ -50,6 +50,17 @@
       },
       {
         "ordinal": 3,
+        "name": "refund",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "roster_entries",
+            "name": "refund"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "acquired_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -85,8 +96,9 @@
       false,
       false,
       false,
+      true,
       false
     ]
   },
-  "hash": "08b3de9055e1d6524c12580d7446d1d3845cf28b8b15aa8d36d907e41e7d601d"
+  "hash": "5f4badbf3d6dc01cec79cd9f7770a08466df27888d730961992ac64da30f2a45"
 }

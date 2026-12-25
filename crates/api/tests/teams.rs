@@ -250,7 +250,7 @@ async fn a_member_creates_one_team_and_reads_where_it_stands(pool: PgPool) {
         .find(|entry| entry["role"] == "forward")
         .and_then(|entry| entry["player_id"].as_str())
         .expect("a forward");
-    sqlx::query("UPDATE roster_entries SET released_at = now() WHERE player_id = $1")
+    sqlx::query("UPDATE roster_entries SET released_at = now(), refund = 10 WHERE player_id = $1")
         .bind(Uuid::parse_str(sold).expect("uuid"))
         .execute(s.app.db.write())
         .await
@@ -274,7 +274,11 @@ async fn a_member_creates_one_team_and_reads_where_it_stands(pool: PgPool) {
     assert_eq!(after["roles"]["forward"], 5);
     assert_eq!(after["complete"], false);
     assert_eq!(after["rules_version"], 2, "the newest version");
-    assert_eq!(after["credits"], 600 - 24 * 20);
+    assert_eq!(
+        after["credits"],
+        600 - 25 * 20 + 10,
+        "a released player costs their price less the refund"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

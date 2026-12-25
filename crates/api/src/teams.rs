@@ -2,7 +2,7 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use fantasma_domain::{Held, MIN_PRICE, Refused, Role, RoleCounts, Rules, admit};
+use fantasma_domain::{Entry, Held, MIN_PRICE, Refused, Role, RoleCounts, Rules, admit};
 use fantasma_store::{
     Bought, CreatedTeam, Position as StoredPosition, Purchase, RosterEntry, Team,
 };
@@ -90,8 +90,8 @@ pub struct TeamRosterView {
     roster: Vec<RosterEntryView>,
     /// The rules version the figures below follow: the league season's newest.
     rules_version: i32,
-    /// Credits left: the budget less what the roster cost. Negative when a newer version's budget
-    /// is below that.
+    /// Credits left: the budget less the price of every player the team has had, plus the refunds
+    /// of those it released. Negative when a newer version's budget is below that.
     credits: i64,
     /// Players held of each role.
     roles: RoleCounts,
@@ -128,10 +128,15 @@ fn role(position: StoredPosition) -> Role {
     }
 }
 
-fn held(roster: &[RosterEntry]) -> Held {
-    roster
+/// Where the team stands, from every entry it has had.
+fn held(entries: &[RosterEntry]) -> Held {
+    entries
         .iter()
-        .map(|entry| (role(entry.role), entry.price.unsigned_abs()))
+        .map(|entry| Entry {
+            role: role(entry.role),
+            price: entry.price.unsigned_abs(),
+            refund: entry.refund.map(i32::unsigned_abs),
+        })
         .collect()
 }
 
@@ -301,9 +306,9 @@ pub async fn read(
         .await
         .map_err(|error| database(&error))?
         .ok_or_else(not_found)?;
-    let roster = state
+    let entries = state
         .db
-        .roster(team.id)
+        .roster_entries(team.id)
         .await
         .map_err(|error| database(&error))?;
     let version = state
@@ -313,12 +318,16 @@ pub async fn read(
         .map_err(|error| database(&error))?
         .ok_or_else(unreadable_rules)?;
     let rules = rules(&version.document)?;
-    let held = held(&roster);
+    let held = held(&entries);
     Ok(private(
         StatusCode::OK,
         TeamRosterView {
             team: team.into(),
-            roster: roster.into_iter().map(RosterEntryView::from).collect(),
+            roster: entries
+                .into_iter()
+                .filter(|entry| entry.refund.is_none())
+                .map(RosterEntryView::from)
+                .collect(),
             rules_version: version.version,
             credits: held.credits(&rules.roster),
             roles: held.roles,
@@ -369,12 +378,12 @@ pub async fn buy(
             league_season_id,
             team_id,
             Purchase { player_id, price },
-            |document, position, roster| {
+            |document, position, entries| {
                 let rules = rules(document)?;
                 let role = role(position);
                 u32::try_from(price)
                     .map_err(|_| Refused::BelowMinimum)
-                    .and_then(|price| admit(&rules.roster, &held(roster), role, price))
+                    .and_then(|price| admit(&rules.roster, &held(entries), role, price))
                     .map_err(|refused| rejected(refused, role))
             },
         )

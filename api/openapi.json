@@ -5539,7 +5539,7 @@
               "credits": {
                 "type": "integer",
                 "format": "int64",
-                "description": "Credits left: the budget less what the roster cost. Negative when a newer version's budget\nis below that."
+                "description": "Credits left: the budget less the price of every player the team has had, plus the refunds\nof those it released. Negative when a newer version's budget is below that."
               },
               "roles": {
                 "$ref": "#/components/schemas/RoleCounts",

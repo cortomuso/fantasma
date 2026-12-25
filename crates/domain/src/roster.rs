@@ -48,30 +48,51 @@ impl RoleCounts {
     }
 }
 
-/// The players a team holds now.
+/// A player a team holds or held, as its credits count them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub role: Role,
+    pub price: u32,
+    /// What the team got back when it released the player; `None` while it holds them.
+    pub refund: Option<u32>,
+}
+
+/// The players a team holds now, and what every player it has had cost it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Held {
-    /// Credits paid for them.
+    /// Credits paid for every player the team has had, less the refunds of those it released.
     pub spent: u32,
     pub roles: RoleCounts,
 }
 
-/// Collects players given as `(role, price)`.
-impl FromIterator<(Role, u32)> for Held {
-    fn from_iter<I: IntoIterator<Item = (Role, u32)>>(players: I) -> Self {
+/// Collects every entry a team has had.
+impl FromIterator<Entry> for Held {
+    fn from_iter<I: IntoIterator<Item = Entry>>(entries: I) -> Self {
         let mut held = Self::default();
-        for (role, price) in players {
-            held.spent = held.spent.saturating_add(price);
-            let count = held.roles.of_mut(role);
-            *count = count.saturating_add(1);
+        for Entry {
+            role,
+            price,
+            refund,
+        } in entries
+        {
+            match refund {
+                None => {
+                    held.spent = held.spent.saturating_add(price);
+                    let count = held.roles.of_mut(role);
+                    *count = count.saturating_add(1);
+                }
+                Some(refund) => {
+                    held.spent = held.spent.saturating_add(price.saturating_sub(refund));
+                }
+            }
         }
         held
     }
 }
 
 impl Held {
-    /// Credits left: the budget less what the players cost. Negative when newer rules cut the
-    /// budget below that.
+    /// Credits left: the budget less what the team's players cost, net of refunds. Negative when
+    /// newer rules cut the budget below that.
     #[must_use]
     pub fn credits(&self, roster: &Roster) -> i64 {
         i64::from(roster.budget) - i64::from(self.spent)
@@ -197,27 +218,66 @@ mod tests {
         }
     }
 
+    fn bought(role: Role, price: u32) -> Entry {
+        Entry {
+            role,
+            price,
+            refund: None,
+        }
+    }
+
+    fn released(role: Role, price: u32, refund: u32) -> Entry {
+        Entry {
+            role,
+            price,
+            refund: Some(refund),
+        }
+    }
+
     #[test]
-    fn credits_are_the_budget_less_the_prices_held() {
+    fn credits_are_the_budget_less_every_price_plus_every_refund() {
         let roster = classic().roster;
-        let held: Held = [(Goalkeeper, 1), (Forward, 120), (Forward, 79)]
-            .into_iter()
-            .collect();
-        assert_eq!(
-            held.roles,
-            RoleCounts {
-                goalkeeper: 1,
-                forward: 2,
-                ..RoleCounts::default()
-            }
-        );
-        assert_eq!(held.roles.total(), 3);
-        assert_eq!(held.credits(&roster), 300);
-        let overspent: Held = [(Midfielder, 600)].into_iter().collect();
-        assert_eq!(
-            overspent.credits(&roster),
-            -100,
-            "a newer budget below what was spent"
-        );
+        for (entries, credits, roles) in [
+            (vec![], 500, RoleCounts::default()),
+            (
+                vec![
+                    bought(Goalkeeper, 1),
+                    bought(Forward, 120),
+                    bought(Forward, 79),
+                ],
+                300,
+                RoleCounts {
+                    goalkeeper: 1,
+                    forward: 2,
+                    ..RoleCounts::default()
+                },
+            ),
+            // Bought for 100, released for half, the same player bought back for 90.
+            (
+                vec![released(Forward, 100, 50), bought(Forward, 90)],
+                500 - 100 + 50 - 90,
+                RoleCounts {
+                    forward: 1,
+                    ..RoleCounts::default()
+                },
+            ),
+            (
+                vec![released(Defender, 30, 0), released(Midfielder, 40, 40)],
+                470,
+                RoleCounts::default(),
+            ),
+            (
+                vec![bought(Midfielder, 600)],
+                -100,
+                RoleCounts {
+                    midfielder: 1,
+                    ..RoleCounts::default()
+                },
+            ),
+        ] {
+            let held: Held = entries.iter().copied().collect();
+            assert_eq!(held.credits(&roster), credits, "{entries:?}");
+            assert_eq!(held.roles, roles, "{entries:?}");
+        }
     }
 }

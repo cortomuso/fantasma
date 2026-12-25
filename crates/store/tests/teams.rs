@@ -254,7 +254,7 @@ async fn a_member_plays_a_league_season_with_one_team(pool: PgPool) {
         Some(luigis.clone())
     );
     assert_eq!(f.db.team(MISSING, luigis.id).await.expect("team"), None);
-    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), []);
+    assert_eq!(f.db.roster_entries(luigis.id).await.expect("entries"), []);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -334,7 +334,7 @@ async fn the_owner_and_admins_create_teams_for_any_member(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
-async fn a_roster_lists_the_players_held_now(pool: PgPool) {
+async fn a_team_keeps_every_entry_with_the_refunds_of_its_releases(pool: PgPool) {
     let f = fixture(&pool).await;
     let luigis = created(f.create(f.luigi, None, "Luigi United").await);
     let marios = created(f.create(f.mario, None, "Real Mario").await);
@@ -346,11 +346,29 @@ async fn a_roster_lists_the_players_held_now(pool: PgPool) {
     let sold = hold(&pool, &luigis, f.season.id, leao, 30)
         .await
         .expect("hold");
-    sqlx::query("UPDATE roster_entries SET released_at = now() WHERE id = $1")
+    let release = async |released: bool, refund: Option<i32>| {
+        sqlx::query(
+            "UPDATE roster_entries SET released_at = CASE WHEN $2 THEN now() END, refund = $3
+             WHERE id = $1",
+        )
         .bind(sold)
+        .bind(released)
+        .bind(refund)
         .execute(&pool)
         .await
-        .expect("release");
+    };
+    for (released, refund) in [
+        (true, None),
+        (false, Some(0)),
+        (true, Some(31)),
+        (true, Some(-1)),
+    ] {
+        assert!(
+            release(released, refund).await.is_err(),
+            "released {released} with refund {refund:?}"
+        );
+    }
+    release(true, Some(15)).await.expect("release");
     hold(&pool, &luigis, f.season.id, lautaro, 120)
         .await
         .expect("hold");
@@ -358,16 +376,17 @@ async fn a_roster_lists_the_players_held_now(pool: PgPool) {
         .await
         .expect("hold");
 
-    let roster = f.db.roster(luigis.id).await.expect("roster");
-    let held: Vec<_> = roster
+    let entries = f.db.roster_entries(luigis.id).await.expect("entries");
+    let entries: Vec<_> = entries
         .iter()
-        .map(|entry| (entry.player_id, entry.role, entry.price))
+        .map(|entry| (entry.player_id, entry.role, entry.price, entry.refund))
         .collect();
     assert_eq!(
-        held,
+        entries,
         [
-            (lautaro, Position::Forward, 120),
-            (thuram, Position::Forward, 79)
+            (leao, Position::Forward, 30, Some(15)),
+            (lautaro, Position::Forward, 120, None),
+            (thuram, Position::Forward, 79, None)
         ]
     );
 
@@ -433,7 +452,7 @@ async fn the_owner_and_admins_record_purchases_judged_under_the_newest_rules(poo
         (lautaro, Position::Forward, 120)
     );
     assert_eq!(
-        f.db.roster(luigis.id).await.expect("roster"),
+        f.db.roster_entries(luigis.id).await.expect("entries"),
         std::slice::from_ref(&first)
     );
 
@@ -451,7 +470,7 @@ async fn the_owner_and_admins_record_purchases_judged_under_the_newest_rules(poo
     assert_eq!(role, Position::Midfielder);
     assert_eq!(roster, std::slice::from_ref(&first));
     assert_eq!(
-        f.db.roster(luigis.id).await.expect("roster"),
+        f.db.roster_entries(luigis.id).await.expect("entries"),
         std::slice::from_ref(&first),
         "a refused purchase writes nothing"
     );
@@ -470,7 +489,7 @@ async fn the_owner_and_admins_record_purchases_judged_under_the_newest_rules(poo
         (barella, Position::Midfielder, 30)
     );
     assert_eq!(
-        f.db.roster(luigis.id).await.expect("roster"),
+        f.db.roster_entries(luigis.id).await.expect("entries"),
         [first, second]
     );
 }
@@ -531,7 +550,7 @@ async fn purchases_reach_only_the_callers_league_teams(pool: PgPool) {
             "{league_season_id} {team_id}"
         );
     }
-    assert_eq!(f.db.roster(daisys.id).await.expect("roster"), []);
+    assert_eq!(f.db.roster_entries(daisys.id).await.expect("entries"), []);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -580,7 +599,10 @@ async fn only_players_in_the_season_squads_are_bought(pool: PgPool) {
         Position::Forward,
         "the role at the club joined last"
     );
-    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), [entry]);
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        [entry]
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -598,16 +620,22 @@ async fn a_player_is_bought_by_one_team_at_a_time(pool: PgPool) {
             team.name
         );
     }
-    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), []);
-    assert_eq!(f.db.roster(marios.id).await.expect("roster"), [first]);
+    assert_eq!(f.db.roster_entries(luigis.id).await.expect("entries"), []);
+    assert_eq!(
+        f.db.roster_entries(marios.id).await.expect("entries"),
+        [first]
+    );
 
-    sqlx::query("UPDATE roster_entries SET released_at = now() WHERE player_id = $1")
+    sqlx::query("UPDATE roster_entries SET released_at = now(), refund = 60 WHERE player_id = $1")
         .bind(lautaro)
         .execute(&pool)
         .await
         .expect("release");
     let again = bought(f.buy(f.mario, &luigis, lautaro, 90, ADMITTED).await);
-    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), [again]);
+    assert_eq!(
+        f.db.roster_entries(luigis.id).await.expect("entries"),
+        [again]
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -653,8 +681,8 @@ async fn a_purchase_that_loses_the_race_for_a_player_is_taken(pool: PgPool) {
     rival.commit().await.expect("commit");
 
     assert_eq!(buying.await.expect("task"), Ok(Bought::Taken));
-    assert_eq!(f.db.roster(luigis.id).await.expect("roster"), []);
-    let held = f.db.roster(marios.id).await.expect("roster");
+    assert_eq!(f.db.roster_entries(luigis.id).await.expect("entries"), []);
+    let held = f.db.roster_entries(marios.id).await.expect("entries");
     assert_eq!(
         held.iter().map(|entry| entry.player_id).collect::<Vec<_>>(),
         [lautaro]
