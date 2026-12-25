@@ -1,7 +1,8 @@
 //! Rules documents a league can start from.
 
 use crate::rules::{
-    Formation, Lineup, Points, Quota, Quotas, Roster, Rules, SCHEMA_VERSION, Substitutions,
+    Formation, Lineup, Points, Quota, Quotas, Releases, Roster, Rules, SCHEMA_VERSION,
+    Substitutions,
 };
 
 /// A named starting point for a league's rules.
@@ -24,9 +25,9 @@ pub fn default_rules() -> Rules {
 }
 
 /// Serie A Classic: 500 credits for 25 players (3 goalkeepers, 8 defenders, 8 midfielders,
-/// 6 forwards), the seven usual formations, seven on the bench coming on in order for a starter
-/// of their role, up to three. Goals by the 66-point threshold in steps of 6, and 3, 1 and 0
-/// table points.
+/// 6 forwards), half the price back for a released player, the seven usual formations, seven on
+/// the bench coming on in order for a starter of their role, up to three. Goals by the 66-point
+/// threshold in steps of 6, and 3, 1 and 0 table points.
 #[must_use]
 pub fn classic() -> Rules {
     let formation = |defenders, midfielders, forwards| Formation {
@@ -47,6 +48,7 @@ pub fn classic() -> Rules {
                 forward: quota(6),
             },
         },
+        releases: Some(Releases { refund_percent: 50 }),
         lineup: Lineup {
             formations: vec![
                 formation(3, 4, 3),

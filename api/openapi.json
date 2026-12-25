@@ -5083,6 +5083,22 @@
           }
         }
       },
+      "Releases": {
+        "type": "object",
+        "required": [
+          "refund_percent"
+        ],
+        "properties": {
+          "refund_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The share of a released player's price the team gets back, 0 to 100, rounded down to a\nwhole credit.",
+            "maximum": 100,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "RemoveForm": {
         "type": "object",
         "required": [
@@ -5235,13 +5251,24 @@
           "points": {
             "$ref": "#/components/schemas/Points"
           },
+          "releases": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Releases",
+                "description": "What a team gets back for a player it releases. Required from version 2; version 1 has\nnone and refunds nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "roster": {
             "$ref": "#/components/schemas/Roster"
           },
           "schema_version": {
             "type": "integer",
             "format": "int32",
-            "description": "Always 1 for now.",
+            "description": "1 or 2. Version 2 adds `releases`.",
             "minimum": 0
           },
           "substitutions": {

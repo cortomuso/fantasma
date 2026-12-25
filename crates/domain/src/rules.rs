@@ -11,8 +11,8 @@ use utoipa::ToSchema;
 use crate::Role;
 use crate::formula::{Formula, FormulaError, Hook};
 
-/// The document version this build reads and writes.
-pub const SCHEMA_VERSION: u16 = 1;
+/// The document version this build writes. It still reads version 1, which has no `releases`.
+pub const SCHEMA_VERSION: u16 = 2;
 /// Outfield players in a lineup; the goalkeeper makes eleven.
 pub const OUTFIELD: u8 = 10;
 pub const LINEUP: u8 = OUTFIELD + 1;
@@ -20,9 +20,13 @@ pub const LINEUP: u8 = OUTFIELD + 1;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
-    /// Always 1 for now.
+    /// 1 or 2. Version 2 adds `releases`.
     pub schema_version: u16,
     pub roster: Roster,
+    /// What a team gets back for a player it releases. Required from version 2; version 1 has
+    /// none and refunds nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases: Option<Releases>,
     pub lineup: Lineup,
     pub substitutions: Substitutions,
     /// CEL over one player's match: `vote`, `goals`, `assists`, `penalties_scored`,
@@ -47,6 +51,15 @@ pub struct Roster {
     /// Players in a full roster.
     pub size: u8,
     pub roles: Quotas,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Releases {
+    /// The share of a released player's price the team gets back, 0 to 100, rounded down to a
+    /// whole credit.
+    #[schema(maximum = 100)]
+    pub refund_percent: u8,
 }
 
 /// How many players of each role a roster holds, as `[min, max]`.
@@ -193,6 +206,7 @@ pub enum Invalid {
     Shape(String),
     SchemaVersion(u16),
     Roster(&'static str),
+    Releases(&'static str),
     Lineup(String),
     Substitutions(&'static str),
     Points(&'static str),
@@ -208,9 +222,10 @@ impl fmt::Display for Invalid {
             Self::Shape(error) => write!(f, "{error}"),
             Self::SchemaVersion(version) => write!(
                 f,
-                "schema_version {version} is not supported; this server reads {SCHEMA_VERSION}"
+                "schema_version {version} is not supported; this server reads 1 to {SCHEMA_VERSION}"
             ),
             Self::Roster(error) => write!(f, "roster: {error}"),
+            Self::Releases(error) => write!(f, "releases: {error}"),
             Self::Lineup(error) => write!(f, "lineup: {error}"),
             Self::Substitutions(error) => write!(f, "substitutions: {error}"),
             Self::Points(error) => write!(f, "points: {error}"),
@@ -239,8 +254,18 @@ impl Rules {
     }
 
     pub fn check(self) -> Result<Checked, Invalid> {
-        if self.schema_version != SCHEMA_VERSION {
-            return Err(Invalid::SchemaVersion(self.schema_version));
+        match (self.schema_version, self.releases) {
+            (1, None)
+            | (
+                2,
+                Some(Releases {
+                    refund_percent: 0..=100,
+                }),
+            ) => {}
+            (1, Some(_)) => return Err(Invalid::Releases("not part of schema_version 1")),
+            (2, None) => return Err(Invalid::Releases("required from schema_version 2")),
+            (2, Some(_)) => return Err(Invalid::Releases("refund_percent is above 100")),
+            (version, _) => return Err(Invalid::SchemaVersion(version)),
         }
         self.check_roster()?;
         self.check_lineup()?;
@@ -265,6 +290,15 @@ impl Rules {
             fantavoto,
             team_score,
             match_result,
+        })
+    }
+
+    /// Credits a team gets back for releasing a player it paid `price` for, rounded down.
+    #[must_use]
+    pub fn refund(&self, price: u32) -> u32 {
+        self.releases.map_or(0, |releases| {
+            let refund = u64::from(price) * u64::from(releases.refund_percent) / 100;
+            u32::try_from(refund).unwrap_or(u32::MAX)
         })
     }
 
@@ -389,10 +423,76 @@ mod tests {
             check(&with(&["substitutions", "strategy"], json!("coin_toss"))),
             Err(Invalid::Shape(_))
         ));
-        assert_eq!(
-            check(&with(&["schema_version"], json!(2))).err(),
-            Some(Invalid::SchemaVersion(2))
-        );
+        for version in [0, 3] {
+            assert_eq!(
+                check(&with(&["schema_version"], json!(version))).err(),
+                Some(Invalid::SchemaVersion(version))
+            );
+        }
+    }
+
+    #[test]
+    fn version_2_requires_a_refund_and_version_1_has_none() {
+        let version_2 = |releases: Value| {
+            let mut document = with(&["schema_version"], json!(2));
+            document["releases"] = releases;
+            document
+        };
+        for percent in [0, 50, 100] {
+            let document = version_2(json!({"refund_percent": percent}));
+            let checked = check(&document).expect("valid");
+            assert_eq!(
+                serde_json::to_value(&checked.rules).expect("json"),
+                document
+            );
+        }
+        for document in [
+            version_2(json!({"refund_percent": 101})),
+            version_2(Value::Null),
+            with(&["schema_version"], json!(2)),
+            with(&["releases"], json!({"refund_percent": 50})),
+        ] {
+            assert!(
+                matches!(check(&document), Err(Invalid::Releases(_))),
+                "{document}"
+            );
+        }
+        for releases in [
+            json!({"refund_percent": 256}),
+            json!({"percent": 50}),
+            json!({}),
+        ] {
+            assert!(
+                matches!(check(&version_2(releases.clone())), Err(Invalid::Shape(_))),
+                "{releases}"
+            );
+        }
+    }
+
+    #[test]
+    fn refunds_are_a_share_of_the_price_rounded_down() {
+        let refunding = |refund_percent| Rules {
+            releases: Some(Releases { refund_percent }),
+            ..crate::classic()
+        };
+        for (rules, price, refund) in [
+            (crate::classic(), 120, 60),
+            (crate::classic(), 13, 6),
+            (crate::classic(), 1, 0),
+            (refunding(0), 120, 0),
+            (refunding(100), 120, 120),
+            (refunding(33), 10, 3),
+            (refunding(100), u32::MAX, u32::MAX),
+        ] {
+            assert_eq!(
+                rules.refund(price),
+                refund,
+                "{:?} of {price}",
+                rules.releases
+            );
+        }
+        let version_1 = check(&classic()).expect("valid").rules;
+        assert_eq!(version_1.refund(120), 0, "version 1 refunds nothing");
     }
 
     #[test]
