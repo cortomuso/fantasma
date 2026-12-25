@@ -282,13 +282,20 @@ pub(crate) fn next<T, K>(items: &[T], key: impl Fn(&T) -> K) -> Option<K> {
         .flatten()
 }
 
-/// `text` trimmed, when it has 1 to `max` characters.
+/// `text` trimmed, when it has 1 to `max` characters and none is NUL, which Postgres text cannot
+/// hold.
 pub(crate) fn bounded<'a>(text: &'a str, field: &str, max: usize) -> Result<&'a str, Response> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > max {
         return Err(problem(
             StatusCode::BAD_REQUEST,
             &format!("{field} must have 1 to {max} characters"),
+        ));
+    }
+    if text.contains('\0') {
+        return Err(problem(
+            StatusCode::BAD_REQUEST,
+            &format!("{field} must not contain NUL characters"),
         ));
     }
     Ok(text)
