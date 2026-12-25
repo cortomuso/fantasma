@@ -3309,6 +3309,207 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/lineups/{matchday}": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The lineup that counts for the team on a matchday: the last one submitted for it, or else,\nwhen the rules carry it over, the one the latest earlier matchday had at this one's first\nkick-off. Before the first kick-off the rules may hide it from everyone but the member who\nplays the team, the owner and admins included.",
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lineup, or that there is none or the caller may not see it yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchdayLineupView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league, league season, team or matchday, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Submits the team's lineup for a matchday. The member who plays the team may until the\nmatchday's first kick-off; the owner and admins may for any team, and after it the lineup is\nrecorded as late. It is checked under the rules the matchday is played under, against the\nplayers the team held at the first kick-off, or holds now before it. Sending the current\nlineup again changes nothing and returns it.",
+        "operationId": "submit",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLineup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The team's lineup for the matchday",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineupView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not eleven starters, too long a bench, a player twice or not on the team, not exactly one goalkeeper, or a formation the rules do not allow",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or a plain member named another member's team",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league, league season, team or matchday, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The matchday has started and the caller is a plain member, or the team's member has left the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/players": {
       "post": {
         "tags": [
@@ -4515,9 +4716,98 @@
               "3-4-3",
               "4-4-2"
             ]
+          },
+          "missing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MissingLineup",
+                "description": "What a team without a lineup for a matchday plays. Required from version 3; earlier\nversions have none and reuse its last one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visibility": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LineupVisibility",
+                "description": "Who sees a lineup before its matchday starts. Required from version 3; earlier versions\nhave none and hide it until then."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
+      },
+      "LineupView": {
+        "type": "object",
+        "description": "A submitted lineup.",
+        "required": [
+          "matchday",
+          "version",
+          "starters",
+          "bench",
+          "rules_version",
+          "late",
+          "submitted_by",
+          "submitted_at"
+        ],
+        "properties": {
+          "bench": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the order they come on."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "Whether it was submitted once its matchday had started."
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matchday it was submitted for.",
+            "minimum": 1
+          },
+          "rules_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The rules version it was checked under, which also sets who sees it before its matchday\nstarts."
+          },
+          "starters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "submitted_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The member who submitted it: the one who plays the team, the owner or an admin."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts the lineups the team submitted for that matchday.",
+            "minimum": 1
+          }
+        }
+      },
+      "LineupVisibility": {
+        "type": "string",
+        "description": "Who sees a lineup before its matchday starts. Afterwards the whole league does.",
+        "enum": [
+          "after_deadline",
+          "on_submission"
+        ]
       },
       "MagicLink": {
         "type": "object",
@@ -4548,6 +4838,64 @@
             "example": "openfootball"
           }
         }
+      },
+      "MatchdayLineupView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "There is none, and without one the team scores zero.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "none"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "There is one, and only the member who plays the team sees it yet.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "hidden"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LineupView",
+                "description": "Its `matchday` is an earlier one when the rules carry the team's last lineup over."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "visible"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "Its `matchday` is an earlier one when the rules carry the team's last lineup over."
+          }
+        ],
+        "description": "The lineup that counts for a team on a matchday, as far as the caller may see it."
       },
       "MatchdayView": {
         "type": "object",
@@ -4690,6 +5038,14 @@
           }
         }
       },
+      "MissingLineup": {
+        "type": "string",
+        "description": "What a team without a lineup for a matchday plays.",
+        "enum": [
+          "reuse_last",
+          "none"
+        ]
+      },
       "MovedView": {
         "allOf": [
           {
@@ -4761,6 +5117,32 @@
           "season_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "NewLineup": {
+        "type": "object",
+        "description": "The players a team sends out for a matchday. No player appears twice.",
+        "required": [
+          "starters",
+          "bench"
+        ],
+        "properties": {
+          "bench": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the order they come on, at most as many as the rules allow."
+          },
+          "starters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In any order; their roles make the formation.",
+            "maxItems": 11,
+            "minItems": 11
           }
         }
       },
@@ -5509,7 +5891,7 @@
           "schema_version": {
             "type": "integer",
             "format": "int32",
-            "description": "1 or 2. Version 2 adds `releases`.",
+            "description": "1 to 3. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`.",
             "minimum": 0
           },
           "substitutions": {

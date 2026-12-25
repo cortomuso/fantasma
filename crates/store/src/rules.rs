@@ -47,7 +47,7 @@ impl Db {
 
     /// Publishes the next version of a league season's rules, applying from
     /// `effective_from_matchday` on. Owner and admins; refused when that matchday or any later
-    /// one has started, which is the earlier of its own start and its first kick-off.
+    /// one has started.
     pub async fn publish_rules(
         &self,
         account_id: Uuid,
@@ -78,13 +78,8 @@ impl Db {
         // them may have started: rounds get postponed, so a later one can start first.
         let matchdays = sqlx::query!(
             r#"SELECT coalesce(bool_or(number = $2), false) AS "exists!",
-                      coalesce(bool_or(least(
-                          starts_at,
-                          (SELECT min(kicks_off_at) FROM fixtures
-                           WHERE fixtures.season_id = matchdays.season_id
-                             AND fixtures.matchday = matchdays.number)
-                      ) <= now()), false) AS "started!"
-               FROM matchdays WHERE season_id = $1 AND number >= $2"#,
+                      coalesce(bool_or(starts_at <= statement_timestamp()), false) AS "started!"
+               FROM matchday_starts WHERE season_id = $1 AND number >= $2"#,
             season_id,
             effective_from_matchday,
         )

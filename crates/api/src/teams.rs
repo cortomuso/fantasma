@@ -158,7 +158,7 @@ pub struct TradeView {
     players: Vec<MovedView>,
 }
 
-fn role(position: StoredPosition) -> Role {
+pub(crate) fn role(position: StoredPosition) -> Role {
     match position {
         StoredPosition::Goalkeeper => Role::Goalkeeper,
         StoredPosition::Defender => Role::Defender,
@@ -186,7 +186,7 @@ fn unreadable_rules() -> Response {
     )
 }
 
-fn rules(document: &str) -> Result<Rules, Response> {
+pub(crate) fn rules(document: &str) -> Result<Rules, Response> {
     serde_json::from_str(document).map_err(|error| {
         tracing::error!(%error, "stored rules do not parse");
         unreadable_rules()

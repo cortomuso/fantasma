@@ -736,7 +736,9 @@ async fn browser_apps_on_any_origin_reach_leagues(pool: PgPool) {
     let methods = preflight.headers()[header::ACCESS_CONTROL_ALLOW_METHODS]
         .to_str()
         .expect("methods");
-    assert!(methods.contains("DELETE"), "{methods}");
+    for method in ["PUT", "PATCH", "DELETE"] {
+        assert!(methods.contains(method), "{methods}");
+    }
     let account = app
         .send(
             Request::builder()

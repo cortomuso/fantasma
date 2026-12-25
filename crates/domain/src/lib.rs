@@ -1,15 +1,17 @@
 //! Fantacalcio rules and scoring, free of I/O, clocks and randomness.
 
 pub mod formula;
+pub mod lineup;
 pub mod roster;
 pub mod rules;
 pub mod templates;
 
 pub use formula::{Counted, Formula, FormulaError, Hook, Performance};
+pub use lineup::{Unfielded, check_lineup};
 pub use roster::{Entry, Held, MIN_PRICE, Refused, RoleCounts, Unfit, admit, fits};
 pub use rules::{
-    Checked, Formation, Invalid, Lineup, Points, Quota, Quotas, Releases, Roster, Rules,
-    Substitutions,
+    Checked, Formation, Invalid, Lineup, LineupVisibility, MissingLineup, Points, Quota, Quotas,
+    Releases, Roster, Rules, Substitutions,
 };
 pub use templates::{TEMPLATES, Template, classic, default_rules};
 

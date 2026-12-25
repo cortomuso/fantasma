@@ -1,0 +1,57 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT statement_timestamp() AS \"now!\",\n                      least(statement_timestamp(), starts.starts_at) AS \"held_at!\",\n                      coalesce(starts.starts_at <= statement_timestamp(), false) AS \"started!\",\n                      rules.version AS rules_version, rules.document::text AS \"rules!\"\n               FROM league_seasons\n                    JOIN matchday_starts AS starts ON starts.season_id = league_seasons.season_id\n                    CROSS JOIN LATERAL (\n                        SELECT version, document FROM league_rules\n                        WHERE league_season_id = league_seasons.id\n                          AND effective_from_matchday <= starts.number\n                        ORDER BY version DESC LIMIT 1\n                    ) AS rules\n               WHERE league_seasons.id = $1 AND starts.number = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "now!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "held_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "rules_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "league_rules",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "rules!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "9d0626a46397e4b00524cb9c25e257395d154440bd695642598f38118af834db"
+}

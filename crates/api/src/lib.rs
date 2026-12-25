@@ -4,6 +4,7 @@ mod grants;
 mod keys;
 mod leagues;
 mod limits;
+mod lineups;
 mod oidc;
 mod pages;
 mod passkeys;
@@ -152,6 +153,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(teams::buy))
         .routes(routes!(teams::release))
         .routes(routes!(teams::trade))
+        .routes(routes!(lineups::submit, lineups::read))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
@@ -237,7 +239,13 @@ fn cors() -> CorsLayer {
                 || registry_read(request)
                 || bearer_only(request.uri.path())
         }))
-        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
         .allow_headers([
             header::AUTHORIZATION,
             header::CONTENT_TYPE,

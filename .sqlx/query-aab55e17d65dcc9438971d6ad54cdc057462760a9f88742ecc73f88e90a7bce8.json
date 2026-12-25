@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(bool_or(number = $2), false) AS \"exists!\",\n                      coalesce(bool_or(starts_at <= statement_timestamp()), false) AS \"started!\"\n               FROM matchday_starts WHERE season_id = $1 AND number >= $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "aab55e17d65dcc9438971d6ad54cdc057462760a9f88742ecc73f88e90a7bce8"
+}

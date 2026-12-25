@@ -6,7 +6,7 @@ use axum::response::Response;
 use std::sync::LazyLock;
 
 use fantasma_domain::{Rules, TEMPLATES as TEMPLATES_LIST};
-use fantasma_store::{LeagueSeason, Published, Refusal, RulesVersion};
+use fantasma_store::{LeagueSeason, MyLeague, Published, Refusal, RulesVersion};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
@@ -134,6 +134,15 @@ pub(crate) async fn league_season(
     league_season_id: &str,
 ) -> Result<LeagueSeason, Response> {
     let league = membership(state, account_id, league_id).await?;
+    season_of(state, &league, league_season_id).await
+}
+
+/// The league's season with this id.
+pub(crate) async fn season_of(
+    state: &AppState,
+    league: &MyLeague,
+    league_season_id: &str,
+) -> Result<LeagueSeason, Response> {
     state
         .db
         .league_season(league.id, id(league_season_id)?)

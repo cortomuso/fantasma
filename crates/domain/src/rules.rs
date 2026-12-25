@@ -11,8 +11,9 @@ use utoipa::ToSchema;
 use crate::Role;
 use crate::formula::{Formula, FormulaError, Hook};
 
-/// The document version this build writes. It still reads version 1, which has no `releases`.
-pub const SCHEMA_VERSION: u16 = 2;
+/// The document version this build writes. It still reads version 1, which has no `releases`, and
+/// version 2, whose `lineup` has no `visibility` or `missing`.
+pub const SCHEMA_VERSION: u16 = 3;
 /// Outfield players in a lineup; the goalkeeper makes eleven.
 pub const OUTFIELD: u8 = 10;
 pub const LINEUP: u8 = OUTFIELD + 1;
@@ -20,7 +21,7 @@ pub const LINEUP: u8 = OUTFIELD + 1;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
-    /// 1 or 2. Version 2 adds `releases`.
+    /// 1 to 3. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`.
     pub schema_version: u16,
     pub roster: Roster,
     /// What a team gets back for a player it releases. Required from version 2; version 1 has
@@ -124,6 +125,46 @@ pub struct Lineup {
     pub formations: Vec<Formation>,
     /// Players on the bench, in the order they come on.
     pub bench: u8,
+    /// Who sees a lineup before its matchday starts. Required from version 3; earlier versions
+    /// have none and hide it until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<LineupVisibility>,
+    /// What a team without a lineup for a matchday plays. Required from version 3; earlier
+    /// versions have none and reuse its last one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<MissingLineup>,
+}
+
+/// Who sees a lineup before its matchday starts. Afterwards the whole league does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LineupVisibility {
+    /// The team's manager and nobody else, not even the owner and admins.
+    AfterDeadline,
+    /// The whole league, as soon as it is submitted.
+    OnSubmission,
+}
+
+/// What a team without a lineup for a matchday plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingLineup {
+    /// Its last lineup, carried over.
+    ReuseLast,
+    /// Nothing: it scores zero.
+    None,
+}
+
+impl Lineup {
+    #[must_use]
+    pub fn visibility(&self) -> LineupVisibility {
+        self.visibility.unwrap_or(LineupVisibility::AfterDeadline)
+    }
+
+    #[must_use]
+    pub fn missing(&self) -> MissingLineup {
+        self.missing.unwrap_or(MissingLineup::ReuseLast)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -257,14 +298,18 @@ impl Rules {
         match (self.schema_version, self.releases) {
             (1, None)
             | (
-                2,
+                2..=SCHEMA_VERSION,
                 Some(Releases {
                     refund_percent: 0..=100,
                 }),
             ) => {}
             (1, Some(_)) => return Err(Invalid::Releases("not part of schema_version 1")),
-            (2, None) => return Err(Invalid::Releases("required from schema_version 2")),
-            (2, Some(_)) => return Err(Invalid::Releases("refund_percent is above 100")),
+            (2..=SCHEMA_VERSION, None) => {
+                return Err(Invalid::Releases("required from schema_version 2"));
+            }
+            (2..=SCHEMA_VERSION, Some(_)) => {
+                return Err(Invalid::Releases("refund_percent is above 100"));
+            }
             (version, _) => return Err(Invalid::SchemaVersion(version)),
         }
         self.check_roster()?;
@@ -325,6 +370,19 @@ impl Rules {
     fn check_lineup(&self) -> Result<(), Invalid> {
         let lineup = &self.lineup;
         let roles = self.roster.roles;
+        match (self.schema_version, lineup.visibility, lineup.missing) {
+            (..3, None, None) | (3.., Some(_), Some(_)) => {}
+            (..3, _, _) => {
+                return Err(Invalid::Lineup(
+                    "visibility and missing are not part of schema_version 1 or 2".into(),
+                ));
+            }
+            (3.., _, _) => {
+                return Err(Invalid::Lineup(
+                    "visibility and missing are required from schema_version 3".into(),
+                ));
+            }
+        }
         if lineup.formations.is_empty() {
             return Err(Invalid::Lineup("at least one formation".into()));
         }
@@ -423,7 +481,7 @@ mod tests {
             check(&with(&["substitutions", "strategy"], json!("coin_toss"))),
             Err(Invalid::Shape(_))
         ));
-        for version in [0, 3] {
+        for version in [0, 4] {
             assert_eq!(
                 check(&with(&["schema_version"], json!(version))).err(),
                 Some(Invalid::SchemaVersion(version))
@@ -465,6 +523,75 @@ mod tests {
             assert!(
                 matches!(check(&version_2(releases.clone())), Err(Invalid::Shape(_))),
                 "{releases}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_3_requires_visibility_and_missing_and_earlier_versions_have_none() {
+        let version = |version: u16, visibility: Value, missing: Value| {
+            let mut document = with(&["schema_version"], json!(version));
+            if version > 1 {
+                document["releases"] = json!({"refund_percent": 50});
+            }
+            for (field, value) in [("visibility", visibility), ("missing", missing)] {
+                if !value.is_null() {
+                    document["lineup"][field] = value;
+                }
+            }
+            document
+        };
+        for (visibility, missing, expected) in [
+            (
+                "after_deadline",
+                "reuse_last",
+                (LineupVisibility::AfterDeadline, MissingLineup::ReuseLast),
+            ),
+            (
+                "on_submission",
+                "none",
+                (LineupVisibility::OnSubmission, MissingLineup::None),
+            ),
+        ] {
+            let document = version(3, json!(visibility), json!(missing));
+            let rules = check(&document).expect("valid").rules;
+            assert_eq!(
+                (rules.lineup.visibility(), rules.lineup.missing()),
+                expected
+            );
+            assert_eq!(serde_json::to_value(&rules).expect("json"), document);
+        }
+        let classic = crate::classic().lineup;
+        for old in [1, 2] {
+            let document = version(old, Value::Null, Value::Null);
+            let rules = check(&document).expect("valid").rules;
+            assert_eq!(
+                (rules.lineup.visibility(), rules.lineup.missing()),
+                (classic.visibility(), classic.missing()),
+                "version {old} behaves like Classic"
+            );
+            assert_eq!(serde_json::to_value(&rules).expect("json"), document);
+        }
+        for document in [
+            version(3, Value::Null, Value::Null),
+            version(3, json!("on_submission"), Value::Null),
+            version(3, Value::Null, json!("none")),
+            version(2, json!("on_submission"), json!("none")),
+            version(2, json!("after_deadline"), Value::Null),
+            version(1, Value::Null, json!("reuse_last")),
+        ] {
+            assert!(
+                matches!(check(&document), Err(Invalid::Lineup(_))),
+                "{document}"
+            );
+        }
+        for document in [
+            version(3, json!("never"), json!("none")),
+            version(3, json!("on_submission"), json!("best_eleven")),
+        ] {
+            assert!(
+                matches!(check(&document), Err(Invalid::Shape(_))),
+                "{document}"
             );
         }
     }

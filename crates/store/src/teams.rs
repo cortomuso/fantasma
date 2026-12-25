@@ -200,10 +200,13 @@ impl Db {
         if let Err(refused) = admit(&team.rules, role, &roster_entries(&mut *tx, team_id).await?) {
             return Ok(Ok(Bought::Refused(refused)));
         }
+        // The statement's time, not the transaction's: a purchase that waited past a matchday's
+        // deadline holds the player from after it.
         let entry = sqlx::query_as!(
             RosterEntry,
-            r#"INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)
-               VALUES ($1, $2, $3, $4, $5)
+            r#"INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price,
+                                           acquired_at)
+               VALUES ($1, $2, $3, $4, $5, statement_timestamp())
                RETURNING player_id, role AS "role: Position", price, refund, acquired_at"#,
             team_id,
             league_season_id,
