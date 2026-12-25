@@ -169,6 +169,7 @@ impl Db {
 
     /// What `team_id` has for a matchday. `None` when the league season has no such team, or its
     /// registry season no such matchday.
+    /// Reads the primary: a manager looks here right after submitting.
     pub async fn matchday_lineup(
         &self,
         league_season_id: Uuid,
