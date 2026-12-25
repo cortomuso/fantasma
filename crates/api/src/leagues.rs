@@ -275,10 +275,10 @@ pub(crate) fn page_after(
         .map_err(|rejection| problem(StatusCode::BAD_REQUEST, &rejection.body_text()))
 }
 
-/// The id after which the next page starts, when this page is full.
-pub(crate) fn next<T>(items: &[T], id: impl Fn(&T) -> Uuid) -> Option<Uuid> {
+/// The key after which the next page starts, when this page is full.
+pub(crate) fn next<T, K>(items: &[T], key: impl Fn(&T) -> K) -> Option<K> {
     (items.len() == usize::try_from(PAGE).unwrap_or(usize::MAX))
-        .then(|| items.last().map(id))
+        .then(|| items.last().map(key))
         .flatten()
 }
 
