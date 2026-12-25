@@ -29,7 +29,7 @@ pub const CATALOG: &[Scope] = &[
     },
     Scope {
         name: "fantavoti:write",
-        description: "Publish fantavoti as you and see what you published",
+        description: "Publish fantavoti as you, and see what you published and which formulas leagues need",
     },
 ];
 

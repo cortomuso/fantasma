@@ -2719,6 +2719,83 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/fantavoti": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The fantavoti the league plays the matchday with: the newest version its publisher sent for the\nfantavoto formula in effect. A correction, another publisher or, before the matchday starts,\nanother formula changes the answer, so revalidate it by `ETag`.",
+        "operationId": "read_league_fantavoti",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version in use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FantavotiSetView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "The league season follows nobody, its publisher has sent nothing for the formula, there is no such league season or matchday, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/lineups": {
       "get": {
         "tags": [
@@ -2808,6 +2885,231 @@
           {
             "bearer": [
               "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/publisher": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The publisher the league season follows.",
+        "operationId": "read_followed_publisher",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The publisher",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowedPublisherView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "The league season follows nobody, there is no such league season, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Makes the league season play with a publisher's fantavoti, in place of any other's. Owner and\nadmins. The publisher is not asked, and it sees the league's fantavoto formula but not which\nleague it is from.",
+        "operationId": "follow_publisher",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The publisher the league season follows now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowedPublisherView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such publisher",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league season, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The publisher deleted its account",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Makes the league season follow no publisher. Owner and admins.",
+        "operationId": "unfollow_publisher",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The league season follows nobody, as it may have before"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league season, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
             ]
           }
         ]
@@ -4315,6 +4617,99 @@
         ]
       }
     },
+    "/v1/publishers/{publisher_id}/formulas": {
+      "get": {
+        "tags": [
+          "publishers"
+        ],
+        "summary": "The fantavoto formulas that the leagues following the publisher play a matchday with, and how\nmany leagues play with each. A set serves the leagues whose formula it names. Until the matchday\nstarts a league can still change its formula.",
+        "operationId": "list_needed_formulas",
+        "parameters": [
+          {
+            "name": "publisher_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "season_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of formulas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeededFormulasPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such season or matchday, or `after` is not a `next` value",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `fantavoti:write`"
+          },
+          "404": {
+            "description": "The caller has no such publisher",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "fantavoti:write"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/publishers/{publisher_id}/seasons/{season_id}/matchdays/{matchday}/fantavoti": {
       "put": {
         "tags": [
@@ -4997,6 +5392,42 @@
             "format": "int32",
             "description": "Counts what the publisher sent for the matchday and the formula.",
             "minimum": 1
+          }
+        }
+      },
+      "FollowRequest": {
+        "type": "object",
+        "required": [
+          "publisher_id"
+        ],
+        "properties": {
+          "publisher_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id the publisher gave the league."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FollowedPublisherView": {
+        "type": "object",
+        "description": "Whose fantavoti a league season plays with.",
+        "required": [
+          "id",
+          "name",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "description": "The publisher deleted its account and will publish nothing more. What it published still\ncounts, and the league needs another publisher for what is missing."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -5768,6 +6199,47 @@
           }
         ],
         "description": "A player on the team they joined in a trade."
+      },
+      "NeededFormulaView": {
+        "type": "object",
+        "description": "A fantavoto formula and how many leagues need it.",
+        "required": [
+          "formula",
+          "leagues"
+        ],
+        "properties": {
+          "formula": {
+            "type": "string",
+            "description": "Exactly as the league rules have it, so exactly as a set must name it."
+          },
+          "leagues": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "NeededFormulasPage": {
+        "type": "object",
+        "required": [
+          "formulas"
+        ],
+        "properties": {
+          "formulas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeededFormulaView"
+            },
+            "description": "Each formula once over all pages, in an order that does not follow the counts."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `after` for the next page; absent on the last one."
+          }
+        }
       },
       "NewFantavoti": {
         "type": "object",

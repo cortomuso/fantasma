@@ -1,20 +1,23 @@
 use std::collections::BTreeMap;
 
 use axum::body::Bytes;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Json, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Json, Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fantasma_domain::formula::{Formula, Hook};
 use fantasma_store::{
-    CreatedPublisher, Fantavoti, FantavotiSet, MAX_PUBLISHERS, PublishedFantavoti, Publisher,
+    CreatedPublisher, Fantavoti, FantavotiSet, MAX_PUBLISHERS, NeededFormula, NeededFormulas,
+    PublishedFantavoti, Publisher,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::leagues::{body, bounded, database, id, not_found, private, problem};
+use crate::leagues::{PAGE, body, bounded, database, id, next, not_found, private, problem};
 use crate::oidc::bearer_account;
 use crate::rules::VERSION_CACHE_CONTROL;
 use crate::{AppState, Problem, cached, etag};
@@ -135,6 +138,45 @@ impl From<FantavotiSet> for FantavotiSetView {
                 .collect(),
         }
     }
+}
+
+/// Which matchday to list the formulas of.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FormulasQuery {
+    #[param(value_type = String, format = "uuid")]
+    season_id: Uuid,
+    #[param(minimum = 1)]
+    matchday: i16,
+    /// The `next` value from the previous page.
+    after: Option<String>,
+}
+
+/// A fantavoto formula and how many leagues need it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NeededFormulaView {
+    /// Exactly as the league rules have it, so exactly as a set must name it.
+    formula: String,
+    #[schema(minimum = 1)]
+    leagues: i64,
+}
+
+impl From<NeededFormula> for NeededFormulaView {
+    fn from(needed: NeededFormula) -> Self {
+        Self {
+            formula: needed.formula,
+            leagues: needed.leagues,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NeededFormulasPage {
+    /// Each formula once over all pages, in an order that does not follow the counts.
+    formulas: Vec<NeededFormulaView>,
+    /// Pass as `after` for the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
 }
 
 fn refuse(detail: &str) -> Response {
@@ -353,6 +395,14 @@ pub async fn read_set(
         .await
         .map_err(|error| database(&error))?
         .ok_or_else(not_found)?;
+    set_response(&headers, set, VERSION_CACHE_CONTROL)
+}
+
+pub(crate) fn set_response(
+    headers: &HeaderMap,
+    set: FantavotiSet,
+    cache_control: HeaderValue,
+) -> Reply {
     let body = Bytes::from(
         serde_json::to_vec(&FantavotiSetView::from(set)).map_err(|error| {
             tracing::error!(%error, "a fantavoti set does not serialize");
@@ -360,5 +410,66 @@ pub async fn read_set(
         })?,
     );
     let tag = etag(&body);
-    Ok(cached(&headers, body, &tag, VERSION_CACHE_CONTROL))
+    Ok(cached(headers, body, &tag, cache_control))
+}
+
+/// The fantavoto formulas that the leagues following the publisher play a matchday with, and how
+/// many leagues play with each. A set serves the leagues whose formula it names. Until the matchday
+/// starts a league can still change its formula.
+#[utoipa::path(
+    get,
+    path = "/v1/publishers/{publisher_id}/formulas",
+    operation_id = "list_needed_formulas",
+    tag = "publishers",
+    params(("publisher_id" = String, Path, format = "uuid"), FormulasQuery),
+    security(("bearer" = ["fantavoti:write"])),
+    responses(
+        (status = 200, description = "A page of formulas", body = NeededFormulasPage),
+        (status = 400, description = "No such season or matchday, or `after` is not a `next` value", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "No valid access token"),
+        (status = 403, description = "The token lacks `fantavoti:write`"),
+        (status = 404, description = "The caller has no such publisher", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn formulas(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(publisher_id): Path<String>,
+    query: Result<Query<FormulasQuery>, QueryRejection>,
+) -> Reply {
+    let account_id = bearer_account(&state, &headers, SCOPE)?;
+    let publisher_id = id(&publisher_id)?;
+    let Query(FormulasQuery {
+        season_id,
+        matchday,
+        after,
+    }) = query.map_err(|rejection| refuse(&rejection.body_text()))?;
+    let after = after
+        .map(|after| URL_SAFE_NO_PAD.decode(after))
+        .transpose()
+        .map_err(|_| refuse("`after` is not a `next` value"))?;
+    match state
+        .db
+        .needed_formulas(
+            account_id,
+            publisher_id,
+            season_id,
+            matchday,
+            after.as_deref(),
+            PAGE,
+        )
+        .await
+        .map_err(|error| database(&error))?
+    {
+        NeededFormulas::Page(formulas) => {
+            let next = next(&formulas, |needed| URL_SAFE_NO_PAD.encode(&needed.hash));
+            let formulas = formulas.into_iter().map(NeededFormulaView::from).collect();
+            Ok(private(
+                StatusCode::OK,
+                NeededFormulasPage { formulas, next },
+            ))
+        }
+        NeededFormulas::NoSuchPublisher => Err(not_found()),
+        NeededFormulas::NoSuchMatchday => Err(refuse("there is no such season or matchday")),
+    }
 }
