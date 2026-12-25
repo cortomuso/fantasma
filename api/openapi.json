@@ -4515,9 +4515,39 @@
               "3-4-3",
               "4-4-2"
             ]
+          },
+          "missing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MissingLineup",
+                "description": "What a team without a lineup for a matchday plays. Required from version 3; earlier\nversions have none and reuse its last one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visibility": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LineupVisibility",
+                "description": "Who sees a lineup before its matchday starts. Required from version 3; earlier versions\nhave none and hide it until then."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
+      },
+      "LineupVisibility": {
+        "type": "string",
+        "description": "Who sees a lineup before its matchday starts. Afterwards the whole league does.",
+        "enum": [
+          "after_deadline",
+          "on_submission"
+        ]
       },
       "MagicLink": {
         "type": "object",
@@ -4689,6 +4719,14 @@
             "$ref": "#/components/schemas/Role"
           }
         }
+      },
+      "MissingLineup": {
+        "type": "string",
+        "description": "What a team without a lineup for a matchday plays.",
+        "enum": [
+          "reuse_last",
+          "none"
+        ]
       },
       "MovedView": {
         "allOf": [
@@ -5509,7 +5547,7 @@
           "schema_version": {
             "type": "integer",
             "format": "int32",
-            "description": "1 or 2. Version 2 adds `releases`.",
+            "description": "1 to 3. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`.",
             "minimum": 0
           },
           "substitutions": {

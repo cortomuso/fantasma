@@ -1,8 +1,8 @@
 //! Rules documents a league can start from.
 
 use crate::rules::{
-    Formation, Lineup, Points, Quota, Quotas, Releases, Roster, Rules, SCHEMA_VERSION,
-    Substitutions,
+    Formation, Lineup, LineupVisibility, MissingLineup, Points, Quota, Quotas, Releases, Roster,
+    Rules, SCHEMA_VERSION, Substitutions,
 };
 
 /// A named starting point for a league's rules.
@@ -26,7 +26,8 @@ pub fn default_rules() -> Rules {
 
 /// Serie A Classic: 500 credits for 25 players (3 goalkeepers, 8 defenders, 8 midfielders,
 /// 6 forwards), half the price back for a released player, the seven usual formations, seven on
-/// the bench coming on in order for a starter of their role, up to three. Goals by the 66-point
+/// the bench coming on in order for a starter of their role, up to three. Lineups stay hidden
+/// until the matchday starts, and a missing one carries over from the last. Goals by the 66-point
 /// threshold in steps of 6, and 3, 1 and 0 table points.
 #[must_use]
 pub fn classic() -> Rules {
@@ -60,6 +61,8 @@ pub fn classic() -> Rules {
                 formation(5, 4, 1),
             ],
             bench: 7,
+            visibility: Some(LineupVisibility::AfterDeadline),
+            missing: Some(MissingLineup::ReuseLast),
         },
         substitutions: Substitutions::BenchOrder {
             max: 3,

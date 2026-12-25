@@ -750,6 +750,9 @@ async fn refunds_follow_the_newest_rules(pool: PgPool) {
         .as_object_mut()
         .expect("object")
         .remove("releases");
+    let lineup = version_1["lineup"].as_object_mut().expect("object");
+    lineup.remove("visibility");
+    lineup.remove("missing");
     let mut credits = 500;
     for (n, (rules, refunded)) in [
         (refunding(0), 0),
