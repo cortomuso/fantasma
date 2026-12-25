@@ -2,7 +2,7 @@ use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::leagues::{lock, permitted};
+use crate::leagues::{lock, lock_with_teams, permitted};
 use crate::{Db, Error, Position, Refusal, Role};
 
 /// A member's team for a league season.
@@ -157,7 +157,7 @@ impl Db {
         admit: impl FnOnce(&str, Position, &[RosterEntry]) -> Result<(), E>,
     ) -> Result<Result<Bought<E>, Refusal>, Error> {
         let mut tx = self.write().begin().await?;
-        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        let caller = lock_with_teams(&mut tx, league_id, account_id, &[team_id]).await?;
         if let Err(refusal) = permitted(caller, Role::runs_the_league) {
             return Ok(Err(refusal));
         }
@@ -171,8 +171,10 @@ impl Db {
                        ORDER BY joined_on DESC NULLS LAST LIMIT 1) AS "role: Position",
                       EXISTS (SELECT FROM roster_entries
                               WHERE league_season_id = $2 AND player_id = $4
-                                AND released_at IS NULL) AS "taken!"
+                                AND released_at IS NULL) AS "taken!",
+                      league_members.left_at IS NOT NULL AS "frozen!"
                FROM teams JOIN league_seasons ON league_seasons.id = teams.league_season_id
+                    JOIN league_members ON league_members.id = teams.member_id
                WHERE teams.id = $1 AND teams.league_season_id = $2
                  AND league_seasons.league_id = $3
                FOR UPDATE OF teams"#,
@@ -186,6 +188,9 @@ impl Db {
         else {
             return Ok(Err(Refusal::NotFound));
         };
+        if team.frozen {
+            return Ok(Err(Refusal::Frozen(team_id)));
+        }
         let Some(role) = team.role else {
             return Ok(Ok(Bought::NotInSquads));
         };
@@ -235,13 +240,13 @@ impl Db {
         refund: impl FnOnce(&str, i32) -> Result<i32, E>,
     ) -> Result<Result<Released<E>, Refusal>, Error> {
         let mut tx = self.write().begin().await?;
-        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        let caller = lock_with_teams(&mut tx, league_id, account_id, &[team_id]).await?;
         if let Err(refusal) = permitted(caller, Role::runs_the_league) {
             return Ok(Err(refusal));
         }
-        let Some(rules) = lock_teams(&mut tx, league_id, league_season_id, &[team_id]).await?
-        else {
-            return Ok(Err(Refusal::NotFound));
+        let rules = match lock_teams(&mut tx, league_id, league_season_id, &[team_id]).await? {
+            Ok(rules) => rules,
+            Err(refusal) => return Ok(Err(refusal)),
         };
         let Some(held) = sqlx::query!(
             "SELECT id, price FROM roster_entries
@@ -288,12 +293,13 @@ impl Db {
         fits: impl Fn(&str, Uuid, &[RosterEntry]) -> Result<(), E>,
     ) -> Result<Result<Traded<E>, Refusal>, Error> {
         let mut tx = self.write().begin().await?;
-        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        let caller = lock_with_teams(&mut tx, league_id, account_id, &team_ids).await?;
         if let Err(refusal) = permitted(caller, Role::runs_the_league) {
             return Ok(Err(refusal));
         }
-        let Some(rules) = lock_teams(&mut tx, league_id, league_season_id, &team_ids).await? else {
-            return Ok(Err(Refusal::NotFound));
+        let rules = match lock_teams(&mut tx, league_id, league_season_id, &team_ids).await? {
+            Ok(rules) => rules,
+            Err(refusal) => return Ok(Err(refusal)),
         };
         let released = sqlx::query!(
             "UPDATE roster_entries SET released_at = statement_timestamp(), refund = price
@@ -386,18 +392,20 @@ impl Db {
 }
 
 /// Locks `team_ids` in id order, so two writes locking the same pair cannot deadlock, and reads
-/// the league season's newest rules document. `None` unless every team is in the league season
-/// of the league.
+/// the league season's newest rules document. Refused unless every team is in the league season
+/// of the league and played by a current member.
 async fn lock_teams(
     connection: &mut PgConnection,
     league_id: Uuid,
     league_season_id: Uuid,
     team_ids: &[Uuid],
-) -> Result<Option<String>, Error> {
-    let rows = sqlx::query_scalar!(
-        r#"SELECT (SELECT document::text FROM league_rules WHERE league_season_id = $2
+) -> Result<Result<String, Refusal>, Error> {
+    let rows = sqlx::query!(
+        r#"SELECT teams.id, league_members.left_at IS NOT NULL AS "frozen!",
+                  (SELECT document::text FROM league_rules WHERE league_season_id = $2
                    ORDER BY version DESC LIMIT 1) AS "rules!"
            FROM teams JOIN league_seasons ON league_seasons.id = teams.league_season_id
+                JOIN league_members ON league_members.id = teams.member_id
            WHERE teams.id = ANY($1) AND teams.league_season_id = $2
              AND league_seasons.league_id = $3
            ORDER BY teams.id
@@ -409,13 +417,22 @@ async fn lock_teams(
     .fetch_all(connection)
     .await?;
     if rows.len() != team_ids.len() {
-        return Ok(None);
+        return Ok(Err(Refusal::NotFound));
     }
-    Ok(rows.into_iter().next())
+    if let Some(frozen) = rows.iter().find(|row| row.frozen) {
+        return Ok(Err(Refusal::Frozen(frozen.id)));
+    }
+    Ok(rows
+        .into_iter()
+        .next()
+        .map(|row| row.rules)
+        .ok_or(Refusal::NotFound))
 }
 
 /// Puts every player the teams of `member_ids` hold back in the pool with no refund, as those
-/// memberships end: nobody is left to hold the credits.
+/// memberships end: nobody is left to hold the credits. Runs after the statement that ends them,
+/// so it sees every roster write on their teams: those lock the memberships first, and any that
+/// wait find the team frozen.
 pub(crate) async fn release_departed(
     connection: &mut PgConnection,
     member_ids: &[Uuid],

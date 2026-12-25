@@ -45,6 +45,8 @@ pub enum Refusal {
     /// The write would change the owner, who leaves or steps down only by handing the league
     /// over.
     Owner,
+    /// The member who plays this team has left the league, so the team changes no more.
+    Frozen(Uuid),
 }
 
 /// A league as one of its members sees it.
@@ -139,6 +141,33 @@ pub(crate) async fn lock(
         .find(|row| row.account_id == Some(account_id));
     let member = rows.iter().copied().find(|row| Some(row.id) == member_id);
     Ok((caller, member))
+}
+
+/// Locks the caller's membership of the league and those of the members who play `team_ids`, in
+/// id order as `lock` does, so no membership ends while a write changes its team. Returns the
+/// caller, `None` when not a current member.
+pub(crate) async fn lock_with_teams(
+    connection: &mut PgConnection,
+    league_id: Uuid,
+    account_id: Uuid,
+    team_ids: &[Uuid],
+) -> Result<Option<Locked>, Error> {
+    let rows = sqlx::query_as!(
+        Locked,
+        r#"SELECT id, account_id, role AS "role: Role" FROM league_members
+           WHERE league_id = $1 AND left_at IS NULL
+             AND (account_id = $2 OR id IN (SELECT member_id FROM teams WHERE id = ANY($3)))
+           ORDER BY id
+           FOR UPDATE"#,
+        league_id,
+        account_id,
+        team_ids,
+    )
+    .fetch_all(connection)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .find(|row| row.account_id == Some(account_id)))
 }
 
 /// The caller, when a current member whose role passes `allowed`.

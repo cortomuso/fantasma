@@ -323,6 +323,10 @@ pub(crate) fn refused(refusal: Refusal, owner: &str) -> Response {
             "the caller's role in the league does not allow this",
         ),
         Refusal::Owner => problem(StatusCode::CONFLICT, owner),
+        Refusal::Frozen(team_id) => problem(
+            StatusCode::CONFLICT,
+            &format!("the member who plays team {team_id} has left the league"),
+        ),
     }
 }
 
