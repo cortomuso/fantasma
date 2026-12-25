@@ -173,12 +173,10 @@ impl Db {
     ) -> Result<Option<RulesVersion>, Error> {
         Ok(sqlx::query_as!(
             RulesVersion,
-            r#"SELECT version, effective_from_matchday, schema_version,
-                      document::text AS "document!", created_by, created_at
-               FROM league_rules
-               WHERE league_season_id = $1 AND effective_from_matchday <= $2
-               ORDER BY version DESC
-               LIMIT 1"#,
+            r#"SELECT version AS "version!", effective_from_matchday AS "effective_from_matchday!",
+                      schema_version AS "schema_version!", document::text AS "document!",
+                      created_by AS "created_by!", created_at AS "created_at!"
+               FROM rules_in_effect($1, $2)"#,
             league_season_id,
             matchday,
         )

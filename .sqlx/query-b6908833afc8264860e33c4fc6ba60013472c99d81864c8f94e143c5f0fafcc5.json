@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT starts.number AS \"matchday!\", starts.starts_at,\n                      CASE WHEN starts.starts_at <= now() THEN ARRAY[starts.number]\n                           ELSE ARRAY(SELECT number FROM matchday_starts\n                                      WHERE season_id = league_seasons.season_id\n                                        AND number < starts.number AND starts_at <= now())\n                      END AS \"started!: Vec<i16>\",\n                      rules.version AS \"rules_version!\", rules.document::text AS \"rules!: String\"\n               FROM league_seasons\n                    JOIN matchday_starts AS starts ON starts.season_id = league_seasons.season_id\n                    CROSS JOIN rules_in_effect(league_seasons.id, starts.number) AS rules\n               WHERE league_seasons.id = $1 AND starts.number = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "matchday!",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "matchday_starts",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matchday_starts",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "started!: Vec<i16>",
+        "type_info": "Int2Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "rules_version!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "rules!: String",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b6908833afc8264860e33c4fc6ba60013472c99d81864c8f94e143c5f0fafcc5"
+}

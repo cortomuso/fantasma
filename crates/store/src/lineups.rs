@@ -116,15 +116,10 @@ impl Db {
             r#"SELECT statement_timestamp() AS "now!",
                       least(statement_timestamp(), starts.starts_at) AS "held_at!",
                       coalesce(starts.starts_at <= statement_timestamp(), false) AS "started!",
-                      rules.version AS rules_version, rules.document::text AS "rules!"
+                      rules.version AS "rules_version!", rules.document::text AS "rules!"
                FROM league_seasons
                     JOIN matchday_starts AS starts ON starts.season_id = league_seasons.season_id
-                    CROSS JOIN LATERAL (
-                        SELECT version, document FROM league_rules
-                        WHERE league_season_id = league_seasons.id
-                          AND effective_from_matchday <= starts.number
-                        ORDER BY version DESC LIMIT 1
-                    ) AS rules
+                    CROSS JOIN rules_in_effect(league_seasons.id, starts.number) AS rules
                WHERE league_seasons.id = $1 AND starts.number = $2"#,
             league_season_id,
             matchday,
@@ -291,15 +286,10 @@ impl Db {
                                       WHERE season_id = league_seasons.season_id
                                         AND number < starts.number AND starts_at <= now())
                       END AS "started!: Vec<i16>",
-                      rules.version AS rules_version, rules.document::text AS "rules!: String"
+                      rules.version AS "rules_version!", rules.document::text AS "rules!: String"
                FROM league_seasons
                     JOIN matchday_starts AS starts ON starts.season_id = league_seasons.season_id
-                    CROSS JOIN LATERAL (
-                        SELECT version, document FROM league_rules
-                        WHERE league_season_id = league_seasons.id
-                          AND effective_from_matchday <= starts.number
-                        ORDER BY version DESC LIMIT 1
-                    ) AS rules
+                    CROSS JOIN rules_in_effect(league_seasons.id, starts.number) AS rules
                WHERE league_seasons.id = $1 AND starts.number = $2"#,
             league_season_id,
             matchday,
