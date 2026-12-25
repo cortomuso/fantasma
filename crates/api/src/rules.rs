@@ -63,8 +63,9 @@ pub struct TemplatesView {
     /// The default, which new league seasons start with, comes first.
     templates: Vec<TemplateView>,
 }
-/// A version never changes, but it is league data: only the member's own caches may keep it.
-const VERSION_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("private, max-age=86400");
+/// A version never changes, but not everyone may read it, so no shared cache may keep it.
+pub(crate) const VERSION_CACHE_CONTROL: HeaderValue =
+    HeaderValue::from_static("private, max-age=86400");
 
 /// One version of a league season's rules.
 #[derive(Debug, Serialize, ToSchema)]

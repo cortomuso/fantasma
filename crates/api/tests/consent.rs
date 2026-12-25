@@ -105,15 +105,15 @@ async fn asks_again_only_for_what_is_new(pool: PgPool) {
     let page = consent_page(&app, &client, &cookie, "scope=openid").await;
     assert_code(&decide(&app, page, &cookie, "allow").await);
 
-    let page = consent_page(&app, &client, &cookie, "scope=openid%20scores:submit").await;
+    let page = consent_page(&app, &client, &cookie, "scope=openid%20fantavoti:write").await;
     assert!(
         text(page)
             .await
-            .contains("Submit fantavoti to your leagues")
+            .contains("Publish fantavoti as you and see what you published")
     );
-    let page = consent_page(&app, &client, &cookie, "scope=openid%20scores:submit").await;
+    let page = consent_page(&app, &client, &cookie, "scope=openid%20fantavoti:write").await;
     assert_code(&decide(&app, page, &cookie, "allow").await);
-    let uri = authorize_uri(&client, "").replace("scope=openid%20email", "scope=scores:submit");
+    let uri = authorize_uri(&client, "").replace("scope=openid%20email", "scope=fantavoti:write");
     assert_code(&app.get(&uri, Some(&cookie)).await);
 }
 

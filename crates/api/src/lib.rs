@@ -9,6 +9,7 @@ mod oidc;
 mod pages;
 mod passkeys;
 mod problem;
+mod publishers;
 mod registration;
 mod registry;
 mod rules;
@@ -156,6 +157,9 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(lineups::submit, lineups::read))
         .routes(routes!(lineups::versions))
         .routes(routes!(lineups::for_matchday))
+        .routes(routes!(publishers::create, publishers::list))
+        .routes(routes!(publishers::publish))
+        .routes(routes!(publishers::read_set))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
@@ -225,7 +229,7 @@ fn registry_read(request: &axum::http::request::Parts) -> bool {
 }
 
 /// Collections apps reach with a bearer token only, never a cookie, so any origin may call them.
-const BEARER_ONLY: &[&str] = &["/v1/leagues", "/v1/invites"];
+const BEARER_ONLY: &[&str] = &["/v1/leagues", "/v1/invites", "/v1/publishers"];
 
 fn bearer_only(path: &str) -> bool {
     BEARER_ONLY.iter().any(|collection| {

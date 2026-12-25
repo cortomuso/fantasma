@@ -176,6 +176,7 @@ async fn names_must_fit(pool: PgPool) {
         json!({"name": "   ", "display_name": "Mario"}),
         json!({"name": "x".repeat(81), "display_name": "Mario"}),
         json!({"name": "Lega", "display_name": "x".repeat(41)}),
+        json!({"name": "Le\0ga", "display_name": "Mario"}),
         json!({"name": "Lega"}),
     ] {
         assert_problem(

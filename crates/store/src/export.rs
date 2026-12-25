@@ -2,11 +2,15 @@ use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::fantavoti::{lock_account, publishers};
 use crate::teams::release_departed;
-use crate::{Account, Db, Error, Grant, LineupVersion, Passkey, Role, TokenHash};
+use crate::{Account, Db, Error, Grant, LineupVersion, Passkey, Publisher, Role, TokenHash};
 
 /// What a membership is called once its account is deleted.
 pub const DELETED_MEMBER: &str = "Deleted user";
+
+/// What a publisher is called once its account is deleted.
+pub const DELETED_PUBLISHER: &str = "Deleted publisher";
 
 /// Everything Fantasma keeps about an account, read from one snapshot. Secrets are left out:
 /// sessions, tokens and links are stored only as hashes, and those are not the user's data.
@@ -23,6 +27,10 @@ pub struct AccountData {
     pub teams: Vec<TeamRecord>,
     /// Every lineup version submitted under those memberships, for whichever team, oldest first.
     pub lineups: Vec<LineupRecord>,
+    /// Oldest first.
+    pub publishers: Vec<Publisher>,
+    /// Every set of fantavoti those publishers sent, oldest first.
+    pub fantavoti_sets: Vec<FantavotiSetRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +59,18 @@ pub struct LineupRecord {
     pub league_id: Uuid,
     pub league_season_id: Uuid,
     pub lineup: LineupVersion,
+}
+
+/// A [`FantavotiSet`](crate::FantavotiSet) without the fantavoti, which run to hundreds a set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FantavotiSetRecord {
+    pub id: Uuid,
+    pub publisher_id: Uuid,
+    pub season_id: Uuid,
+    pub matchday: i16,
+    pub formula: String,
+    pub version: i32,
+    pub published_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +169,8 @@ impl Db {
         .fetch_all(&mut *tx)
         .await?;
         let lineups = submitted_lineups(&mut tx, account_id).await?;
+        let publishers = publishers(&mut tx, account_id).await?;
+        let fantavoti_sets = published_sets(&mut tx, account_id).await?;
         tx.commit().await?;
         Ok(Some(AccountData {
             account,
@@ -159,6 +181,8 @@ impl Db {
             memberships,
             teams,
             lineups,
+            publishers,
+            fantavoti_sets,
         }))
     }
 
@@ -167,9 +191,10 @@ impl Db {
     /// members' history does, but end and lose their name, and their teams put every player they
     /// hold back in the pool with no refund. A league it owned passes to its
     /// longest-standing admin, else its longest-standing member, and is deleted when nobody with
-    /// an account is left. Then waits for the replica to drop
-    /// `session`, the one asking, as sign-out does; unlike sign-out it does not fail when the
-    /// replica lags, since the deletion has happened and the next request cannot undo it.
+    /// an account is left. Its publishers stay too, with what they sent, and lose their name. Then
+    /// waits for the replica to drop `session`, the one asking, as sign-out does; unlike sign-out
+    /// it does not fail when the replica lags, since the deletion has happened and the next
+    /// request cannot undo it.
     /// Returns whether there was an account.
     pub async fn delete_account(
         &self,
@@ -219,15 +244,22 @@ impl Db {
                     .await?;
             }
         }
-        let Some(email) = sqlx::query_scalar!(
+        if !lock_account(&mut tx, account_id).await? {
+            return Ok(false);
+        }
+        sqlx::query!(
+            "UPDATE publishers SET name = $2 WHERE account_id = $1",
+            account_id,
+            DELETED_PUBLISHER,
+        )
+        .execute(&mut *tx)
+        .await?;
+        let email = sqlx::query_scalar!(
             "DELETE FROM accounts WHERE id = $1 RETURNING email",
             account_id
         )
-        .fetch_optional(&mut *tx)
-        .await?
-        else {
-            return Ok(false);
-        };
+        .fetch_one(&mut *tx)
+        .await?;
         sqlx::query!("DELETE FROM magic_links WHERE email = $1", email)
             .execute(&mut *tx)
             .await?;
@@ -269,6 +301,26 @@ async fn submitted_lineups(
             submitted_at: row.submitted_at,
         },
     })
+    .fetch_all(conn)
+    .await?)
+}
+
+/// The sets the account's publishers sent, oldest first.
+async fn published_sets(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<FantavotiSetRecord>, Error> {
+    Ok(sqlx::query_as!(
+        FantavotiSetRecord,
+        "SELECT sets.id, sets.publisher_id, sets.season_id, sets.matchday,
+                fantavoto_formulas.source AS formula, sets.version, sets.published_at
+         FROM fantavoti_sets AS sets
+              JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash
+              JOIN publishers ON publishers.id = sets.publisher_id
+         WHERE publishers.account_id = $1
+         ORDER BY sets.published_at, sets.id",
+        account_id,
+    )
     .fetch_all(conn)
     .await?)
 }
