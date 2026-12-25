@@ -4,6 +4,7 @@ pub mod formula;
 pub mod lineup;
 pub mod roster;
 pub mod rules;
+pub mod scoring;
 pub mod templates;
 
 pub use formula::{Counted, Formula, FormulaError, Hook, Performance};
@@ -13,10 +14,12 @@ pub use rules::{
     Checked, Formation, Invalid, Lineup, LineupVisibility, MissingLineup, Points, Quota, Quotas,
     Releases, Roster, Rules, Substitutions,
 };
+pub use scoring::{Fielded, Pick, Place, TeamScore, score_team};
 pub use templates::{TEMPLATES, Template, classic, default_rules};
 
-/// A player's role in Classic fantacalcio, as rules and formulas name it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A player's role in Classic fantacalcio, as rules and formulas name it. Ordered from the goal
+/// forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
     Goalkeeper,
     Defender,

@@ -218,6 +218,18 @@ async fn invalid_rules_are_refused_with_the_reason(pool: PgPool) {
         refused["detail"],
         "team_score: uses `vote`, which this formula cannot see"
     );
+    let mut average = classic();
+    average["team_score"] = json!("players.map(p, p.fantavoto).sum() / players.size()");
+    let refused = assert_problem(
+        s.publish(&s.owner, json!(2), average).await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let detail = refused["detail"].as_str().expect("detail");
+    assert!(
+        detail.starts_with("team_score: with 0 players and `home` = true: Division by zero"),
+        "{detail}"
+    );
     let mut over_refunding = classic();
     over_refunding["schema_version"] = json!(2);
     over_refunding["releases"] = json!({"refund_percent": 101});

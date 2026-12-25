@@ -23,3 +23,7 @@ mimalloc.workspace = true
 [[bench]]
 name = "formula"
 harness = false
+
+[[bench]]
+name = "scoring"
+harness = false

@@ -13,7 +13,8 @@ pub const MAX_SOURCE: usize = 4096;
 /// Stack for compiling a formula; only touched as deep as the formula nests.
 const COMPILE_STACK: usize = 64 * 1024 * 1024;
 /// Comprehension iterations one evaluation may run, across every `map`, `filter` and `all`.
-pub const MAX_ITERATIONS: u64 = 10_000;
+/// Saving rules evaluates `team_score` two dozen times, so this bounds that too.
+pub const MAX_ITERATIONS: u64 = 1_000;
 
 /// Where a formula plugs into scoring, and so what it can see and must return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,7 @@ pub enum Hook {
     /// One player's fantavoto from their match. Clients evaluate it; Fantasma never holds the
     /// inputs, which come from licensed data.
     Fantavoto,
-    /// A team's total from the eleven who count after substitutions.
+    /// A team's total from the players who count after substitutions.
     TeamScore,
     /// A head-to-head result from the two totals: goals for each side.
     MatchResult,
@@ -85,12 +86,10 @@ impl fmt::Display for FormulaError {
 
 impl std::error::Error for FormulaError {}
 
-/// One player of a team's eleven, as `team_score` sees them.
+/// A player who counts for their team, as `team_score` sees them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Counted {
     pub role: crate::Role,
-    /// The rating, in hundredths.
-    pub vote: i64,
     pub fantavoto: i64,
 }
 
@@ -218,16 +217,28 @@ impl Formula {
                     ..Performance::default()
                 })
                 .map(drop),
-            Hook::TeamScore => {
-                let player = Counted {
-                    role: crate::Role::Midfielder,
-                    vote: 600,
-                    fantavoto: 600,
-                };
-                self.team_score(&[player; 11], true).map(drop)
-            }
+            Hook::TeamScore => self.check_team_score(),
             Hook::MatchResult => self.match_result(6600, 6600).map(drop),
         }
+    }
+
+    /// Tries every number of players a team can be left with, from a 4-4-2 down to nobody.
+    fn check_team_score(&self) -> Result<(), FormulaError> {
+        use crate::Role::{Defender as D, Forward as F, Goalkeeper as G, Midfielder as M};
+        let eleven = [G, D, D, D, D, M, M, M, M, F, F].map(|role| Counted {
+            role,
+            fantavoto: 600,
+        });
+        for count in (0..=eleven.len()).rev() {
+            for home in [true, false] {
+                self.team_score(&eleven[..count], home).map_err(|error| {
+                    FormulaError::Evaluation(format!(
+                        "with {count} players and `home` = {home}: {error}"
+                    ))
+                })?;
+            }
+        }
+        Ok(())
     }
 
     fn run(&self, bind: impl FnOnce(&mut Context<'_, 'static>)) -> Result<Value, FormulaError> {
@@ -278,7 +289,8 @@ impl Formula {
         self.integer(value)
     }
 
-    /// The team's total from `players`, the eleven who count.
+    /// The team's total from `players`, those who count: eleven at most, fewer when nobody on
+    /// the bench covers an absent starter.
     pub fn team_score(&self, players: &[Counted], home: bool) -> Result<i64, FormulaError> {
         debug_assert_eq!(self.hook, Hook::TeamScore);
         let players: Vec<Value> = players
@@ -286,7 +298,6 @@ impl Formula {
             .map(|player| {
                 let fields: HashMap<Key, Value> = [
                     (Key::from("role"), Value::from(player.role.name())),
-                    (Key::from("vote"), Value::Int(player.vote)),
                     (Key::from("fantavoto"), Value::Int(player.fantavoto)),
                 ]
                 .into();
@@ -336,7 +347,6 @@ mod tests {
         vec![
             Counted {
                 role: Role::Defender,
-                vote: 600,
                 fantavoto,
             };
             11
@@ -387,7 +397,7 @@ mod tests {
     #[test]
     fn formulas_see_only_their_hook() {
         assert_eq!(
-            Formula::compile(Hook::TeamScore, "players.map(p, p.vote).sum() + goals").err(),
+            Formula::compile(Hook::TeamScore, "players.size() + goals").err(),
             Some(FormulaError::UnknownVariable("goals".into()))
         );
         assert_eq!(
@@ -401,6 +411,8 @@ mod tests {
         for (hook, source) in [
             (Hook::TeamScore, "'many points'"),
             (Hook::TeamScore, "players.map(p, p.role).sum()"),
+            (Hook::TeamScore, "players.map(p, p.vote).sum()"),
+            (Hook::TeamScore, "66.0"),
             (Hook::MatchResult, "{'home': 1}"),
             (Hook::MatchResult, "{'home': -1, 'away': 0}"),
             (
@@ -421,6 +433,73 @@ mod tests {
             Formula::compile(Hook::TeamScore, "players.map("),
             Err(FormulaError::Syntax(_))
         ));
+    }
+
+    #[test]
+    fn team_score_is_tried_on_every_number_of_players_a_team_can_be_left_with() {
+        for (source, failure) in [
+            (
+                "players.map(p, p.fantavoto).sum() / players.size()",
+                "with 0 players and `home` = true: Division by zero",
+            ),
+            (
+                "players[10].fantavoto",
+                "with 10 players and `home` = true: ",
+            ),
+            (
+                "players.filter(p, p.role == 'forward')[0].fantavoto",
+                "with 9 players and `home` = true: ",
+            ),
+            ("1 / players.size()", "with 0 players and `home` = true: "),
+            (
+                "home ? 0 : 1 / players.size()",
+                "with 0 players and `home` = false: ",
+            ),
+            (
+                "players.map(p, p.vote).sum()",
+                "with 11 players and `home` = true: ",
+            ),
+        ] {
+            let error = Formula::compile(Hook::TeamScore, source)
+                .expect_err(source)
+                .to_string();
+            assert!(error.starts_with(failure), "{source}: {error}");
+        }
+        for source in [
+            "players.map(p, p.fantavoto).sum()",
+            "players.size() == 0 ? 0 : players.map(p, p.fantavoto).sum() / players.size() * 11",
+        ] {
+            assert!(
+                Formula::compile(Hook::TeamScore, source).is_ok(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_defence_modifier_written_the_long_way_is_within_the_bounds() {
+        let defenders = "players.filter(p, p.role == 'defender')";
+        let best_three = format!(
+            "{defenders}.filter(d, {defenders}.filter(e, e.fantavoto > d.fantavoto).size() < 3)\
+             .map(d, d.fantavoto).sum() / 3"
+        );
+        let tiers = [(700, 600), (675, 500), (650, 300), (625, 200), (600, 100)]
+            .map(|(average, bonus)| format!("{best_three} >= {average} ? {bonus} : "))
+            .concat();
+        let formula = Formula::compile(
+            Hook::TeamScore,
+            &format!("players.map(p, p.fantavoto).sum() + ({defenders}.size() < 4 ? 0 : {tiers}0)"),
+        )
+        .expect("compile");
+        let back_five: Vec<Counted> = [700, 680, 650, 550, 500]
+            .map(|fantavoto| Counted {
+                role: Role::Defender,
+                fantavoto,
+            })
+            .to_vec();
+        assert_eq!(formula.team_score(&back_five, false), Ok(3080 + 500));
+        assert_eq!(formula.team_score(&back_five[..3], false), Ok(2030));
+        assert!(formula.team_score(&eleven(500), false).is_ok());
     }
 
     #[test]

@@ -5,7 +5,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::Role;
-use crate::rules::Roster;
+use crate::rules::{Formation, Roster};
 
 /// The least a player costs, and so what a team keeps back for each place still empty.
 pub const MIN_PRICE: u32 = 1;
@@ -45,6 +45,37 @@ impl RoleCounts {
             .into_iter()
             .map(|role| u16::from(self.of(role)))
             .sum()
+    }
+
+    /// Whether `other` has at least as many players of every role.
+    #[must_use]
+    pub fn fits_in(self, other: Self) -> bool {
+        Role::ALL
+            .into_iter()
+            .all(|role| self.of(role) <= other.of(role))
+    }
+}
+
+impl FromIterator<Role> for RoleCounts {
+    fn from_iter<I: IntoIterator<Item = Role>>(roles: I) -> Self {
+        let mut counts = Self::default();
+        for role in roles {
+            let count = counts.of_mut(role);
+            *count = count.saturating_add(1);
+        }
+        counts
+    }
+}
+
+/// A formation's eleven, its goalkeeper included.
+impl From<Formation> for RoleCounts {
+    fn from(formation: Formation) -> Self {
+        Self {
+            goalkeeper: 1,
+            defender: formation.defenders,
+            midfielder: formation.midfielders,
+            forward: formation.forwards,
+        }
     }
 }
 
