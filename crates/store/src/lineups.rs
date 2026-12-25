@@ -1,4 +1,6 @@
-use sqlx::PgConnection;
+use std::sync::Arc;
+
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -51,22 +53,35 @@ pub enum Submitted<E> {
 /// earlier matchday counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchdayLineup {
+    pub team_id: Uuid,
     /// The member who plays the team.
     pub member_id: Uuid,
-    /// The rules document the matchday is played under.
-    pub rules: String,
+    /// The version of the rules the matchday is played under.
+    pub rules_version: i32,
+    /// That version's document.
+    pub rules: Arc<str>,
     /// The matchday's newest lineup, or else the one the latest earlier matchday had when this one
     /// started.
-    pub lineup: Option<LineupInPlay>,
+    pub lineup: Option<JudgedLineup>,
 }
 
+/// A lineup and what decides who sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineupInPlay {
+pub struct JudgedLineup {
     pub lineup: LineupVersion,
     /// The rules document the lineup was judged under.
     pub rules: String,
     /// Its own matchday, or the one asked for, has started.
     pub started: bool,
+}
+
+/// Versions of a team's lineup for a matchday.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineupVersions {
+    /// The member who plays the team.
+    pub member_id: Uuid,
+    /// Oldest first.
+    pub versions: Vec<JudgedLineup>,
 }
 
 impl Db {
@@ -176,51 +191,192 @@ impl Db {
         team_id: Uuid,
         matchday: i16,
     ) -> Result<Option<MatchdayLineup>, Error> {
-        let row = sqlx::query!(
-            r#"SELECT teams.member_id,
-                      (SELECT document::text FROM league_rules
-                       WHERE league_season_id = teams.league_season_id
-                         AND effective_from_matchday <= starts.number
-                       ORDER BY version DESC LIMIT 1) AS "matchday_rules!",
-                      lineup.matchday AS "matchday?", lineup.version AS "version?",
-                      lineup.starters AS "starters?", lineup.bench AS "bench?",
-                      lineup.rules_version AS "rules_version?", lineup.late AS "late?",
-                      lineup.submitted_by AS "submitted_by?",
-                      lineup.submitted_at AS "submitted_at?", lineup.rules AS "rules?",
-                      coalesce(least(starts.starts_at, lineup.starts_at) <= now(), false)
-                          AS "started!"
+        let Some(due) = self.due(league_season_id, matchday).await? else {
+            return Ok(None);
+        };
+        let mut found =
+            matchday_lineups(self.write(), &due, league_season_id, Some(team_id), None, 1).await?;
+        Ok(found.pop())
+    }
+
+    /// What each team has for a matchday, by team id, starting after `after`. `None` when the
+    /// registry season has no such matchday.
+    /// Reads the replica, but takes the deadlines from the primary, because a replica that has yet
+    /// to hear that a kick-off was put back would show lineups that are still hidden.
+    pub async fn matchday_lineups(
+        &self,
+        league_season_id: Uuid,
+        matchday: i16,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Option<Vec<MatchdayLineup>>, Error> {
+        let Some(due) = self.due(league_season_id, matchday).await? else {
+            return Ok(None);
+        };
+        matchday_lineups(self.read(), &due, league_season_id, None, after, limit)
+            .await
+            .map(Some)
+    }
+
+    /// The versions of a team's lineup for a matchday, starting after `after`. `None` when the
+    /// league season has no such team, or its registry season no such matchday.
+    /// Reads the primary, as [`Db::matchday_lineup`] does.
+    pub async fn lineup_versions(
+        &self,
+        league_season_id: Uuid,
+        team_id: Uuid,
+        matchday: i16,
+        after: Option<i32>,
+        limit: i64,
+    ) -> Result<Option<LineupVersions>, Error> {
+        let Some(team) = sqlx::query!(
+            r#"SELECT teams.member_id, coalesce(starts.starts_at <= now(), false) AS "started!"
                FROM teams JOIN league_seasons ON league_seasons.id = teams.league_season_id
                     JOIN matchday_starts AS starts ON starts.season_id = league_seasons.season_id
-                    LEFT JOIN LATERAL (
-                        SELECT lineups.*, league_rules.document::text AS rules, own.starts_at
-                        FROM lineups
-                             JOIN league_rules
-                               ON league_rules.league_season_id = teams.league_season_id
-                              AND league_rules.version = lineups.rules_version
-                             JOIN matchday_starts AS own
-                               ON own.season_id = league_seasons.season_id
-                              AND own.number = lineups.matchday
-                        WHERE lineups.team_id = teams.id
-                          AND lineups.matchday <= starts.number
-                          AND (lineups.matchday = starts.number OR starts.starts_at IS NULL
-                               OR lineups.submitted_at < starts.starts_at)
-                        ORDER BY lineups.matchday DESC, lineups.version DESC
-                        LIMIT 1
-                    ) AS lineup ON true
                WHERE teams.league_season_id = $1 AND teams.id = $2 AND starts.number = $3"#,
             league_season_id,
             team_id,
             matchday,
         )
         .fetch_optional(self.write())
+        .await?
+        else {
+            return Ok(None);
+        };
+        let rows = sqlx::query!(
+            r#"SELECT lineups.*, league_rules.document::text AS "rules!"
+               FROM lineups
+                    JOIN league_rules ON league_rules.league_season_id = $1
+                                     AND league_rules.version = lineups.rules_version
+               WHERE lineups.team_id = $2 AND lineups.matchday = $3
+                 AND ($4::integer IS NULL OR lineups.version > $4)
+               ORDER BY lineups.version
+               LIMIT $5"#,
+            league_season_id,
+            team_id,
+            matchday,
+            after,
+            limit,
+        )
+        .fetch_all(self.write())
         .await?;
-        Ok(row.map(|row| MatchdayLineup {
-            member_id: row.member_id,
-            rules: row.matchday_rules,
-            lineup: (|| {
-                Some(LineupInPlay {
+        Ok(Some(LineupVersions {
+            member_id: team.member_id,
+            versions: rows
+                .into_iter()
+                .map(|row| JudgedLineup {
                     lineup: LineupVersion {
-                        matchday: row.matchday?,
+                        matchday: row.matchday,
+                        version: row.version,
+                        starters: row.starters,
+                        bench: row.bench,
+                        rules_version: row.rules_version,
+                        late: row.late,
+                        submitted_by: row.submitted_by,
+                        submitted_at: row.submitted_at,
+                    },
+                    rules: row.rules,
+                    started: team.started,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn due(&self, league_season_id: Uuid, matchday: i16) -> Result<Option<Due>, Error> {
+        Ok(sqlx::query_as!(
+            Due,
+            r#"SELECT starts.number AS "matchday!", starts.starts_at,
+                      CASE WHEN starts.starts_at <= now() THEN ARRAY[starts.number]
+                           ELSE ARRAY(SELECT number FROM matchday_starts
+                                      WHERE season_id = league_seasons.season_id
+                                        AND number < starts.number AND starts_at <= now())
+                      END AS "started!: Vec<i16>",
+                      rules.version AS rules_version, rules.document::text AS "rules!: String"
+               FROM league_seasons
+                    JOIN matchday_starts AS starts ON starts.season_id = league_seasons.season_id
+                    CROSS JOIN LATERAL (
+                        SELECT version, document FROM league_rules
+                        WHERE league_season_id = league_seasons.id
+                          AND effective_from_matchday <= starts.number
+                        ORDER BY version DESC LIMIT 1
+                    ) AS rules
+               WHERE league_seasons.id = $1 AND starts.number = $2"#,
+            league_season_id,
+            matchday,
+        )
+        .fetch_optional(self.write())
+        .await?)
+    }
+}
+
+/// When a matchday's lineups are due, and the rules it is played under.
+struct Due {
+    matchday: i16,
+    starts_at: Option<OffsetDateTime>,
+    /// Only this matchday once it has started, which shows every lineup. Until then, the earlier
+    /// ones that have.
+    started: Vec<i16>,
+    rules_version: i32,
+    rules: String,
+}
+
+/// What `team_id`, or else each team after `after`, has for the matchday `due` is about.
+async fn matchday_lineups(
+    pool: &PgPool,
+    due: &Due,
+    league_season_id: Uuid,
+    team_id: Option<Uuid>,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<MatchdayLineup>, Error> {
+    let rows = sqlx::query!(
+        r#"SELECT page.id, page.member_id,
+                  lineup.matchday AS "matchday?", lineup.version AS "version?",
+                  lineup.starters AS "starters?", lineup.bench AS "bench?",
+                  lineup.rules_version AS "rules_version?", lineup.late AS "late?",
+                  lineup.submitted_by AS "submitted_by?", lineup.submitted_at AS "submitted_at?",
+                  lineup.rules AS "rules?"
+           FROM (
+                    SELECT id, member_id FROM teams
+                    WHERE league_season_id = $1 AND ($2::uuid IS NULL OR id = $2)
+                      AND ($3::uuid IS NULL OR id > $3)
+                    ORDER BY id
+                    LIMIT $4
+                ) AS page
+                LEFT JOIN LATERAL (
+                    SELECT lineups.*, league_rules.document::text AS rules
+                    FROM lineups
+                         JOIN league_rules ON league_rules.league_season_id = $1
+                                          AND league_rules.version = lineups.rules_version
+                    WHERE lineups.team_id = page.id AND lineups.matchday <= $5
+                      AND (lineups.matchday = $5 OR $6::timestamptz IS NULL
+                           OR lineups.submitted_at < $6)
+                    ORDER BY lineups.matchday DESC, lineups.version DESC
+                    LIMIT 1
+                ) AS lineup ON true
+           ORDER BY page.id"#,
+        league_season_id,
+        team_id,
+        after,
+        limit,
+        due.matchday,
+        due.starts_at,
+    )
+    .fetch_all(pool)
+    .await?;
+    let rules: Arc<str> = due.rules.as_str().into();
+    Ok(rows
+        .into_iter()
+        .map(|row| MatchdayLineup {
+            team_id: row.id,
+            member_id: row.member_id,
+            rules_version: due.rules_version,
+            rules: Arc::clone(&rules),
+            lineup: (|| {
+                let matchday = row.matchday?;
+                Some(JudgedLineup {
+                    lineup: LineupVersion {
+                        matchday,
                         version: row.version?,
                         starters: row.starters?,
                         bench: row.bench?,
@@ -230,11 +386,11 @@ impl Db {
                         submitted_at: row.submitted_at?,
                     },
                     rules: row.rules?,
-                    started: row.started,
+                    started: due.started.contains(&due.matchday) || due.started.contains(&matchday),
                 })
             })(),
-        }))
-    }
+        })
+        .collect())
 }
 
 /// Locks the caller's and the team's memberships, then the team. Returns the caller, when they

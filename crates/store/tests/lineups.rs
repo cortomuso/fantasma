@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use fantasma_store::{
-    AddedSeason, CreatedTeam, Db, Joined, LeagueSeason, LineupInPlay, LineupVersion,
-    MatchdayLineup, MyLeague, Position, Published, Purchase, Refusal, Released, Role, Selection,
-    Submitted, Team,
+    AddedSeason, CreatedTeam, Db, Joined, JudgedLineup, LeagueSeason, LineupVersion,
+    LineupVersions, MatchdayLineup, MyLeague, Position, Published, Purchase, Refusal, Released,
+    Role, Selection, Submitted, Team,
 };
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -279,13 +279,20 @@ impl Fixture {
         );
     }
 
-    /// What Luigi's team has for `matchday`.
+    /// What Luigi's team has for `matchday`, on its own and among the league's.
     async fn luigis_for(&self, matchday: i16) -> MatchdayLineup {
-        self.db
+        let found = self
+            .db
             .matchday_lineup(self.season.id, self.luigis.id, matchday)
             .await
             .expect("read")
-            .expect("team and matchday")
+            .expect("team and matchday");
+        let listed = page(&self.db, self.season.id, matchday, None, 50).await;
+        assert_eq!(
+            listed.iter().find(|entry| entry.team_id == found.team_id),
+            Some(&found)
+        );
+        found
     }
 
     /// The (matchday, version) of the lineup Luigi's team has for `matchday`.
@@ -293,7 +300,7 @@ impl Fixture {
         self.luigis_for(matchday)
             .await
             .lineup
-            .map(|LineupInPlay { lineup, .. }| (lineup.matchday, lineup.version))
+            .map(|JudgedLineup { lineup, .. }| (lineup.matchday, lineup.version))
     }
 
     async fn versions(&self) -> Vec<(i16, i32)> {
@@ -302,6 +309,43 @@ impl Fixture {
             .await
             .expect("versions")
     }
+}
+
+async fn page(
+    db: &Db,
+    league_season_id: Uuid,
+    matchday: i16,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Vec<MatchdayLineup> {
+    db.matchday_lineups(league_season_id, matchday, after, limit)
+        .await
+        .expect("list")
+        .expect("matchday")
+}
+
+/// A replica that has everything `pool` has now and hears of nothing later: the same database,
+/// but its tables are copies.
+async fn stalled_replica(pool: &PgPool) -> PgPool {
+    sqlx::raw_sql(
+        "CREATE SCHEMA stalled;
+         CREATE TABLE stalled.league_seasons AS TABLE public.league_seasons;
+         CREATE TABLE stalled.league_rules AS TABLE public.league_rules;
+         CREATE TABLE stalled.matchday_starts AS TABLE public.matchday_starts;
+         CREATE TABLE stalled.teams AS TABLE public.teams;
+         CREATE TABLE stalled.lineups AS TABLE public.lineups;",
+    )
+    .execute(pool)
+    .await
+    .expect("schema");
+    let options = (*pool.connect_options())
+        .clone()
+        .options([("search_path", "stalled")]);
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("replica")
 }
 
 fn submitted<E: std::fmt::Debug>(outcome: Result<Submitted<E>, Refusal>) -> LineupVersion {
@@ -399,7 +443,7 @@ async fn a_lineup_is_judged_under_its_matchdays_rules_on_the_players_held(pool: 
             )))
         );
         assert_eq!(f.in_play(matchday).await, None, "a refusal writes nothing");
-        assert_eq!(f.luigis_for(matchday).await.rules, document);
+        assert_eq!(&*f.luigis_for(matchday).await.rules, document);
         let lineup = submitted(
             f.submit(f.luigi, &f.luigis, matchday, (&[a], &[b]), fits)
                 .await,
@@ -703,8 +747,10 @@ async fn a_matchday_without_a_lineup_has_the_last_one_as_it_stood_when_it_starte
     assert_eq!(
         marios,
         Some(MatchdayLineup {
+            team_id: f.marios.id,
             member_id: f.league.member_id,
-            rules: RULES.to_owned(),
+            rules_version: 1,
+            rules: RULES.into(),
             lineup: None,
         })
     );
@@ -721,7 +767,7 @@ async fn a_lineup_keeps_the_rules_it_was_judged_under_and_says_when_it_starts(po
     for matchday in [2, 3] {
         let current = f.luigis_for(matchday).await;
         assert_eq!(current.member_id, f.luigi_member);
-        assert_eq!(current.rules, NEW_RULES);
+        assert_eq!((current.rules_version, &*current.rules), (2, NEW_RULES));
         let lineup = current.lineup.expect("lineup");
         assert_eq!(lineup.rules, RULES);
         assert!(!lineup.started);
@@ -737,6 +783,154 @@ async fn a_lineup_keeps_the_rules_it_was_judged_under_and_says_when_it_starts(po
     for matchday in [2, 3, 4] {
         let lineup = f.luigis_for(matchday).await.lineup.expect("lineup");
         assert!(lineup.started, "matchday {matchday}");
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_matchdays_lineups_are_paged_by_team(pool: PgPool) {
+    let f = fixture(pool).await;
+    let peachs = team(&f.db, f.peach, &f.league, &f.season, "Peach Park").await;
+    submitted(
+        f.submit(f.luigi, &f.luigis, 1, (&[f.players[0]], &[]), fits)
+            .await,
+    );
+    submitted(f.submit(f.peach, &peachs, 2, (&[], &[]), fits).await);
+    let mut teams = [
+        (f.marios.id, f.league.member_id, None),
+        (f.luigis.id, f.luigi_member, Some((1, 1))),
+        (peachs.id, f.peach_member, Some((2, 1))),
+    ];
+    teams.sort_unstable();
+
+    let mut listed = Vec::new();
+    let mut after = None;
+    for full in [true, true, true, false] {
+        let found = page(&f.db, f.season.id, 2, after, 1).await;
+        assert_eq!(found.len(), usize::from(full));
+        after = found.last().map(|team| team.team_id);
+        listed.extend(found);
+    }
+    let listed: Vec<_> = listed
+        .iter()
+        .map(|team| {
+            let lineup = team.lineup.as_ref().map(|judged| &judged.lineup);
+            (
+                team.team_id,
+                team.member_id,
+                lineup.map(|lineup| (lineup.matchday, lineup.version)),
+            )
+        })
+        .collect();
+    assert_eq!(listed, teams);
+
+    for (league_season_id, matchday) in [(MISSING, 1), (f.season.id, 39)] {
+        assert_eq!(
+            f.db.matchday_lineups(league_season_id, matchday, None, 50)
+                .await
+                .expect("list"),
+            None
+        );
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_lagging_replica_does_not_start_a_matchday_that_was_put_back(pool: PgPool) {
+    let f = fixture(pool).await;
+    for matchday in [1, 2] {
+        submitted(
+            f.submit(f.luigi, &f.luigis, matchday, (&[f.players[0]], &[]), fits)
+                .await,
+        );
+        starts_in(&f.pool, matchday, 0).await;
+    }
+    let db = Db::with_replica(f.pool.clone(), stalled_replica(&f.pool).await);
+    let started = async |matchday| {
+        let teams = page(&db, f.season.id, matchday, None, 50).await;
+        teams
+            .into_iter()
+            .find(|team| team.team_id == f.luigis.id)
+            .and_then(|team| team.lineup)
+            .map(|judged| (judged.lineup.version, judged.started))
+    };
+    assert_eq!(started(2).await, Some((1, true)));
+    assert_eq!(started(3).await, Some((1, true)), "carried over");
+
+    starts_in(&f.pool, 2, 3600).await;
+    submitted(
+        f.submit(f.luigi, &f.luigis, 2, (&[f.players[1]], &[]), fits)
+            .await,
+    );
+    assert_eq!(f.in_play(2).await, Some((2, 2)));
+    assert_eq!(
+        started(2).await,
+        Some((1, false)),
+        "the replica's lineup, by the primary's deadline"
+    );
+    assert_eq!(started(3).await, Some((1, false)));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn every_version_of_a_lineup_stays_readable(pool: PgPool) {
+    let f = fixture(pool).await;
+    let [a, b, c, _] = f.players[..] else {
+        panic!("four players");
+    };
+    let first = submitted(f.submit(f.luigi, &f.luigis, 2, (&[a], &[]), fits).await);
+    f.publish(2).await;
+    let second = submitted(f.submit(f.luigi, &f.luigis, 2, (&[b], &[]), fits).await);
+    let versions = async |matchday, after, limit| {
+        f.db.lineup_versions(f.season.id, f.luigis.id, matchday, after, limit)
+            .await
+            .expect("versions")
+            .expect("team and matchday")
+    };
+    let judged = |lineup: &LineupVersion, rules: &str, started| JudgedLineup {
+        lineup: lineup.clone(),
+        rules: rules.to_owned(),
+        started,
+    };
+    assert_eq!(
+        versions(2, None, 50).await,
+        LineupVersions {
+            member_id: f.luigi_member,
+            versions: vec![
+                judged(&first, RULES, false),
+                judged(&second, NEW_RULES, false)
+            ],
+        }
+    );
+
+    // Matchday 3 starting does not start matchday 2, whose lineup it carries over.
+    kick_off(&f.pool, 3).await;
+    assert!(!versions(2, None, 1).await.versions[0].started);
+    assert_eq!(versions(3, None, 50).await.versions, []);
+
+    kick_off(&f.pool, 2).await;
+    let third = submitted(f.submit(f.peach, &f.luigis, 2, (&[c], &[]), fits).await);
+    assert!(third.late);
+    assert_eq!(
+        versions(2, None, 2).await.versions,
+        [
+            judged(&first, RULES, true),
+            judged(&second, NEW_RULES, true)
+        ]
+    );
+    assert_eq!(
+        versions(2, Some(2), 2).await.versions,
+        [judged(&third, NEW_RULES, true)]
+    );
+
+    for (league_season_id, team_id, matchday) in [
+        (MISSING, f.luigis.id, 2),
+        (f.season.id, MISSING, 2),
+        (f.season.id, f.luigis.id, 39),
+    ] {
+        assert_eq!(
+            f.db.lineup_versions(league_season_id, team_id, matchday, None, 50)
+                .await
+                .expect("versions"),
+            None
+        );
     }
 }
 
