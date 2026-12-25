@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT sets.version, sets.published_at, sets.season_id, sets.matchday, sets.players,\n                sets.fantavoti, fantavoto_formulas.source AS formula\n         FROM fantavoti_sets AS sets\n              JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash\n              JOIN publishers ON publishers.id = sets.publisher_id\n         WHERE sets.id = $1 AND sets.publisher_id = $2 AND publishers.account_id = $3",
+  "query": "SELECT sets.publisher_id, sets.version, sets.published_at, sets.season_id, sets.matchday,\n                sets.players, sets.fantavoti, fantavoto_formulas.source AS formula\n         FROM fantavoti_sets AS sets\n              JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash\n         WHERE sets.id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "publisher_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "fantavoti_sets",
+            "name": "publisher_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "published_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "season_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "matchday",
         "type_info": "Int2",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "players",
         "type_info": "UuidArray",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "fantavoti",
         "type_info": "Int4Array",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "formula",
         "type_info": "Text",
         "origin": {
@@ -83,8 +94,6 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
         "Uuid"
       ]
     },
@@ -95,8 +104,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "35bd9da4d381a76d4cb4213bce47d69d756ae5017355eeee337de4bee8c5aa08"
+  "hash": "88e32144f07bf4e05d4e11c47edeb97dfd8155520e53605adddf40c07f12f1dc"
 }

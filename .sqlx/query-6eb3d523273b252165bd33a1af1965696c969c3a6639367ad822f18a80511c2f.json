@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_seasons SET publisher_id = $3 WHERE id = $1 AND league_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6eb3d523273b252165bd33a1af1965696c969c3a6639367ad822f18a80511c2f"
+}

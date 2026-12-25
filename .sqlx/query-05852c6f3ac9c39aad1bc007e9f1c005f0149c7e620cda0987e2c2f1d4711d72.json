@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO fantavoto_formulas (hash, source)\n         VALUES (fantavoto_formula_hash($1), $1)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "05852c6f3ac9c39aad1bc007e9f1c005f0149c7e620cda0987e2c2f1d4711d72"
+}

@@ -130,7 +130,7 @@ impl Db {
                       players = $5 AND fantavoti = $6 AS "same!"
                FROM fantavoti_sets
                WHERE publisher_id = $1 AND season_id = $2 AND matchday = $3
-                 AND formula_hash = sha256(convert_to($4, 'UTF8'))
+                 AND formula_hash = fantavoto_formula_hash($4)
                ORDER BY version DESC LIMIT 1"#,
             publisher_id,
             fantavoti.season_id,
@@ -169,7 +169,7 @@ impl Db {
         let set = sqlx::query!(
             "INSERT INTO fantavoti_sets (publisher_id, season_id, matchday, formula_hash, version,
                                          players, fantavoti, published_at)
-             VALUES ($1, $2, $3, sha256(convert_to($4, 'UTF8')), $5, $6, $7, statement_timestamp())
+             VALUES ($1, $2, $3, fantavoto_formula_hash($4), $5, $6, $7, statement_timestamp())
              RETURNING id, version, published_at",
             publisher_id,
             fantavoti.season_id,
@@ -191,18 +191,47 @@ impl Db {
         }))
     }
 
-    /// One version a publisher of the account sent. It never changes, so the replica answers when
-    /// it has it, and the primary only when it lags.
+    /// One version a publisher of the account sent.
     pub async fn fantavoti_set(
         &self,
         account_id: Uuid,
         publisher_id: Uuid,
         id: Uuid,
     ) -> Result<Option<FantavotiSet>, Error> {
-        if let Some(set) = fantavoti_set(self.read(), account_id, publisher_id, id).await? {
+        if !self.owns_publisher(account_id, publisher_id).await? {
+            return Ok(None);
+        }
+        Ok(self
+            .fantavoti_set_by_id(id)
+            .await?
+            .filter(|set| set.publisher_id == publisher_id))
+    }
+
+    pub(crate) async fn owns_publisher(
+        &self,
+        account_id: Uuid,
+        publisher_id: Uuid,
+    ) -> Result<bool, Error> {
+        Ok(sqlx::query!(
+            "SELECT FROM publishers WHERE id = $1 AND account_id = $2",
+            publisher_id,
+            account_id,
+        )
+        .fetch_optional(self.write())
+        .await?
+        .is_some())
+    }
+
+    /// The set with this id, for a caller already found to be allowed it. It never changes, so the
+    /// replica answers when it has it, and the primary only when it lags.
+    pub(crate) async fn fantavoti_set_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<FantavotiSet>, Error> {
+        if let Some(set) = fantavoti_set(self.read(), id).await? {
             return Ok(Some(set));
         }
-        fantavoti_set(self.write(), account_id, publisher_id, id).await
+        fantavoti_set(self.write(), id).await
     }
 }
 
@@ -273,7 +302,7 @@ async fn keep_formula<E>(
 ) -> Result<Result<(), E>, Error> {
     let known = sqlx::query_scalar!(
         r#"SELECT EXISTS (
-               SELECT FROM fantavoto_formulas WHERE hash = sha256(convert_to($1, 'UTF8'))
+               SELECT FROM fantavoto_formulas WHERE hash = fantavoto_formula_hash($1)
            ) AS "known!""#,
         formula,
     )
@@ -288,7 +317,7 @@ async fn keep_formula<E>(
     // Another publisher may have stored it since.
     sqlx::query!(
         "INSERT INTO fantavoto_formulas (hash, source)
-         VALUES (sha256(convert_to($1, 'UTF8')), $1)
+         VALUES (fantavoto_formula_hash($1), $1)
          ON CONFLICT DO NOTHING",
         formula,
     )
@@ -297,28 +326,20 @@ async fn keep_formula<E>(
     Ok(Ok(()))
 }
 
-async fn fantavoti_set(
-    pool: &PgPool,
-    account_id: Uuid,
-    publisher_id: Uuid,
-    id: Uuid,
-) -> Result<Option<FantavotiSet>, Error> {
+async fn fantavoti_set(pool: &PgPool, id: Uuid) -> Result<Option<FantavotiSet>, Error> {
     Ok(sqlx::query!(
-        "SELECT sets.version, sets.published_at, sets.season_id, sets.matchday, sets.players,
-                sets.fantavoti, fantavoto_formulas.source AS formula
+        "SELECT sets.publisher_id, sets.version, sets.published_at, sets.season_id, sets.matchday,
+                sets.players, sets.fantavoti, fantavoto_formulas.source AS formula
          FROM fantavoti_sets AS sets
               JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash
-              JOIN publishers ON publishers.id = sets.publisher_id
-         WHERE sets.id = $1 AND sets.publisher_id = $2 AND publishers.account_id = $3",
+         WHERE sets.id = $1",
         id,
-        publisher_id,
-        account_id,
     )
     .fetch_optional(pool)
     .await?
     .map(|row| FantavotiSet {
         id,
-        publisher_id,
+        publisher_id: row.publisher_id,
         version: row.version,
         published_at: row.published_at,
         fantavoti: Fantavoti {
