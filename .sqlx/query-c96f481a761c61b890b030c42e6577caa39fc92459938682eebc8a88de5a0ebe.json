@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price)\n               VALUES ($1, $2, $3, $4, $5)\n               RETURNING player_id, role AS \"role: Position\", price, refund, acquired_at",
+  "query": "INSERT INTO roster_entries (team_id, league_season_id, player_id, role, price,\n                                           acquired_at)\n               VALUES ($1, $2, $3, $4, $5, statement_timestamp())\n               RETURNING player_id, role AS \"role: Position\", price, refund, acquired_at",
   "describe": {
     "columns": [
       {
@@ -100,5 +100,5 @@
       false
     ]
   },
-  "hash": "5f4badbf3d6dc01cec79cd9f7770a08466df27888d730961992ac64da30f2a45"
+  "hash": "c96f481a761c61b890b030c42e6577caa39fc92459938682eebc8a88de5a0ebe"
 }

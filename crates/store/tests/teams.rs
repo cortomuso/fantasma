@@ -6,6 +6,7 @@ use fantasma_store::{
 };
 use serde_json::Value;
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// A well-formed id that names nothing.
@@ -739,6 +740,52 @@ async fn a_purchase_that_loses_the_race_for_a_player_is_taken(pool: PgPool) {
     assert_eq!(
         held.iter().map(|entry| entry.player_id).collect::<Vec<_>>(),
         [lautaro]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_purchase_that_waits_holds_the_player_from_when_it_is_recorded(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let luigis = created(f.create(f.luigi, None, "Luigi United").await);
+    let lautaro = f.signed(&pool, "Lautaro", Position::Forward).await;
+
+    let mut pause = pool.begin().await.expect("begin");
+    sqlx::query("SELECT FROM teams WHERE id = $1 FOR UPDATE")
+        .bind(luigis.id)
+        .execute(&mut *pause)
+        .await
+        .expect("hold the team");
+    let buying = {
+        let (db, league_id, season_id, team_id, mario) =
+            (f.db.clone(), f.league.id, f.season.id, luigis.id, f.mario);
+        tokio::spawn(async move {
+            db.buy_player(
+                mario,
+                league_id,
+                season_id,
+                team_id,
+                Purchase {
+                    player_id: lautaro,
+                    price: 120,
+                },
+                ADMITTED,
+            )
+            .await
+            .expect("buy")
+        })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let waiting: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&pool)
+        .await
+        .expect("clock");
+    pause.commit().await.expect("commit");
+
+    let entry = bought(buying.await.expect("task"));
+    assert!(
+        entry.acquired_at > waiting,
+        "{} > {waiting}",
+        entry.acquired_at
     );
 }
 
