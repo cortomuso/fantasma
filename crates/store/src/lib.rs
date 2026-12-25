@@ -20,7 +20,8 @@ use uuid::Uuid;
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
 pub use export::{
-    AccountData, DELETED_MEMBER, MembershipRecord, RefreshRecord, SessionRecord, TeamRecord,
+    AccountData, DELETED_MEMBER, LineupRecord, MembershipRecord, RefreshRecord, SessionRecord,
+    TeamRecord,
 };
 pub use grants::Grant;
 pub use leagues::{

@@ -17,6 +17,7 @@ use crate::auth::{
 };
 use crate::grants::{GrantView, PAGE};
 use crate::leagues::Role;
+use crate::lineups::LineupView;
 use crate::pages::{escape, page, page_with_passkeys};
 use crate::passkeys::{PasskeyView, remove_token};
 use crate::{AppState, Problem, scopes};
@@ -336,6 +337,18 @@ pub struct TeamExport {
     created_at: OffsetDateTime,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LineupExport {
+    #[schema(value_type = String, format = "uuid")]
+    team_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    league_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    league_season_id: Uuid,
+    #[serde(flatten)]
+    lineup: LineupView,
+}
+
 /// Everything Fantasma keeps about the account. Secrets are never stored, so none appear.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AccountExport {
@@ -358,6 +371,9 @@ pub struct AccountExport {
     memberships: Vec<MembershipExport>,
     /// Every team the account has played, oldest first.
     teams: Vec<TeamExport>,
+    /// Every lineup the account submitted, for its own teams or, running a league, for other
+    /// members', oldest first.
+    lineups: Vec<LineupExport>,
 }
 
 impl From<AccountData> for AccountExport {
@@ -410,6 +426,16 @@ impl From<AccountData> for AccountExport {
                     league_season_id: team.league_season_id,
                     name: team.name,
                     created_at: team.created_at,
+                })
+                .collect(),
+            lineups: data
+                .lineups
+                .into_iter()
+                .map(|record| LineupExport {
+                    team_id: record.team_id,
+                    league_id: record.league_id,
+                    league_season_id: record.league_season_id,
+                    lineup: record.lineup.into(),
                 })
                 .collect(),
         }

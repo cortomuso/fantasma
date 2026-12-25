@@ -4371,7 +4371,8 @@
           "grants",
           "refresh_tokens",
           "memberships",
-          "teams"
+          "teams",
+          "lineups"
         ],
         "properties": {
           "account": {
@@ -4391,6 +4392,13 @@
               "$ref": "#/components/schemas/GrantView"
             },
             "description": "What each application is allowed to do."
+          },
+          "lineups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineupExport"
+            },
+            "description": "Every lineup the account submitted, for its own teams or, running a league, for other\nmembers', oldest first."
           },
           "memberships": {
             "type": "array",
@@ -4938,6 +4946,35 @@
           }
         },
         "additionalProperties": false
+      },
+      "LineupExport": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LineupView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "team_id",
+              "league_id",
+              "league_season_id"
+            ],
+            "properties": {
+              "league_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "team_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ]
       },
       "LineupVersionView": {
         "oneOf": [
