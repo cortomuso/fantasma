@@ -36,8 +36,9 @@ pub struct Rules {
     /// `penalties_scored` counts the ones from the spot. Returns hundredths. Clients evaluate it
     /// with their own data; Fantasma never does.
     pub fantavoto: String,
-    /// CEL over `players` (who count after substitutions, each `{role, fantavoto}`) and `home`.
-    /// Returns the team's total in hundredths.
+    /// CEL over `players` and `home`. `players` are those who count after substitutions, eleven
+    /// or fewer, each `{role, fantavoto}`, from the goalkeeper to the forwards and the best first
+    /// within a role. Returns the team's total in hundredths.
     pub team_score: String,
     /// CEL over `home_total` and `away_total`. Returns `{'home': goals, 'away': goals}`.
     pub match_result: String,
@@ -225,8 +226,15 @@ impl<'de> Deserialize<'de> for Formation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "strategy", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Substitutions {
-    /// Bench players come on in their bench order, up to `max`; with `same_role`, only for a
-    /// starter of their own role.
+    /// Bench players who played come on in bench order, up to `max`, each for the first starter
+    /// in the lineup who is still absent and whom they may replace. One who may replace nobody
+    /// is passed over, and a starter nobody replaces leaves the team short.
+    ///
+    /// With `same_role` a player replaces only their own role. Without it a goalkeeper still
+    /// replaces only a goalkeeper, and the players on the pitch must fit in an allowed formation
+    /// or the one that started, counting no absent starter. When a 4-4-2 loses a defender and a
+    /// midfielder, a forward may come on, since 3-3-3 fits in 3-4-3; then a second one may not,
+    /// since no formation has room for 3-3-4.
     BenchOrder { max: u8, same_role: bool },
 }
 

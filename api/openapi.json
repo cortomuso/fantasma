@@ -7171,7 +7171,7 @@
           },
           "team_score": {
             "type": "string",
-            "description": "CEL over `players` (who count after substitutions, each `{role, fantavoto}`) and `home`.\nReturns the team's total in hundredths."
+            "description": "CEL over `players` and `home`. `players` are those who count after substitutions, eleven\nor fewer, each `{role, fantavoto}`, from the goalkeeper to the forwards and the best first\nwithin a role. Returns the team's total in hundredths."
           }
         },
         "additionalProperties": false
@@ -7355,7 +7355,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Bench players come on in their bench order, up to `max`; with `same_role`, only for a\nstarter of their own role.",
+            "description": "Bench players who played come on in bench order, up to `max`, each for the first starter\nin the lineup who is still absent and whom they may replace. One who may replace nobody\nis passed over, and a starter nobody replaces leaves the team short.\n\nWith `same_role` a player replaces only their own role. Without it a goalkeeper still\nreplaces only a goalkeeper, and the players on the pitch must fit in an allowed formation\nor the one that started, counting no absent starter. When a 4-4-2 loses a defender and a\nmidfielder, a forward may come on, since 3-3-3 fits in 3-4-3; then a second one may not,\nsince no formation has room for 3-3-4.",
             "required": [
               "max",
               "same_role",
