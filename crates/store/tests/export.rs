@@ -1,7 +1,9 @@
+use std::convert::Infallible;
 use std::time::Duration;
 
 use fantasma_store::{
-    AddedSeason, Ceremony, CodeGrant, CreatedTeam, Db, Joined, LineupRecord, MyLeague,
+    AddedSeason, Ceremony, CodeGrant, CreatedPublisher, CreatedTeam, Db, Fantavoti,
+    FantavotiSetRecord, Joined, LineupRecord, MyLeague, PublishedFantavoti, Publisher,
     RefreshGrant, RefreshLifetime, Role, Selection, Submitted, Team, TokenHash,
 };
 use sqlx::PgPool;
@@ -125,6 +127,77 @@ async fn team(db: &Db, account_id: Uuid, league: &MyLeague, league_season_id: Uu
     {
         Ok(CreatedTeam::Created(team)) => team,
         other => panic!("not created: {other:?}"),
+    }
+}
+
+async fn publisher(db: &Db, account_id: Uuid, name: &str) -> Publisher {
+    match db
+        .create_publisher(account_id, name)
+        .await
+        .expect("publisher")
+    {
+        CreatedPublisher::Created(publisher) => publisher,
+        other => panic!("not created: {other:?}"),
+    }
+}
+
+/// Gives `season_id` two matchdays that have started and a player.
+async fn started_matchdays(db: &Db, season_id: Uuid) -> Uuid {
+    sqlx::query(
+        "INSERT INTO matchdays (season_id, number, starts_at, source, licence)
+         SELECT $1, n, clock_timestamp(), 'openfootball', 'CC0-1.0' FROM generate_series(1, 2) n",
+    )
+    .bind(season_id)
+    .execute(db.write())
+    .await
+    .expect("matchdays");
+    sqlx::query_scalar(
+        "WITH club AS (
+             INSERT INTO clubs (name, source, source_id, licence)
+             VALUES ('Inter', 'wikidata', 'Q631', 'CC0-1.0') RETURNING id
+         ), entered AS (
+             INSERT INTO season_clubs (season_id, club_id, source, licence)
+             SELECT $1, id, 'wikidata', 'CC0-1.0' FROM club RETURNING season_id, club_id
+         ), player AS (
+             INSERT INTO players (name, source, source_id, licence)
+             VALUES ('Lautaro', 'wikidata', 'Q25929326', 'CC0-1.0') RETURNING id
+         )
+         INSERT INTO squad_members (season_id, club_id, player_id, role, revision_id, source,
+                                    licence)
+         SELECT season_id, club_id, player.id, 'forward', 1, 'wikidata', 'CC0-1.0'
+         FROM entered, player
+         RETURNING player_id",
+    )
+    .bind(season_id)
+    .fetch_one(db.write())
+    .await
+    .expect("player")
+}
+
+/// Publishes `fantavoti`; returns what the export says about it.
+async fn publish(
+    db: &Db,
+    account_id: Uuid,
+    publisher_id: Uuid,
+    fantavoti: Fantavoti,
+) -> FantavotiSetRecord {
+    match db
+        .publish_fantavoti(account_id, publisher_id, fantavoti, |_| {
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .expect("publish")
+    {
+        PublishedFantavoti::Published(set) => FantavotiSetRecord {
+            id: set.id,
+            publisher_id: set.publisher_id,
+            season_id: set.fantavoti.season_id,
+            matchday: set.fantavoti.matchday,
+            formula: set.fantavoti.formula,
+            version: set.version,
+            published_at: set.published_at,
+        },
+        other => panic!("not published: {other:?}"),
     }
 }
 
@@ -424,4 +497,111 @@ async fn deleting_an_account_takes_everything_it_owns(pool: PgPool) {
         "and their team"
     );
     assert!(!db.delete_account(mario, &hash(2)).await.expect("delete"));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn exports_the_publishers_of_the_account_and_what_they_sent(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let mario = account(&db, "mario@example.it", 1).await;
+    let luigi = account(&db, "luigi@example.it", 3).await;
+    let season_id = season(&db).await;
+    let player = started_matchdays(&db, season_id).await;
+    let first = publisher(&db, mario, "Voti del bar").await;
+    let second = publisher(&db, mario, "Voti di riserva").await;
+    let luigis = publisher(&db, luigi, "Voti di Luigi").await;
+
+    let sent = |matchday, formula: &str, value| Fantavoti {
+        season_id,
+        matchday,
+        formula: formula.into(),
+        by_player: [(player, value)].into(),
+    };
+    let sets = [
+        publish(&db, mario, second.id, sent(2, "vote", 600)).await,
+        publish(&db, mario, first.id, sent(1, "vote", 600)).await,
+        publish(&db, mario, first.id, sent(1, "vote", 650)).await,
+        publish(&db, mario, first.id, sent(1, "vote + goals", 650)).await,
+    ];
+    let luigis_set = publish(&db, luigi, luigis.id, sent(1, "vote", 600)).await;
+
+    let export = async |account_id| {
+        let data = db
+            .account_data(account_id)
+            .await
+            .expect("export")
+            .expect("account");
+        (data.publishers, data.fantavoti_sets)
+    };
+    assert_eq!(export(mario).await, (vec![first, second], sets.to_vec()));
+    assert_eq!(export(luigi).await, (vec![luigis], vec![luigis_set]));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn what_a_deleted_account_published_stays_under_no_name(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let mario = account(&db, "mario@example.it", 1).await;
+    let luigi = account(&db, "luigi@example.it", 3).await;
+    let season_id = season(&db).await;
+    let player = started_matchdays(&db, season_id).await;
+    let marios = publisher(&db, mario, "Mario Rossi").await;
+    let luigis = publisher(&db, luigi, "Voti di Luigi").await;
+    let set = publish(
+        &db,
+        mario,
+        marios.id,
+        Fantavoti {
+            season_id,
+            matchday: 1,
+            formula: "vote".into(),
+            by_player: [(player, 650)].into(),
+        },
+    )
+    .await;
+
+    // Another request creates a publisher that the deletion can see only once it commits.
+    let mut creating = db.write().begin().await.expect("begin");
+    let late: Uuid = sqlx::query_scalar(
+        "INSERT INTO publishers (account_id, name) VALUES ($1, 'Mario Rossi bis') RETURNING id",
+    )
+    .bind(mario)
+    .fetch_one(&mut *creating)
+    .await
+    .expect("publisher");
+    let deleting = {
+        let db = db.clone();
+        tokio::spawn(async move { db.delete_account(mario, &hash(2)).await.expect("delete") })
+    };
+    while sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(db.write())
+    .await
+    .expect("waiters")
+        == 0
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    creating.commit().await.expect("commit");
+    assert!(deleting.await.expect("task"));
+
+    let left: Vec<(Uuid, Option<Uuid>, String)> =
+        sqlx::query_as("SELECT id, account_id, name FROM publishers ORDER BY id")
+            .fetch_all(db.write())
+            .await
+            .expect("publishers");
+    assert_eq!(
+        left,
+        [
+            (marios.id, None, "Deleted publisher".into()),
+            (luigis.id, Some(luigi), "Voti di Luigi".into()),
+            (late, None, "Deleted publisher".into()),
+        ]
+    );
+    let sets: Vec<(Uuid, Uuid, Vec<Uuid>, Vec<i32>)> =
+        sqlx::query_as("SELECT id, publisher_id, players, fantavoti FROM fantavoti_sets")
+            .fetch_all(db.write())
+            .await
+            .expect("sets");
+    assert_eq!(sets, [(set.id, marios.id, vec![player], vec![650])]);
 }

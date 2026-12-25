@@ -21,8 +21,8 @@ use uuid::Uuid;
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use clients::{Client, ClientMetadata};
 pub use export::{
-    AccountData, DELETED_MEMBER, LineupRecord, MembershipRecord, RefreshRecord, SessionRecord,
-    TeamRecord,
+    AccountData, DELETED_MEMBER, DELETED_PUBLISHER, FantavotiSetRecord, LineupRecord,
+    MembershipRecord, RefreshRecord, SessionRecord, TeamRecord,
 };
 pub use fantavoti::{
     CreatedPublisher, Fantavoti, FantavotiSet, MAX_PUBLISHERS, PublishedFantavoti, Publisher,
