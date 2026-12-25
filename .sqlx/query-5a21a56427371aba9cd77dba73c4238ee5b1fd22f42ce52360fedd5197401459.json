@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (\n               SELECT FROM fantavoto_formulas WHERE hash = sha256(convert_to($1, 'UTF8'))\n           ) AS \"known!\"",
+  "query": "SELECT EXISTS (\n               SELECT FROM fantavoto_formulas WHERE hash = fantavoto_formula_hash($1)\n           ) AS \"known!\"",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "deec256cacdc50c0e9752736ef3261f6d94a31d19b8467aa64a2a1e8b5f41b83"
+  "hash": "5a21a56427371aba9cd77dba73c4238ee5b1fd22f42ce52360fedd5197401459"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, version, published_at,\n                      players = $5 AND fantavoti = $6 AS \"same!\"\n               FROM fantavoti_sets\n               WHERE publisher_id = $1 AND season_id = $2 AND matchday = $3\n                 AND formula_hash = sha256(convert_to($4, 'UTF8'))\n               ORDER BY version DESC LIMIT 1",
+  "query": "INSERT INTO fantavoti_sets (publisher_id, season_id, matchday, formula_hash, version,\n                                         players, fantavoti, published_at)\n             VALUES ($1, $2, $3, fantavoto_formula_hash($4), $5, $6, $7, statement_timestamp())\n             RETURNING id, version, published_at",
   "describe": {
     "columns": [
       {
@@ -35,12 +35,6 @@
             "name": "published_at"
           }
         }
-      },
-      {
-        "ordinal": 3,
-        "name": "same!",
-        "type_info": "Bool",
-        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -49,6 +43,7 @@
         "Uuid",
         "Int2",
         "Text",
+        "Int4",
         "UuidArray",
         "Int4Array"
       ]
@@ -56,9 +51,8 @@
     "nullable": [
       false,
       false,
-      false,
-      null
+      false
     ]
   },
-  "hash": "2df724686077170553403a0a9b8110c731d3688c28ce823159cf9e4c1230156f"
+  "hash": "7915dc3a5cc120e4fb7e87e14fcee68a33ab0da9e12a13f66c5b5403476ca5df"
 }

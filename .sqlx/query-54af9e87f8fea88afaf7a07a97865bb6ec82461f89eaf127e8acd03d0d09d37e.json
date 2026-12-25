@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT publishers.id AS \"publisher_id?\",\n                      publishers.account_id IS NULL AS \"publisher_deleted!\",\n                      (SELECT sets.id\n                       FROM rules_in_effect(league_seasons.id, matchdays.number) AS rules\n                            JOIN fantavoti_sets AS sets ON sets.formula_hash = rules.formula_hash\n                       WHERE sets.publisher_id = publishers.id\n                         AND sets.season_id = matchdays.season_id\n                         AND sets.matchday = matchdays.number\n                       ORDER BY sets.version DESC\n                       LIMIT 1) AS set_id\n               FROM league_seasons\n                    JOIN matchdays ON matchdays.season_id = league_seasons.season_id\n                    LEFT JOIN publishers ON publishers.id = league_seasons.publisher_id\n               WHERE league_seasons.id = $1 AND league_seasons.league_id = $2\n                 AND matchdays.number = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "publisher_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "publishers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "publisher_deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "set_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "54af9e87f8fea88afaf7a07a97865bb6ec82461f89eaf127e8acd03d0d09d37e"
+}

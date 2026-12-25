@@ -1,5 +1,6 @@
 mod account;
 mod auth;
+mod following;
 mod grants;
 mod keys;
 mod leagues;
@@ -160,6 +161,13 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(publishers::create, publishers::list))
         .routes(routes!(publishers::publish))
         .routes(routes!(publishers::read_set))
+        .routes(routes!(publishers::formulas))
+        .routes(routes!(
+            following::follow,
+            following::unfollow,
+            following::read
+        ))
+        .routes(routes!(following::fantavoti))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
