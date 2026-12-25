@@ -7171,7 +7171,7 @@
           },
           "team_score": {
             "type": "string",
-            "description": "CEL over `players` (the eleven who count, each `{role, vote, fantavoto}`) and `home`.\nReturns the team's total in hundredths."
+            "description": "CEL over `players` (who count after substitutions, each `{role, fantavoto}`) and `home`.\nReturns the team's total in hundredths."
           }
         },
         "additionalProperties": false

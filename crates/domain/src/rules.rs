@@ -36,7 +36,7 @@ pub struct Rules {
     /// `penalties_scored` counts the ones from the spot. Returns hundredths. Clients evaluate it
     /// with their own data; Fantasma never does.
     pub fantavoto: String,
-    /// CEL over `players` (the eleven who count, each `{role, vote, fantavoto}`) and `home`.
+    /// CEL over `players` (who count after substitutions, each `{role, fantavoto}`) and `home`.
     /// Returns the team's total in hundredths.
     pub team_score: String,
     /// CEL over `home_total` and `away_total`. Returns `{'home': goals, 'away': goals}`.

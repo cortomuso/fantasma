@@ -170,7 +170,6 @@ mod tests {
                 .iter()
                 .map(|&fantavoto| Counted {
                     role: Role::Midfielder,
-                    vote: 600,
                     fantavoto,
                 })
                 .collect()

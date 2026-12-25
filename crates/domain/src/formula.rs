@@ -21,7 +21,7 @@ pub enum Hook {
     /// One player's fantavoto from their match. Clients evaluate it; Fantasma never holds the
     /// inputs, which come from licensed data.
     Fantavoto,
-    /// A team's total from the eleven who count after substitutions.
+    /// A team's total from the players who count after substitutions.
     TeamScore,
     /// A head-to-head result from the two totals: goals for each side.
     MatchResult,
@@ -85,12 +85,10 @@ impl fmt::Display for FormulaError {
 
 impl std::error::Error for FormulaError {}
 
-/// One player of a team's eleven, as `team_score` sees them.
+/// A player who counts for their team, as `team_score` sees them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Counted {
     pub role: crate::Role,
-    /// The rating, in hundredths.
-    pub vote: i64,
     pub fantavoto: i64,
 }
 
@@ -221,7 +219,6 @@ impl Formula {
             Hook::TeamScore => {
                 let player = Counted {
                     role: crate::Role::Midfielder,
-                    vote: 600,
                     fantavoto: 600,
                 };
                 self.team_score(&[player; 11], true).map(drop)
@@ -286,7 +283,6 @@ impl Formula {
             .map(|player| {
                 let fields: HashMap<Key, Value> = [
                     (Key::from("role"), Value::from(player.role.name())),
-                    (Key::from("vote"), Value::Int(player.vote)),
                     (Key::from("fantavoto"), Value::Int(player.fantavoto)),
                 ]
                 .into();
@@ -336,7 +332,6 @@ mod tests {
         vec![
             Counted {
                 role: Role::Defender,
-                vote: 600,
                 fantavoto,
             };
             11
@@ -387,7 +382,7 @@ mod tests {
     #[test]
     fn formulas_see_only_their_hook() {
         assert_eq!(
-            Formula::compile(Hook::TeamScore, "players.map(p, p.vote).sum() + goals").err(),
+            Formula::compile(Hook::TeamScore, "players.size() + goals").err(),
             Some(FormulaError::UnknownVariable("goals".into()))
         );
         assert_eq!(
@@ -401,6 +396,8 @@ mod tests {
         for (hook, source) in [
             (Hook::TeamScore, "'many points'"),
             (Hook::TeamScore, "players.map(p, p.role).sum()"),
+            (Hook::TeamScore, "players.map(p, p.vote).sum()"),
+            (Hook::TeamScore, "66.0"),
             (Hook::MatchResult, "{'home': 1}"),
             (Hook::MatchResult, "{'home': -1, 'away': 0}"),
             (

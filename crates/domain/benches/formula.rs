@@ -20,7 +20,6 @@ fn team_score(bencher: Bencher) {
     let eleven: Vec<Counted> = (0..11)
         .map(|n| Counted {
             role: Role::Midfielder,
-            vote: 600,
             fantavoto: 600 + n * 50,
         })
         .collect();
