@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, redirect_uris, secret_hash, application_type,\n                    token_endpoint_auth_method, grant_types, created_at\n             FROM clients WHERE id = $1 AND registration_token_hash = $2",
+  "query": "UPDATE clients SET name = $3, redirect_uris = $4, application_type = $5,\n                                token_endpoint_auth_method = $6, grant_types = $7\n             WHERE id = $1 AND registration_token_hash = $2\n             RETURNING id, name, redirect_uris, secret_hash, application_type,\n                       token_endpoint_auth_method, grant_types, created_at,\n                       registration_token_hash IS NOT NULL AS \"self_registered!\"",
   "describe": {
     "columns": [
       {
@@ -90,12 +90,23 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "self_registered!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Bytea"
+        "Bytea",
+        "Text",
+        "TextArray",
+        "Text",
+        "Text",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -106,8 +117,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "58cd9beb1af289320cb4f2cd532d94be7eb61061831241792bf73e34fe9ddd29"
+  "hash": "72a2c6ac1e738449fabc9ff8ce012bc742f116dc53a10bc24cd835a5655e7dc1"
 }

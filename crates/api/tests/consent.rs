@@ -79,6 +79,10 @@ async fn asks_once_and_remembers(pool: PgPool) {
         assert!(html.contains(expected), "{expected} in {html}");
     }
     assert!(
+        !html.contains("has not verified it"),
+        "an operator added it"
+    );
+    assert!(
         !html.contains("See your email address"),
         "only what is asked"
     );

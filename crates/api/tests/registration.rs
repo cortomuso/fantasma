@@ -3,7 +3,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use common::{App, CHALLENGE, VERIFIER, authorize, basic, form, json, location, query};
+use common::{App, CHALLENGE, VERIFIER, authorize, basic, form, json, location, query, text};
 use sqlx::PgPool;
 
 fn register(body: &serde_json::Value) -> Request<Body> {
@@ -529,5 +529,68 @@ async fn reports_an_unreachable_database() {
             "temporarily_unavailable",
         )
         .await;
+    }
+}
+
+/// The sign-in page, then the consent page, that a client registered as "Fantasma" leads to.
+async fn pages_of_an_app_called_fantasma(
+    app: &App,
+    application_type: &str,
+    redirect_uri: &str,
+) -> [String; 2] {
+    let registration = registered(
+        app,
+        serde_json::json!({
+            "client_name": "Fantasma",
+            "redirect_uris": [redirect_uri],
+            "application_type": application_type,
+            "token_endpoint_auth_method": "none",
+        }),
+    )
+    .await;
+    let uri = format!(
+        "/oauth/authorize?response_type=code&client_id={}&redirect_uri={}&scope=openid\
+         &code_challenge={CHALLENGE}&code_challenge_method=S256",
+        registration["client_id"].as_str().expect("client_id"),
+        url::form_urlencoded::byte_serialize(redirect_uri.as_bytes()).collect::<String>(),
+    );
+    let cookie = app.signed_in("mario@example.it").await;
+    [
+        text(app.get(&uri, None).await).await,
+        text(app.get(&uri, Some(&cookie)).await).await,
+    ]
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_registered_app_is_introduced_by_its_website_not_the_name_it_chose(pool: PgPool) {
+    let app = App::new(pool).await;
+    let [sign_in, consent] =
+        pages_of_an_app_called_fantasma(&app, "web", "https://evil.example/callback").await;
+    assert!(
+        sign_in.contains("<h1>Sign in to continue to evil.example</h1>"),
+        "{sign_in}"
+    );
+    assert!(
+        consent.contains("<h1>evil.example wants to use your Fantasma account</h1>"),
+        "{consent}"
+    );
+    assert!(consent.contains("calls itself \u{201c}Fantasma\u{201d}"));
+    assert!(consent.contains("has not verified it"));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_registered_app_without_a_website_is_an_app_on_the_device(pool: PgPool) {
+    let app = App::new(pool).await;
+    for redirect_uri in ["com.fantasma.app:/callback", "http://127.0.0.1/callback"] {
+        let [sign_in, consent] =
+            pages_of_an_app_called_fantasma(&app, "native", redirect_uri).await;
+        assert!(
+            sign_in.contains("<h1>Sign in to continue to an app on this device</h1>"),
+            "{sign_in}"
+        );
+        assert!(
+            consent.contains("<h1>An app on this device wants to use your Fantasma account</h1>"),
+            "{consent}"
+        );
     }
 }
