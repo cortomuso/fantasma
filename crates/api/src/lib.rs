@@ -2,6 +2,7 @@ mod account;
 mod auth;
 mod changes;
 mod competitions;
+mod cups;
 mod following;
 mod grants;
 mod keys;

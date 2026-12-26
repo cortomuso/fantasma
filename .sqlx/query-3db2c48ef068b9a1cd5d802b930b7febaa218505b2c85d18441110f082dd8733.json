@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT document::text AS \"document!\" FROM league_rules\n               WHERE league_season_id = $1 AND ($2::integer IS NULL OR version = $2)\n               ORDER BY version DESC\n               LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "document!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3db2c48ef068b9a1cd5d802b930b7febaa218505b2c85d18441110f082dd8733"
+}

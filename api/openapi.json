@@ -2901,7 +2901,7 @@
         "tags": [
           "leagues"
         ],
-        "summary": "Creates a competition for a league season and draws its calendar, or takes the league's own.\nOwner and admins. It plays on the lineups the teams submit anyway: every scoring run of a\nmatchday also writes the results of its matches. A league season has up to 10 competitions. A\nname in use is refused, so a retry does not create a second one.",
+        "summary": "Creates a competition for a league season and draws its calendar, or takes the league's own.\nOwner and admins. It plays on the lineups the teams submit anyway: every scoring run of a\nmatchday also writes the results of its matches, and moves the winners of a cup forward. A\nleague season has up to 10 competitions. A name in use is refused, so a retry does not create a\nsecond one.",
         "operationId": "create_league_competition",
         "parameters": [
           {
@@ -2988,7 +2988,7 @@
             }
           },
           "422": {
-            "description": "These teams cannot play these rounds: a team repeats, meets itself, plays twice in a round or does not take part, a matchday repeats or does not exist, or there are too few or too many teams",
+            "description": "These teams cannot play these rounds: a team repeats, meets itself, plays twice in a round or does not take part, a matchday repeats, does not exist or is out of order in a cup, a cup has another number of rounds, or there are too few or too many teams",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3255,7 +3255,7 @@
         "tags": [
           "leagues"
         ],
-        "summary": "Gives a round another matchday and other matches. Owner and admins, while neither the\nmatchday it has nor the one it gets has started or been scored. Send it whole: it replaces the\nround there is.",
+        "summary": "Gives a round another matchday, and in a championship other matches. Owner and admins, while\nneither the matchday it has nor the one it gets has started or been scored. Send it whole: it\nreplaces the round there is.",
         "operationId": "replace_league_competition_round",
         "parameters": [
           {
@@ -3300,7 +3300,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RoundBody"
+                "$ref": "#/components/schemas/RoundChangeBody"
               }
             }
           },
@@ -3361,7 +3361,7 @@
             }
           },
           "422": {
-            "description": "The teams cannot play it: one meets itself, plays twice or does not take part, or the matchday has another round or does not exist",
+            "description": "The teams cannot play it: one meets itself, plays twice or does not take part, or the matchday has another round, does not exist or is out of order in a cup, whose matches cannot be changed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3385,7 +3385,7 @@
         "tags": [
           "leagues"
         ],
-        "summary": "The competition's table: every team, over the matches that have a result. Revalidate it by\n`ETag`.",
+        "summary": "The competition's table: every team, over the matches that have a result, or over the matchdays\nof a Formula 1 that were scored. A cup has one for each group. Revalidate it by `ETag`.",
         "operationId": "read_league_competition_table",
         "parameters": [
           {
@@ -3422,7 +3422,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TableView"
+                  "$ref": "#/components/schemas/CompetitionTableView"
                 }
               }
             }
@@ -3437,7 +3437,7 @@
             "description": "The token lacks `leagues:read`"
           },
           "404": {
-            "description": "No such competition, or the caller is not in the league",
+            "description": "No such competition, a cup without groups, or the caller is not in the league",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6210,6 +6210,7 @@
           "scoring_runs",
           "team_scores",
           "match_results",
+          "formula_one_placings",
           "publishers",
           "fantavoti_sets"
         ],
@@ -6231,6 +6232,13 @@
           "format": {
             "type": "string",
             "description": "Always `fantasma.account-export`."
+          },
+          "formula_one_placings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaOnePlacingExport"
+            },
+            "description": "Where every scoring run placed the account's teams in their Formula 1 competitions, in the\nsame order."
           },
           "grants": {
             "type": "array",
@@ -6384,7 +6392,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The matchday has a new run, and so the standings changed. So did the results and the table\nof every competition with a round on the matchday.",
+            "description": "The matchday has a new run, and so the standings changed. So did the results and the table\nof every competition with a round on the matchday, and a cup stage it completed has its next\none's matches.",
             "required": [
               "league_season_id",
               "matchday",
@@ -6827,6 +6835,20 @@
           }
         }
       },
+      "CompetitionTableView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TableView"
+          },
+          {
+            "$ref": "#/components/schemas/GroupTablesView"
+          },
+          {
+            "$ref": "#/components/schemas/FormulaOneTableView"
+          }
+        ],
+        "description": "The table of a competition, as its format has it."
+      },
       "CompetitionView": {
         "type": "object",
         "required": [
@@ -6943,6 +6965,15 @@
           }
         ],
         "description": "A new invite. Its `code` appears only here: share it, Fantasma keeps only its hash."
+      },
+      "DecidedBy": {
+        "type": "string",
+        "description": "What told the teams of a tie apart. The first that does counts.",
+        "enum": [
+          "goals",
+          "total",
+          "seed"
+        ]
       },
       "DeleteForm": {
         "type": "object",
@@ -7116,9 +7147,169 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A knockout, after a group stage when there are `groups`. The winners meet again until one\nis left. A tie goes to the team with more goals, then with the higher total, then to the\nbetter seed.",
+            "required": [
+              "legs",
+              "kind"
+            ],
+            "properties": {
+              "groups": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Groups"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cup"
+                ]
+              },
+              "legs": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The matches of each knockout tie. The better seed is at home in the last.",
+                "maximum": 2,
+                "minimum": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Each matchday places the teams by their totals and gives points for it.",
+            "required": [
+              "points",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "formula_one"
+                ]
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "maximum": 1000,
+                  "minimum": 0
+                },
+                "description": "What each place gives, the first place first. They never increase, and a place beyond\nthem gives none.",
+                "maxItems": 50,
+                "minItems": 1
+              }
+            }
           }
         ],
         "description": "How a competition is played."
+      },
+      "FormulaOnePlacingExport": {
+        "type": "object",
+        "description": "Where a scoring run placed a team in a Formula 1.",
+        "required": [
+          "team_id",
+          "competition_id",
+          "competition_name",
+          "round",
+          "matchday",
+          "run_version",
+          "rank",
+          "points",
+          "total"
+        ],
+        "properties": {
+          "competition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "competition_name": {
+            "type": "string"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Level teams share it."
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "run_version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In hundredths."
+          }
+        }
+      },
+      "FormulaOneRowView": {
+        "type": "object",
+        "description": "A team's place in a Formula 1, over the matchdays that were scored.",
+        "required": [
+          "rank",
+          "team_id",
+          "points",
+          "total"
+        ],
+        "properties": {
+          "points": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rank": {
+            "type": "integer",
+            "description": "Teams level on points and total share it.",
+            "minimum": 1
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In hundredths."
+          }
+        }
+      },
+      "FormulaOneTableView": {
+        "type": "object",
+        "required": [
+          "teams"
+        ],
+        "properties": {
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaOneRowView"
+            },
+            "description": "Every team of the competition, by rank and then in draw order."
+          }
+        }
       },
       "GrantView": {
         "type": "object",
@@ -7174,6 +7365,74 @@
             "description": "Pass as `after` for the next page; absent on the last one."
           }
         }
+      },
+      "GroupTableView": {
+        "type": "object",
+        "required": [
+          "teams"
+        ],
+        "properties": {
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableRowView"
+            },
+            "description": "Every team of the group, by rank and then in seed order."
+          }
+        }
+      },
+      "GroupTablesView": {
+        "type": "object",
+        "description": "The tables of a cup's groups. The first teams of each go through to the knockout.",
+        "required": [
+          "tie_breakers",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupTableView"
+            }
+          },
+          "tie_breakers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TieBreaker"
+            },
+            "description": "As in the table of a championship. The rules of the last group round with a result say so."
+          }
+        }
+      },
+      "Groups": {
+        "type": "object",
+        "description": "The group stage before the knockout. Teams enter the groups in seed order, forward then\nbackward.",
+        "required": [
+          "count",
+          "legs",
+          "qualifiers"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "legs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times each pair of a group meets.",
+            "maximum": 2,
+            "minimum": 1
+          },
+          "qualifiers": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many teams of each group go through.",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
       },
       "Introspection": {
         "type": "object",
@@ -7352,7 +7611,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The teams that take part, in draw order."
+            "description": "The teams that take part, in draw order. A cup's best seed comes first."
           }
         }
       },
@@ -7771,9 +8030,7 @@
           "home_total",
           "away_total",
           "home_goals",
-          "away_goals",
-          "home_points",
-          "away_points"
+          "away_goals"
         ],
         "properties": {
           "away_goals": {
@@ -7781,7 +8038,10 @@
             "format": "int32"
           },
           "away_points": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32"
           },
           "away_total": {
@@ -7793,9 +8053,12 @@
             "format": "int32"
           },
           "home_points": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "Table points."
+            "description": "Table points. Absent in a knockout, which has no table."
           },
           "home_total": {
             "type": "integer",
@@ -7813,13 +8076,27 @@
       "MatchView": {
         "type": "object",
         "required": [
-          "home_team_id",
-          "away_team_id"
+          "home_team_id"
         ],
         "properties": {
           "away_team_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent when the home team has a bye and goes through without a result."
+          },
+          "decided_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DecidedBy",
+                "description": "Comes with `winner_team_id`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "home_team_id": {
             "type": "string",
@@ -7835,6 +8112,23 @@
                 "type": "null"
               }
             ]
+          },
+          "slot": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the tie in its knockout stage, the same in both legs. The winners of 1 and 2\nmeet in 1 of the next stage, those of 3 and 4 in 2. Absent outside a knockout.",
+            "minimum": 1
+          },
+          "winner_team_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who won the knockout tie. In its last leg, once every leg has a result."
           }
         }
       },
@@ -8314,12 +8608,16 @@
       },
       "NewLeagueCompetition": {
         "type": "object",
-        "description": "A competition to create, with either `matchdays` or `rounds`.",
+        "description": "A competition to create. A championship takes either `matchdays` or `rounds`, the other formats\n`matchdays`.",
         "required": [
           "name",
           "format"
         ],
         "properties": {
+          "draw": {
+            "type": "boolean",
+            "description": "Draws the seeds of a cup at random. The other formats have none."
+          },
           "format": {
             "$ref": "#/components/schemas/Format"
           },
@@ -8332,7 +8630,7 @@
               "type": "integer",
               "format": "int32"
             },
-            "description": "The matchday of each round of a calendar drawn at random, in which the teams all meet each\nother as evenly as the rounds allow, home and away.",
+            "description": "The matchday of each round. For a championship the calendar is drawn at random, and the\nteams all meet each other as evenly as the rounds allow, home and away. For a cup they\nincrease, one for each round of the largest group and then one for each leg of each\nknockout stage; a wrong number is refused with the right one.",
             "minItems": 1
           },
           "name": {
@@ -8347,7 +8645,7 @@
             "items": {
               "$ref": "#/components/schemas/RoundBody"
             },
-            "description": "The league's own calendar.",
+            "description": "A championship's own calendar.",
             "minItems": 1
           },
           "team_ids": {
@@ -8358,7 +8656,7 @@
             "items": {
               "type": "string"
             },
-            "description": "2 to 50 teams of the league season, each once. All of them when absent.",
+            "description": "2 to 50 teams of the league season, each once. All of them when absent. A cup needs them, in\nseed order, unless it asks for a `draw`.",
             "maxItems": 50,
             "minItems": 2
           }
@@ -8656,6 +8954,37 @@
           "starter": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "PlacingView": {
+        "type": "object",
+        "description": "Where a matchday placed a team in a Formula 1.",
+        "required": [
+          "rank",
+          "team_id",
+          "points",
+          "total"
+        ],
+        "properties": {
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rank": {
+            "type": "integer",
+            "description": "Level teams share it.",
+            "minimum": 1
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In hundredths. 0 without a lineup."
           }
         }
       },
@@ -9258,12 +9587,37 @@
         },
         "additionalProperties": false
       },
+      "RoundChangeBody": {
+        "type": "object",
+        "description": "What to give a round.",
+        "required": [
+          "matchday"
+        ],
+        "properties": {
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "It must not have started. The matchdays of a cup stay in order.",
+            "minimum": 1
+          },
+          "matches": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PairingBody"
+            },
+            "description": "Required for a championship, whose teams without a match rest. The other formats take none."
+          }
+        },
+        "additionalProperties": false
+      },
       "RoundView": {
         "type": "object",
         "required": [
           "round",
           "matchday",
-          "resting_team_ids",
           "matches"
         ],
         "properties": {
@@ -9276,19 +9630,44 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MatchView"
-            }
+            },
+            "description": "Empty in a knockout stage until the one before says who plays it, and in a Formula 1."
+          },
+          "placings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PlacingView"
+            },
+            "description": "Only for a Formula 1, by rank and then in draw order. Empty until the matchday is scored."
           },
           "resting_team_ids": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "string"
             },
-            "description": "The teams of the competition without a match, in draw order."
+            "description": "The teams of the competition without a match, in draw order. Only for a championship and\nthe groups of a cup."
           },
           "round": {
             "type": "integer",
             "format": "int32",
             "minimum": 1
+          },
+          "stage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StageView",
+                "description": "Only for a cup."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9706,6 +10085,51 @@
             "description": "Where the browser goes next."
           }
         }
+      },
+      "StageView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "group"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "teams",
+              "leg",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "knockout"
+                ]
+              },
+              "leg": {
+                "type": "integer",
+                "maximum": 2,
+                "minimum": 1
+              },
+              "teams": {
+                "type": "integer",
+                "description": "The places of the stage, those left empty by byes included: 2 is the final.",
+                "minimum": 2
+              }
+            }
+          }
+        ],
+        "description": "The part of a cup a round belongs to."
       },
       "StandingView": {
         "type": "object",

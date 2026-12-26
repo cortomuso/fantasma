@@ -6,12 +6,31 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::cup::Groups;
+
 /// How a competition is played.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Format {
     /// Every team meets the others in turn, and points make the table.
     Championship {},
+    /// A knockout, after a group stage when there are `groups`. The winners meet again until one
+    /// is left. A tie goes to the team with more goals, then with the higher total, then to the
+    /// better seed.
+    Cup {
+        /// The matches of each knockout tie. The better seed is at home in the last.
+        #[schema(minimum = 1, maximum = 2)]
+        legs: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        groups: Option<Groups>,
+    },
+    /// Each matchday places the teams by their totals and gives points for it.
+    FormulaOne {
+        /// What each place gives, the first place first. They never increase, and a place beyond
+        /// them gives none.
+        #[schema(min_items = 1, max_items = 50, maximum = 1000)]
+        points: Vec<u16>,
+    },
 }
 
 /// `T` identifies a team.

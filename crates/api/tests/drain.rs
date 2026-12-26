@@ -279,6 +279,7 @@ async fn drain(pool: &PgPool, leagues: i32, competitions: i32, scored: i16, work
     );
     check(pool, leagues, matchday).await;
     check_matches(pool, leagues * competitions, matchday).await;
+    check_cups(pool, leagues * competitions).await;
     assert!(rate > TARGET, "{rate:.0} a second");
 }
 
@@ -319,8 +320,8 @@ async fn check(pool: &PgPool, leagues: i32, matchday: i16) {
     assert_eq!(standings, (10 * leagues, 0));
 }
 
-/// Every championship has the matchday's five results, with a goal at 66 points and one for each
-/// six more.
+/// Every championship has five results on the matchday and every cup four, with a goal at 66 points
+/// and one for each six more.
 async fn check_matches(pool: &PgPool, competitions: i32, matchday: i16) {
     sqlx::raw_sql("ANALYZE team_scores, league_competition_results")
         .execute(pool)
@@ -337,18 +338,56 @@ async fn check_matches(pool: &PgPool, competitions: i32, matchday: i16) {
                                         WHEN 1 THEN 3 WHEN 0 THEN 1 ELSE 0 END)
          FROM league_competition_results
               JOIN league_competition_matches USING (competition_id, round, slot)
+              JOIN league_competition_rounds rounds USING (competition_id, round)
               JOIN team_scores host
-                  ON host.team_id = home_team_id AND host.matchday = round
+                  ON host.team_id = home_team_id AND host.matchday = rounds.matchday
                  AND host.version = run_version
               JOIN team_scores guest
-                  ON guest.team_id = away_team_id AND guest.matchday = round
+                  ON guest.team_id = away_team_id AND guest.matchday = rounds.matchday
                  AND guest.version = run_version
-         WHERE round = $1",
+         WHERE rounds.matchday = $1",
     )
     .bind(matchday)
     .fetch_one(pool)
     .await
     .expect("results");
-    let expected = 5 * i64::from(competitions);
+    let expected = (5 + 4) * i64::from(competitions);
     assert_eq!(results, (expected, expected));
+}
+
+/// Every cup has the four ties after its groups, between eight teams of which none has fewer points
+/// than a team of its group that is out.
+async fn check_cups(pool: &PgPool, cups: i32) {
+    let through: (i64, i64) = sqlx::query_as(
+        "WITH points AS (
+             SELECT competition_id, team_id, sum(points) AS points
+             FROM league_competition_results
+                  JOIN league_competition_matches USING (competition_id, round, slot)
+                  JOIN league_competitions ON league_competitions.id = competition_id,
+                  LATERAL (VALUES (home_team_id, home_points), (away_team_id, away_points))
+                      AS side (team_id, points)
+             WHERE format ->> 'kind' = 'cup'
+             GROUP BY competition_id, team_id
+         ), ranked AS (
+             SELECT competition_id, team_id, points, position IN (1, 4, 5, 8, 9) AS first_group,
+                    EXISTS (SELECT FROM league_competition_matches AS ties
+                            WHERE ties.competition_id = points.competition_id AND round = 6
+                              AND team_id IN (home_team_id, away_team_id)) AS goes_through
+             FROM points JOIN league_competition_teams USING (competition_id, team_id)
+         ), groups AS (
+             SELECT competition_id,
+                    count(*) FILTER (WHERE goes_through) = 4
+                    AND min(points) FILTER (WHERE goes_through)
+                        >= max(points) FILTER (WHERE NOT goes_through) AS right_ones
+             FROM ranked GROUP BY competition_id, first_group
+         )
+         SELECT (SELECT count(*) FROM groups WHERE right_ones),
+                (SELECT count(*) FROM league_competition_matches
+                 WHERE round = 6 AND competition_id IN (SELECT competition_id FROM groups))",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("cups");
+    let cups = i64::from(cups);
+    assert_eq!(through, (2 * cups, 4 * cups));
 }

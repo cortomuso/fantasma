@@ -26,14 +26,15 @@ pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHas
 pub use changes::{Change, LeagueChanges, NumberedChange, StoredChange};
 pub use clients::{Client, ClientMetadata};
 pub use competitions::{
-    ChangedRound, CompetitionMatch, CompetitionResults, CompetitionRound, CompetitionRounds,
-    CreatedCompetition, Draw, LeagueCompetition, MAX_COMPETITIONS, NewCompetition, NewRound,
-    Pairing, ScoredMatch, ScoredSide, Unavailable,
+    ChangedRound, Changing, CompetitionMatch, CompetitionResults, CompetitionRound,
+    CompetitionRounds, CreatedCompetition, Draw, LeagueCompetition, MAX_COMPETITIONS,
+    NewCompetition, NewRound, Pairing, RoundChange, RoundRun, ScoredMatch, ScoredSide, Totals,
+    Unavailable,
 };
 pub use export::{
-    AccountData, DELETED_MEMBER, DELETED_PUBLISHER, FantavotiSetRecord, LineupRecord,
-    MatchResultRecord, MembershipRecord, RefreshRecord, ScoringRunRecord, SessionRecord,
-    TeamRecord, TeamScoreRecord,
+    AccountData, DELETED_MEMBER, DELETED_PUBLISHER, FantavotiSetRecord, FormulaOnePlacingRecord,
+    LineupRecord, MatchResultRecord, MembershipRecord, RefreshRecord, ScoringRunRecord,
+    SessionRecord, TeamRecord, TeamScoreRecord,
 };
 pub use fantavoti::{
     CreatedPublisher, Fantavoti, FantavotiSet, MAX_PUBLISHERS, PublishedFantavoti, Publisher,
@@ -57,10 +58,10 @@ pub use registry::{
 
 pub use rules::{Published, RulesVersion};
 pub use scoring::{
-    Candidate, LeagueMatchday, LineupToScore, MAX_ATTEMPTS, MAX_GOALS, MAX_TOTAL, MatchResult,
-    MatchToScore, MatchdayState, Outdated, Processed, QueuedMatchday, Requested, Results, Run,
-    Scored, ScoredLineup, ScoredMatchday, ScoringInputs, Standing, TeamResult, TeamScore,
-    TeamToScore,
+    Advanced, Candidate, CupToAdvance, LeagueMatchday, LineupToScore, MAX_ATTEMPTS, MAX_GOALS,
+    MAX_TOTAL, MatchResult, MatchToScore, MatchdayState, Outdated, Processed, QueuedMatchday,
+    Requested, Results, RoundToWrite, Run, Scored, ScoredLineup, ScoredMatchday, ScoringInputs,
+    Standing, TeamResult, TeamScore, TeamToScore,
 };
 pub use teams::{Bought, CreatedTeam, Moved, Purchase, Released, RosterEntry, Team, Traded};
 

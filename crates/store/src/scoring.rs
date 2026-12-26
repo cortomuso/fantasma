@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, HashMap};
 
-use sqlx::{PgConnection, PgExecutor, PgPool};
+use sqlx::{Connection, PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::changes::{Change, record};
+use crate::competitions::{CompetitionRound, LeagueCompetition, Pairing, replace_matches, rounds};
 use crate::fantavoti::fantavoti_set;
 use crate::leagues::{has_season, lock_all, permitted};
 use crate::{Db, Error, Position, Refusal, Role};
@@ -113,6 +114,27 @@ pub struct Results {
 
 /// The results, or why the rules cannot score them.
 pub type Scored = Result<Results, String>;
+
+/// A cup that may have a stage to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CupToAdvance {
+    pub competition: LeagueCompetition,
+    /// Every round, by number.
+    pub rounds: Vec<CompetitionRound>,
+    /// The rules documents its runs used, by version.
+    pub rules: HashMap<i32, String>,
+}
+
+/// The matches a round is to have instead of its own, by slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundToWrite {
+    pub round: i16,
+    /// With a result for each match when the matchday has a run. A bye has none.
+    pub matches: Vec<(Pairing, Option<MatchResult>)>,
+}
+
+/// The rounds to write, or why the rules cannot score one.
+pub type Advanced = Result<Vec<RoundToWrite>, String>;
 
 /// What came of a league matchday taken from the queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,14 +364,17 @@ impl Db {
 
     /// Scores a league matchday taken from the queue, unless it has a run or nothing to be scored
     /// with. The run, the standings and the end of the queue entry commit together, so taking the
-    /// same entry twice leaves one run. An error leaves the entry to be taken again.
-    pub async fn score_queued_matchday<F>(
+    /// same entry twice leaves one run. An error leaves the entry to be taken again. `advance` says
+    /// which rounds of a cup to write once the run is stored.
+    pub async fn score_queued_matchday<F, G>(
         &self,
         queued: &QueuedMatchday,
         score: impl FnOnce(ScoringInputs) -> F,
+        advance: impl Fn(CupToAdvance) -> G,
     ) -> Result<Processed, Error>
     where
         F: Future<Output = Result<Scored, Error>>,
+        G: Future<Output = Result<Advanced, Error>>,
     {
         let QueuedMatchday {
             league_id,
@@ -394,7 +419,7 @@ impl Db {
                     set_id,
                     requested_by: None,
                 };
-                match add_run(&mut tx, &new, &current, score).await? {
+                match add_run(&mut tx, &new, &current, score, advance).await? {
                     Ok(run) => Processed::Scored(run),
                     Err(reason) => {
                         fail(
@@ -415,8 +440,10 @@ impl Db {
     }
 
     /// Scores a league matchday now, with `set_id` as its fantavoti. Owner and admins. Asking
-    /// again with nothing changed since the newest run answers that run.
-    pub async fn request_run<F>(
+    /// again with nothing changed since the newest run answers that run, after giving the cups of
+    /// the matchday the rounds they lack.
+    #[expect(clippy::too_many_arguments, reason = "the path of the matchday")]
+    pub async fn request_run<F, G>(
         &self,
         account_id: Uuid,
         league_id: Uuid,
@@ -424,9 +451,11 @@ impl Db {
         matchday: i16,
         set_id: Uuid,
         score: impl FnOnce(ScoringInputs) -> F,
+        advance: impl Fn(CupToAdvance) -> G,
     ) -> Result<Result<Requested, Refusal>, Error>
     where
         F: Future<Output = Result<Scored, Error>>,
+        G: Future<Output = Result<Advanced, Error>>,
     {
         let mut tx = self.write().begin().await?;
         let caller = lock_all(&mut tx, &[league_id])
@@ -454,6 +483,19 @@ impl Db {
             && current.outdated(&run).is_empty()
             && current.starts_at == Some(run.deadline)
         {
+            let cups = cups_to_advance(&mut tx, league_season_id, matchday, true).await?;
+            let advanced = match advance_cups(&mut tx, league_season_id, cups, advance).await? {
+                Ok(advanced) => advanced,
+                Err(reason) => return Ok(Ok(Requested::Failed(reason))),
+            };
+            for competition_id in advanced {
+                let change = Change::CompetitionChanged {
+                    league_season_id,
+                    competition_id,
+                };
+                record(&mut tx, league_id, &change).await?;
+            }
+            tx.commit().await?;
             return Ok(Ok(Requested::Scored(run)));
         }
         let new = NewRun {
@@ -463,7 +505,7 @@ impl Db {
             set_id,
             requested_by: Some(caller.id),
         };
-        let requested = match add_run(&mut tx, &new, &current, score).await? {
+        let requested = match add_run(&mut tx, &new, &current, score, advance).await? {
             Ok(run) => Requested::Scored(run),
             Err(reason) => {
                 if current.run.is_none() {
@@ -809,17 +851,19 @@ struct NewRun {
     requested_by: Option<Uuid>,
 }
 
-/// Scores the matchday, writes the run after `current`'s and the standings it leads to, and takes
-/// the matchday off the queue. The error is why the rules cannot score it; then nothing is
-/// written.
-async fn add_run<F>(
+/// Scores the matchday, writes the run after `current`'s, the standings it leads to and the cup
+/// stages that follow, and takes the matchday off the queue. The error is why the rules cannot
+/// score it; then nothing is written.
+async fn add_run<F, G>(
     conn: &mut PgConnection,
     new: &NewRun,
     current: &Current,
     score: impl FnOnce(ScoringInputs) -> F,
+    advance: impl Fn(CupToAdvance) -> G,
 ) -> Result<Result<Run, String>, Error>
 where
     F: Future<Output = Result<Scored, Error>>,
+    G: Future<Output = Result<Advanced, Error>>,
 {
     let &NewRun {
         league_id,
@@ -848,6 +892,8 @@ where
     if let Some(reason) = beyond_limits(&lineups, &matches, &results) {
         return Ok(Err(reason));
     }
+    // Dropped when a cup cannot go on, while the caller still writes why.
+    let mut tx = conn.begin().await?;
     let run = sqlx::query_as!(
         Run,
         "INSERT INTO scoring_runs (league_season_id, matchday, version, set_id, rules_version,
@@ -862,10 +908,10 @@ where
         deadline,
         new.requested_by,
     )
-    .fetch_one(&mut *conn)
+    .fetch_one(&mut *tx)
     .await?;
-    add_team_scores(&mut *conn, new, run.version, &lineups, &results.teams).await?;
-    add_match_results(&mut *conn, run.version, &matches, &results.matches).await?;
+    add_team_scores(&mut tx, new, run.version, &lineups, &results.teams).await?;
+    add_match_results(&mut tx, run.version, &matches, &results.matches).await?;
     sqlx::query!(
         "INSERT INTO standings (league_season_id, team_id, total, matchdays)
          SELECT $1, scores.team_id, sum(scores.total), count(*)
@@ -880,15 +926,21 @@ where
              DO UPDATE SET total = excluded.total, matchdays = excluded.matchdays",
         league_season_id,
     )
-    .execute(&mut *conn)
+    .execute(&mut *tx)
     .await?;
-    dequeue(&mut *conn, league_season_id, matchday).await?;
+    dequeue(&mut tx, league_season_id, matchday).await?;
+    let is_correction = current.run.is_some();
+    let cups = cups_to_advance(&mut tx, league_season_id, matchday, is_correction).await?;
+    if let Err(reason) = advance_cups(&mut tx, league_season_id, cups, advance).await? {
+        return Ok(Err(reason));
+    }
     let change = Change::MatchdayScored {
         league_season_id,
         matchday,
         version: run.version,
     };
-    record(conn, league_id, &change).await?;
+    record(&mut tx, league_id, &change).await?;
+    tx.commit().await?;
     Ok(Ok(run))
 }
 
@@ -914,19 +966,142 @@ fn beyond_limits(
             "team {team_id}: the total {total} is beyond {MAX_TOTAL} hundredths"
         ));
     }
-    let mut goals = matches
-        .iter()
-        .zip(&results.matches)
-        .flat_map(|(game, result)| {
-            [
-                (game.home_team_id, result.home_goals),
-                (game.away_team_id, result.away_goals),
-            ]
-        });
+    beyond_goals(matches, &results.matches)
+}
+
+fn beyond_goals(matches: &[MatchToScore], results: &[MatchResult]) -> Option<String> {
+    let mut goals = matches.iter().zip(results).flat_map(|(game, result)| {
+        [
+            (game.home_team_id, result.home_goals),
+            (game.away_team_id, result.away_goals),
+        ]
+    });
     let (team_id, goals) = goals.find(|(_, goals)| !(0..=MAX_GOALS).contains(goals))?;
     Some(format!(
         "team {team_id}: {goals} goals in a match are beyond {MAX_GOALS}"
     ))
+}
+
+/// The cups with a round on the matchday, which was just scored, that may have a stage to write:
+/// those with an empty round and no match left to play, or with `all` each of them.
+async fn cups_to_advance(
+    conn: &mut PgConnection,
+    league_season_id: Uuid,
+    matchday: i16,
+    all: bool,
+) -> Result<Vec<LeagueCompetition>, Error> {
+    Ok(sqlx::query_as!(
+        LeagueCompetition,
+        r#"SELECT id, name, format::text AS "format!", created_at,
+                  ARRAY(SELECT team_id FROM league_competition_teams
+                        WHERE competition_id = cup.id
+                        ORDER BY position) AS "team_ids!"
+           FROM league_competitions AS cup
+           WHERE league_season_id = $1 AND format->>'kind' = 'cup'
+             AND EXISTS (SELECT FROM league_competition_rounds
+                         WHERE competition_id = cup.id AND matchday = $2)
+             AND ($3 OR (
+                 EXISTS (SELECT FROM league_competition_rounds AS rounds
+                         WHERE rounds.competition_id = cup.id
+                           AND NOT EXISTS (SELECT FROM league_competition_matches AS matches
+                                           WHERE matches.competition_id = cup.id
+                                             AND matches.round = rounds.round))
+                 AND NOT EXISTS (SELECT FROM league_competition_matches AS matches
+                                 WHERE matches.competition_id = cup.id
+                                   AND matches.away_team_id IS NOT NULL
+                                   AND NOT EXISTS (
+                                       SELECT FROM league_competition_results AS results
+                                       WHERE results.competition_id = cup.id
+                                         AND results.round = matches.round
+                                         AND results.slot = matches.slot))))
+           ORDER BY id"#,
+        league_season_id,
+        matchday,
+        all,
+    )
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Writes the rounds that `advance` names for each of `cups`, and returns the cups that changed.
+/// The error is why the rules cannot score one of those rounds; the caller then keeps nothing.
+async fn advance_cups<G>(
+    conn: &mut PgConnection,
+    league_season_id: Uuid,
+    cups: Vec<LeagueCompetition>,
+    advance: impl Fn(CupToAdvance) -> G,
+) -> Result<Result<Vec<Uuid>, String>, Error>
+where
+    G: Future<Output = Result<Advanced, Error>>,
+{
+    let mut advanced = Vec::new();
+    for competition in cups {
+        let LeagueCompetition { id, ref name, .. } = competition;
+        let failed = |reason: String| Ok(Err(format!("cup {name}: {reason}")));
+        let rounds = rounds(&mut *conn, league_season_id, id, None, i64::MAX).await?;
+        let versions: HashMap<i16, i32> = rounds
+            .iter()
+            .filter_map(|round| Some((round.round, round.run.as_ref()?.version)))
+            .collect();
+        let rules = sqlx::query!(
+            r#"SELECT version, document::text AS "document!" FROM league_rules
+               WHERE league_season_id = $1 AND version = ANY($2)"#,
+            league_season_id,
+            &rounds
+                .iter()
+                .filter_map(|round| Some(round.run.as_ref()?.rules_version))
+                .collect::<Vec<_>>(),
+        )
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|rules| (rules.version, rules.document))
+        .collect();
+        let cup = CupToAdvance {
+            competition: competition.clone(),
+            rounds,
+            rules,
+        };
+        let written = match advance(cup).await? {
+            Ok(written) => written,
+            Err(reason) => return failed(reason),
+        };
+        if written.is_empty() {
+            continue;
+        }
+        let pairings: Vec<_> = written
+            .iter()
+            .map(|round| {
+                let matches = round.matches.iter().map(|(pairing, _)| *pairing);
+                (round.round, matches.collect())
+            })
+            .collect();
+        replace_matches(&mut *conn, id, &pairings).await?;
+        for RoundToWrite { round, matches } in written {
+            let Some(version) = versions.get(&round) else {
+                continue;
+            };
+            let (matches, results): (Vec<_>, Vec<_>) = (1..)
+                .zip(matches)
+                .filter_map(|(slot, (pairing, result))| {
+                    let game = MatchToScore {
+                        competition_id: id,
+                        round,
+                        slot,
+                        home_team_id: pairing.home_team_id,
+                        away_team_id: pairing.away_team_id?,
+                    };
+                    Some((game, result?))
+                })
+                .unzip();
+            if let Some(reason) = beyond_goals(&matches, &results) {
+                return failed(reason);
+            }
+            add_match_results(&mut *conn, *version, &matches, &results).await?;
+        }
+        advanced.push(id);
+    }
+    Ok(Ok(advanced))
 }
 
 async fn add_match_results(

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use common::{access_token, assert_problem, json};
+use common::{access_token, json};
 use fantasma_domain::round_robin;
 use league::{MISSING, Setup, Team, classic, setup};
 use serde_json::{Value, json};
@@ -34,19 +34,6 @@ fn paired(name: &str, rounds: &[Value]) -> Value {
 }
 
 impl Setup {
-    fn competitions(&self) -> String {
-        format!("{}/competitions", self.season)
-    }
-
-    /// Creates the competition and returns its path.
-    async fn compete(&self, competition: Value) -> String {
-        let uri = self.competitions();
-        let created = self
-            .done(Method::POST, &uri, &self.owner, competition)
-            .await;
-        format!("{uri}/{}", created["id"].as_str().expect("id"))
-    }
-
     /// Mario at home to Luigi on matchday 2, and Luigi to Mario on matchday 3.
     async fn championship(&self) -> String {
         self.compete(paired(
@@ -59,35 +46,9 @@ impl Setup {
         .await
     }
 
-    /// Why the call was refused, which has to be with `status`.
-    async fn denied(
-        &self,
-        method: Method,
-        uri: &str,
-        token: &str,
-        body: Option<Value>,
-        status: StatusCode,
-    ) -> String {
-        let response = self.call(method, uri, token, body).await;
-        let detail = assert_problem(response, status).await["detail"].clone();
-        detail.as_str().unwrap_or_default().to_owned()
-    }
-
-    async fn rounds(&self, competition: &str) -> Vec<Value> {
-        let page = self
-            .get(&self.manager, &format!("{competition}/rounds"))
-            .await;
-        page["rounds"].as_array().expect("rounds").clone()
-    }
-
     /// The result of the first match of the round.
     async fn result(&self, competition: &str, round: usize) -> Value {
         self.rounds(competition).await[round - 1]["matches"][0]["result"].clone()
-    }
-
-    async fn table(&self, competition: &str) -> Value {
-        self.get(&self.manager, &format!("{competition}/table"))
-            .await
     }
 
     /// Scores `matchday` with lineups of both teams: every player has 6 points, except one of
@@ -105,16 +66,6 @@ impl Setup {
             .await;
         self.settle().await;
         set_id
-    }
-
-    async fn publish_rules(&self, from: i16, rules: Value) {
-        self.done(
-            Method::POST,
-            &format!("{}/rules", self.season),
-            &self.owner,
-            json!({"effective_from_matchday": from, "rules": rules}),
-        )
-        .await;
     }
 
     async fn stored_results(&self) -> i64 {

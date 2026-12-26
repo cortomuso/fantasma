@@ -3,12 +3,13 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use fantasma_store::{
-    AddedSeason, ChangedRound, CreatedCompetition, CreatedPublisher, CreatedTeam, Db, Draw, Error,
-    Fantavoti, FantavotiSet, Followed, Joined, LeagueMatchday, LeagueSeason, MAX_ATTEMPTS,
-    MAX_TOTAL, MatchResult, MatchdayState, MyLeague, NewCompetition, NewRound, Outdated, Pairing,
-    Position, Processed, Published, PublishedFantavoti, Publisher, Purchase, QueuedMatchday,
-    Refusal, Requested, Results, Role, Run, Scored, ScoringInputs, ScoringRunRecord, Selection,
-    Standing, Submitted, Team, TeamResult, TeamScoreRecord, Traded, Unavailable,
+    AddedSeason, Advanced, ChangedRound, CreatedCompetition, CreatedPublisher, CreatedTeam,
+    CupToAdvance, Db, Draw, Error, Fantavoti, FantavotiSet, Followed, Joined, LeagueMatchday,
+    LeagueSeason, MAX_ATTEMPTS, MAX_TOTAL, MatchResult, MatchdayState, MyLeague, NewCompetition,
+    NewRound, Outdated, Pairing, Position, Processed, Published, PublishedFantavoti, Publisher,
+    Purchase, QueuedMatchday, Refusal, Requested, Results, Role, RoundChange, Run, Scored,
+    ScoringInputs, ScoringRunRecord, Selection, Standing, Submitted, Team, TeamResult,
+    TeamScoreRecord, Traded, Unavailable,
 };
 use sqlx::PgPool;
 use tokio::sync::oneshot;
@@ -73,6 +74,11 @@ async fn season(pool: &PgPool) -> Uuid {
         .fetch_one(pool)
         .await
         .expect("season id")
+}
+
+/// Cups belong to the tests of the API, which knows how they go on.
+async fn no_cups(_: CupToAdvance) -> Result<Advanced, Error> {
+    Ok(Ok(Vec::new()))
 }
 
 fn rules(formula: &str) -> String {
@@ -335,7 +341,15 @@ impl Fixture {
 
     async fn request(&self, by: Uuid, matchday: i16, set_id: Uuid) -> Result<Requested, Refusal> {
         self.db
-            .request_run(by, self.league.id, self.season.id, matchday, set_id, sum)
+            .request_run(
+                by,
+                self.league.id,
+                self.season.id,
+                matchday,
+                set_id,
+                sum,
+                no_cups,
+            )
             .await
             .expect("request")
     }
@@ -404,11 +418,15 @@ impl Fixture {
     ) -> (Processed, T) {
         let (computing, computes) = oneshot::channel();
         let (go, gone) = oneshot::channel();
-        let run = self.db.score_queued_matchday(&queued, async move |inputs| {
-            computing.send(()).expect("a writer");
-            gone.await.expect("a signal");
-            sum(inputs).await
-        });
+        let run = self.db.score_queued_matchday(
+            &queued,
+            async move |inputs| {
+                computing.send(()).expect("a writer");
+                gone.await.expect("a signal");
+                sum(inputs).await
+            },
+            no_cups,
+        );
         let write = async {
             computes.await.expect("a run");
             write.await
@@ -432,7 +450,7 @@ impl Fixture {
         let gate = lock_table(&self.pool, table).await;
         let run = async {
             wait_for_lock_waiters(&self.pool, 1).await;
-            self.db.score_queued_matchday(&queued, sum).await
+            self.db.score_queued_matchday(&queued, sum, no_cups).await
         };
         let release = async {
             wait_for_lock_waiters(&self.pool, 2).await;
@@ -517,7 +535,11 @@ async fn drain(db: &Db) -> Vec<Processed> {
     while db.queue_final_set().await.expect("queue") {}
     let mut processed = Vec::new();
     while let Some(queued) = db.take_queued_matchday().await.expect("take") {
-        processed.push(db.score_queued_matchday(&queued, sum).await.expect("score"));
+        processed.push(
+            db.score_queued_matchday(&queued, sum, no_cups)
+                .await
+                .expect("score"),
+        );
     }
     processed
 }
@@ -632,7 +654,7 @@ async fn two_workers_on_one_entry_leave_one_run(pool: PgPool) {
     let again = f.take().await;
     assert_eq!((queued.attempts, again.attempts), (1, 2));
     let (first, second) = f
-        .write_during_a_run(queued, f.db.score_queued_matchday(&again, sum))
+        .write_during_a_run(queued, f.db.score_queued_matchday(&again, sum, no_cups))
         .await;
     run(&first);
     assert_eq!(second.expect("score"), Processed::Nothing);
@@ -650,8 +672,11 @@ async fn a_worker_that_dies_before_it_commits_leaves_the_entry_to_another(pool: 
     // It has computed the scores and written the run, and is about to write the standings.
     let gate = lock_table(&f.pool, "standings").await;
     let db = f.db.clone();
-    let worker =
-        tokio::spawn(async move { db.score_queued_matchday(&queued, sum).await.map(drop) });
+    let worker = tokio::spawn(async move {
+        db.score_queued_matchday(&queued, sum, no_cups)
+            .await
+            .map(drop)
+    });
     wait_for_lock_waiters(&f.pool, 1).await;
     worker.abort();
     assert!(worker.await.expect_err("it dies").is_cancelled());
@@ -682,13 +707,17 @@ async fn a_league_that_cannot_be_scored_says_why_and_holds_nobody_up(pool: PgPoo
     let mut processed = BTreeMap::new();
     while let Some(queued) = f.db.take_queued_matchday().await.expect("take") {
         let outcome =
-            f.db.score_queued_matchday(&queued, async |inputs| {
-                if queued.league_season_id == f.season.id {
-                    Ok(Err("division by zero".into()))
-                } else {
-                    sum(inputs).await
-                }
-            })
+            f.db.score_queued_matchday(
+                &queued,
+                async |inputs| {
+                    if queued.league_season_id == f.season.id {
+                        Ok(Err("division by zero".into()))
+                    } else {
+                        sum(inputs).await
+                    }
+                },
+                no_cups,
+            )
             .await
             .expect("score");
         processed.insert(queued.league_season_id, outcome);
@@ -743,7 +772,7 @@ async fn a_total_out_of_bounds_is_a_failure(pool: PgPool) {
         let queued = f.take().await;
         let first = f.marios.id.min(f.luigis.id);
         assert_eq!(
-            f.db.score_queued_matchday(&queued, async |inputs| all(inputs, total).await)
+            f.db.score_queued_matchday(&queued, async |inputs| all(inputs, total).await, no_cups)
                 .await
                 .expect("score"),
             Processed::Failed(format!(
@@ -757,7 +786,7 @@ async fn a_total_out_of_bounds_is_a_failure(pool: PgPool) {
         let queued = f.take().await;
         run(&f
             .db
-            .score_queued_matchday(&queued, async |inputs| all(inputs, total).await)
+            .score_queued_matchday(&queued, async |inputs| all(inputs, total).await, no_cups)
             .await
             .expect("score"));
         assert_eq!(f.scored(matchday).await.2, f.totals(total, total));
@@ -789,7 +818,7 @@ async fn an_error_is_tried_again_ever_later_and_not_forever(pool: PgPool) {
             .expect("wait"),
         );
         assert!(matches!(
-            f.db.score_queued_matchday(&queued, sum).await,
+            f.db.score_queued_matchday(&queued, sum, no_cups).await,
             Err(Error::Database(_))
         ));
         assert_eq!(f.matchday(1).await.state, MatchdayState::Queued);
@@ -932,7 +961,7 @@ async fn a_run_is_asked_for_by_who_runs_the_league_and_names_the_newest_set(pool
     assert_eq!(ask(f.luigi, 1, first.id).await, Err(Refusal::NotAllowed));
     assert_eq!(ask(f.bowser, 1, first.id).await, Err(Refusal::NotMember));
     let elsewhere =
-        f.db.request_run(f.mario, f.league.id, MISSING, 1, first.id, sum)
+        f.db.request_run(f.mario, f.league.id, MISSING, 1, first.id, sum, no_cups)
             .await
             .expect("request");
     assert_eq!(elsewhere, Err(Refusal::NotFound));
@@ -970,9 +999,15 @@ async fn a_request_that_fails_keeps_the_run_there_was(pool: PgPool) {
     let first = f.publish_final(1, 600).await;
     while f.db.queue_final_set().await.expect("queue") {}
     let fail = async |set_id| {
-        f.db.request_run(f.mario, f.league.id, f.season.id, 1, set_id, async |_| {
-            Ok(Err("division by zero".into()))
-        })
+        f.db.request_run(
+            f.mario,
+            f.league.id,
+            f.season.id,
+            1,
+            set_id,
+            async |_| Ok(Err("division by zero".into())),
+            no_cups,
+        )
         .await
         .expect("request")
     };
@@ -1001,10 +1036,14 @@ async fn a_run_takes_rosters_and_lineups_as_they_were_at_the_deadline(pool: PgPo
         let queued = f.take().await;
         assert_eq!(queued.matchday, matchday);
         let (send, receive) = oneshot::channel();
-        f.db.score_queued_matchday(&queued, async move |inputs: ScoringInputs| {
-            send.send(inputs.clone()).expect("a test");
-            sum(inputs).await
-        })
+        f.db.score_queued_matchday(
+            &queued,
+            async move |inputs: ScoringInputs| {
+                send.send(inputs.clone()).expect("a test");
+                sum(inputs).await
+            },
+            no_cups,
+        )
         .await
         .expect("score");
         receive.await.expect("inputs")
@@ -1085,16 +1124,20 @@ async fn a_role_is_the_one_the_player_had_with_the_team(pool: PgPool) {
     f.starts_in(1, 0).await;
     f.publish_final(1, 600).await;
     let queued = f.take().await;
-    f.db.score_queued_matchday(&queued, async |inputs| {
-        let marios = inputs
-            .teams
-            .iter()
-            .find(|team| team.team_id == f.marios.id)
-            .and_then(|team| team.lineup.as_ref())
-            .expect("lineup");
-        assert_eq!(marios.starters[0].role, Position::Forward);
-        sum(inputs).await
-    })
+    f.db.score_queued_matchday(
+        &queued,
+        async |inputs| {
+            let marios = inputs
+                .teams
+                .iter()
+                .find(|team| team.team_id == f.marios.id)
+                .and_then(|team| team.lineup.as_ref())
+                .expect("lineup");
+            assert_eq!(marios.starters[0].role, Position::Forward);
+            sum(inputs).await
+        },
+        no_cups,
+    )
     .await
     .expect("score");
 }
@@ -1418,11 +1461,15 @@ async fn a_newer_set_during_a_run_that_fails_is_scored(pool: PgPool) {
     let queued = f.take().await;
     let (computing, computes) = oneshot::channel();
     let (go, gone) = oneshot::channel::<()>();
-    let failing = f.db.score_queued_matchday(&queued, async move |_| {
-        computing.send(()).expect("a publisher");
-        gone.await.expect("a signal");
-        Ok(Err("division by zero".into()))
-    });
+    let failing = f.db.score_queued_matchday(
+        &queued,
+        async move |_| {
+            computing.send(()).expect("a publisher");
+            gone.await.expect("a signal");
+            Ok(Err("division by zero".into()))
+        },
+        no_cups,
+    );
     let publish = async {
         computes.await.expect("a run");
         let set = f.publish_final(1, 650).await;
@@ -1473,7 +1520,7 @@ async fn a_trade_and_a_member_leaving_change_no_run(pool: PgPool) {
                     .1
             }
             _ => {
-                f.db.score_queued_matchday(&queued, sum)
+                f.db.score_queued_matchday(&queued, sum, no_cups)
                     .await
                     .expect("score")
             }
@@ -1744,7 +1791,7 @@ fn at_marios(f: &Fixture, matchday: i16) -> NewRound {
         matchday,
         matches: vec![Pairing {
             home_team_id: f.marios.id,
-            away_team_id: f.luigis.id,
+            away_team_id: Some(f.luigis.id),
         }],
     }
 }
@@ -1757,7 +1804,10 @@ async fn move_round(f: &Fixture, competition_id: Uuid, matchday: i16) -> Changed
         f.season.id,
         competition_id,
         1,
-        at_marios(f, matchday),
+        RoundChange {
+            matchday,
+            matches: Some(at_marios(f, matchday).matches),
+        },
         |_, _| Ok(()),
     )
     .await
@@ -1822,13 +1872,17 @@ async fn a_home_total_out_of_bounds_is_a_failure(pool: PgPool) {
     let queued = f.take().await;
     let first = f.marios.id.min(f.luigis.id);
     let scored =
-        f.db.score_queued_matchday(&queued, async |inputs| {
-            let mut scored = sum(inputs).await?;
-            if let Ok(results) = &mut scored {
-                results.teams[0].home_total = Some(MAX_TOTAL + 1);
-            }
-            Ok(scored)
-        })
+        f.db.score_queued_matchday(
+            &queued,
+            async |inputs| {
+                let mut scored = sum(inputs).await?;
+                if let Ok(results) = &mut scored {
+                    results.teams[0].home_total = Some(MAX_TOTAL + 1);
+                }
+                Ok(scored)
+            },
+            no_cups,
+        )
         .await
         .expect("score");
     assert_eq!(

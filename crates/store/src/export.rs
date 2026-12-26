@@ -35,6 +35,9 @@ pub struct AccountData {
     pub team_scores: Vec<TeamScoreRecord>,
     /// What every run gave those teams in their matches, by competition, round and run.
     pub match_results: Vec<MatchResultRecord>,
+    /// What every run of a matchday gave the account's teams in a Formula 1, by competition, round
+    /// and run.
+    pub formula_one_placings: Vec<FormulaOnePlacingRecord>,
     /// Oldest first.
     pub publishers: Vec<Publisher>,
     /// Every set of fantavoti those publishers sent, oldest first.
@@ -108,6 +111,21 @@ pub struct MatchResultRecord {
     pub goals_against: i32,
     /// Table points.
     pub points: i16,
+}
+
+/// Where a run placed a team in a Formula 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaOnePlacingRecord {
+    pub team_id: Uuid,
+    pub competition_id: Uuid,
+    pub competition_name: String,
+    pub round: i16,
+    pub matchday: i16,
+    pub run_version: i32,
+    pub rank: i64,
+    pub points: i32,
+    /// In hundredths.
+    pub total: i64,
 }
 
 /// A [`FantavotiSet`](crate::FantavotiSet) without the fantavoti, which run to hundreds a set.
@@ -207,21 +225,12 @@ impl Db {
         )
         .fetch_all(&mut *tx)
         .await?;
-        let teams = sqlx::query_as!(
-            TeamRecord,
-            "SELECT teams.id AS team_id, league_members.league_id, teams.league_season_id,
-                    teams.name, teams.created_at
-             FROM teams JOIN league_members ON league_members.id = teams.member_id
-             WHERE league_members.account_id = $1
-             ORDER BY teams.created_at, teams.id",
-            account_id,
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+        let teams = teams(&mut tx, account_id).await?;
         let lineups = submitted_lineups(&mut tx, account_id).await?;
         let scoring_runs = requested_runs(&mut tx, account_id).await?;
         let team_scores = team_scores(&mut tx, account_id).await?;
         let match_results = match_results(&mut tx, account_id).await?;
+        let formula_one_placings = formula_one_placings(&mut tx, account_id).await?;
         let publishers = publishers(&mut tx, account_id).await?;
         let fantavoti_sets = published_sets(&mut tx, account_id).await?;
         tx.commit().await?;
@@ -237,6 +246,7 @@ impl Db {
             scoring_runs,
             team_scores,
             match_results,
+            formula_one_placings,
             publishers,
             fantavoti_sets,
         }))
@@ -345,6 +355,20 @@ impl Db {
     }
 }
 
+async fn teams(conn: &mut PgConnection, account_id: Uuid) -> Result<Vec<TeamRecord>, Error> {
+    Ok(sqlx::query_as!(
+        TeamRecord,
+        "SELECT teams.id AS team_id, league_members.league_id, teams.league_season_id,
+                teams.name, teams.created_at
+         FROM teams JOIN league_members ON league_members.id = teams.member_id
+         WHERE league_members.account_id = $1
+         ORDER BY teams.created_at, teams.id",
+        account_id,
+    )
+    .fetch_all(conn)
+    .await?)
+}
+
 /// The lineup versions the account submitted, for any team, oldest first.
 async fn submitted_lineups(
     conn: &mut PgConnection,
@@ -436,6 +460,46 @@ async fn team_scores(
         home_total: row.home_total,
         scored_at: row.scored_at,
     })
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Where every run placed the account's teams in a Formula 1, by competition, round and run.
+async fn formula_one_placings(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<FormulaOnePlacingRecord>, Error> {
+    Ok(sqlx::query_as!(
+        FormulaOnePlacingRecord,
+        r#"WITH own AS (
+               SELECT teams.id FROM league_members JOIN teams ON teams.member_id = league_members.id
+               WHERE league_members.account_id = $1
+           ), placed AS (
+               SELECT entered.team_id, competitions.id, competitions.name, competitions.created_at,
+                      competitions.format, rounds.round, rounds.matchday, scores.version,
+                      scores.total,
+                      rank() OVER (PARTITION BY competitions.id, rounds.round, scores.version
+                                   ORDER BY scores.total DESC) AS place
+               FROM league_competitions AS competitions
+                    JOIN league_competition_rounds AS rounds
+                         ON rounds.competition_id = competitions.id
+                    JOIN league_competition_teams AS entered
+                         ON entered.competition_id = competitions.id
+                    JOIN team_scores AS scores
+                         ON scores.league_season_id = competitions.league_season_id
+                        AND scores.matchday = rounds.matchday AND scores.team_id = entered.team_id
+               WHERE competitions.format->>'kind' = 'formula_one'
+                 AND competitions.id IN (SELECT competition_id FROM league_competition_teams
+                                         WHERE team_id IN (SELECT id FROM own))
+           )
+           SELECT team_id, id AS competition_id, name AS competition_name, round, matchday,
+                  version AS run_version, place AS "rank!", total,
+                  coalesce((format->'points'->>(place - 1)::integer)::integer, 0) AS "points!"
+           FROM placed
+           WHERE team_id IN (SELECT id FROM own)
+           ORDER BY created_at, id, round, version, team_id"#,
+        account_id,
+    )
     .fetch_all(conn)
     .await?)
 }

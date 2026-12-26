@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM league_competition_matches WHERE competition_id = $1 AND round = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3cffc15e39b36a3e5988c36b19c8cf58a397591c22f02cdd1cf52f7e4f77821b"
+}
