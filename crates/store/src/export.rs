@@ -3,6 +3,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::fantavoti::{lock_account, publishers};
+use crate::leagues::lock_all;
 use crate::teams::release_departed;
 use crate::{Account, Db, Error, Grant, LineupVersion, Passkey, Publisher, Role, TokenHash};
 
@@ -203,10 +204,16 @@ impl Db {
         session: &TokenHash,
     ) -> Result<bool, Error> {
         let mut tx = self.write().begin().await?;
+        let leagues = sqlx::query_scalar!(
+            "SELECT league_id FROM league_members WHERE account_id = $1 AND left_at IS NULL",
+            account_id,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        lock_all(&mut tx, &leagues).await?;
         let owned = sqlx::query_scalar!(
             "SELECT league_id FROM league_members
-             WHERE account_id = $1 AND role = 'owner' AND left_at IS NULL
-             FOR UPDATE",
+             WHERE account_id = $1 AND role = 'owner' AND left_at IS NULL",
             account_id,
         )
         .fetch_all(&mut *tx)
@@ -226,8 +233,7 @@ impl Db {
                 "SELECT id FROM league_members
                  WHERE league_id = $1 AND left_at IS NULL AND account_id IS NOT NULL
                  ORDER BY role = 'admin' DESC, joined_at, id
-                 LIMIT 1
-                 FOR UPDATE",
+                 LIMIT 1",
                 league_id,
             )
             .fetch_optional(&mut *tx)

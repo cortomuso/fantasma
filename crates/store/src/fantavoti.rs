@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -105,7 +105,8 @@ impl Db {
     }
 
     /// Publishes the fantavoti of a matchday that has started, as the next version for its
-    /// formula. `check` judges the formula, and is asked only when no publisher has used it yet.
+    /// formula, and leaves the leagues a final one serves to be queued for scoring. `check` judges
+    /// the formula, and is asked only when no publisher has used it yet.
     pub async fn publish_fantavoti<E>(
         &self,
         account_id: Uuid,
@@ -186,6 +187,11 @@ impl Db {
         )
         .fetch_one(&mut *tx)
         .await?;
+        if fantavoti.r#final {
+            sqlx::query!("INSERT INTO sets_to_queue (set_id) VALUES ($1)", set.id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         Ok(PublishedFantavoti::Published(FantavotiSet {
             id: set.id,
@@ -331,7 +337,10 @@ async fn keep_formula<E>(
     Ok(Ok(()))
 }
 
-async fn fantavoti_set(pool: &PgPool, id: Uuid) -> Result<Option<FantavotiSet>, Error> {
+pub(crate) async fn fantavoti_set(
+    executor: impl PgExecutor<'_>,
+    id: Uuid,
+) -> Result<Option<FantavotiSet>, Error> {
     Ok(sqlx::query!(
         "SELECT sets.publisher_id, sets.version, sets.published_at, sets.season_id, sets.matchday,
                 sets.players, sets.fantavoti, sets.final, fantavoto_formulas.source AS formula
@@ -340,7 +349,7 @@ async fn fantavoti_set(pool: &PgPool, id: Uuid) -> Result<Option<FantavotiSet>, 
          WHERE sets.id = $1",
         id,
     )
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?
     .map(|row| FantavotiSet {
         id,

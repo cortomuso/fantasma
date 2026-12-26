@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT season_id FROM league_seasons WHERE id = $1 AND league_id = $2 FOR UPDATE",
+  "query": "SELECT season_id FROM league_seasons\n             WHERE id = $1 AND league_id = $2\n             FOR NO KEY UPDATE",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "27cdb155eb166270b8cfdb30078156d699d9e4820c5419da1c73343fd0d400c6"
+  "hash": "b4e213b60ea1b9598da60510ded67c6cba905869c394d28d512b564312dd9b56"
 }

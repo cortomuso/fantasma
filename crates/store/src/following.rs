@@ -2,6 +2,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::leagues::{lock, permitted};
+use crate::scoring::requeue;
 use crate::{Db, Error, FantavotiSet, Refusal, Role};
 
 /// The publisher a league season plays with.
@@ -53,9 +54,10 @@ pub enum NeededFormulas {
 }
 
 impl Db {
-    /// Makes the league season play with the publisher's fantavoti, instead of any other's. Owner
-    /// and admins. An account deleted at the same time leaves the season following a deleted
-    /// publisher, as if it had gone right after.
+    /// Makes the league season play with the publisher's fantavoti, instead of any other's, and
+    /// queues the matchdays they can score. One already scored keeps its result. Owner and admins.
+    /// An account deleted at the same time leaves the season following a deleted publisher, as if
+    /// it had gone right after.
     pub async fn follow_publisher(
         &self,
         account_id: Uuid,
@@ -84,6 +86,7 @@ impl Db {
         if !set_publisher(&mut tx, league_id, league_season_id, Some(publisher_id)).await? {
             return Ok(Err(Refusal::NotFound));
         }
+        requeue(&mut tx, league_season_id, 1).await?;
         tx.commit().await?;
         Ok(Ok(Followed::Following(publisher)))
     }
@@ -103,6 +106,7 @@ impl Db {
         if !set_publisher(&mut tx, league_id, league_season_id, None).await? {
             return Ok(Err(Refusal::NotFound));
         }
+        requeue(&mut tx, league_season_id, 1).await?;
         tx.commit().await?;
         Ok(Ok(()))
     }

@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT teams.id, lineup.matchday AS \"matchday?\", lineup.version AS \"version?\",\n                  lineup.starters AS \"starters?\", lineup.bench AS \"bench?\"\n           FROM teams\n                LEFT JOIN LATERAL (\n                    SELECT * FROM lineups\n                    WHERE lineups.team_id = teams.id AND lineups.matchday <= $2\n                      AND (lineups.matchday = $2 OR lineups.submitted_at < $3)\n                    ORDER BY lineups.matchday DESC, lineups.version DESC\n                    LIMIT 1\n                ) AS lineup ON true\n           WHERE teams.league_season_id = $1\n           ORDER BY teams.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "matchday?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "starters?",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "starters"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "bench?",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "bench"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2030373f080adc5fc177603b22567c37896a17b7af6cd912fb1cf9933bf0957a"
+}

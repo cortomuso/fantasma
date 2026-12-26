@@ -1,0 +1,141 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT starts.starts_at,\n                  coalesce(starts.starts_at <= statement_timestamp(), false) AS \"started!\",\n                  rules.version AS \"rules_version!\",\n                  (SELECT id FROM final_set_in_effect(season.id, starts.number)) AS final_set_id,\n                  queue.failure AS \"failure?\",\n                  run.version AS \"version?\", run.set_id AS \"set_id?\",\n                  run.rules_version AS \"run_rules_version?\", run.deadline AS \"deadline?\",\n                  run.requested_by AS \"requested_by?\", run.scored_at AS \"scored_at?\",\n                  EXISTS (SELECT FROM teams\n                               JOIN lineups ON lineups.team_id = teams.id\n                                           AND lineups.matchday = starts.number\n                               LEFT JOIN team_scores AS scores\n                                    ON scores.league_season_id = season.id\n                                   AND scores.matchday = starts.number\n                                   AND scores.version = run.version\n                                   AND scores.team_id = teams.id\n                                   AND scores.lineup_matchday = starts.number\n                                   AND scores.lineup_version >= lineups.version\n                          WHERE teams.league_season_id = season.id AND scores.team_id IS NULL\n                         ) AS \"unused_lineups!\"\n           FROM league_seasons AS season\n                JOIN matchday_starts AS starts ON starts.season_id = season.season_id\n                CROSS JOIN rules_in_effect(season.id, starts.number) AS rules\n                LEFT JOIN scoring_queue AS queue ON queue.league_season_id = season.id\n                                                AND queue.matchday = starts.number\n                LEFT JOIN LATERAL (SELECT * FROM scoring_runs\n                                   WHERE scoring_runs.league_season_id = season.id\n                                     AND scoring_runs.matchday = starts.number\n                                   ORDER BY scoring_runs.version DESC\n                                   LIMIT 1) AS run ON true\n           WHERE season.id = $1 AND starts.number = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "matchday_starts",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "rules_version!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "final_set_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "failure?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scoring_queue",
+            "name": "failure"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "set_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "set_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "run_rules_version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "rules_version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "deadline?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "deadline"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "requested_by?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "requested_by"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "scored_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "scored_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "unused_lineups!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null,
+      null,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "13df7bea8e66a048b3d2a034e528c6849c41693f6ca17cdb202c4183f0df6ec1"
+}

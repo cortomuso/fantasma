@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH page AS MATERIALIZED (\n                   SELECT id FROM league_seasons\n                   WHERE publisher_id = $1 AND season_id = $2 AND ($3::uuid IS NULL OR id > $3)\n                   ORDER BY id\n                   LIMIT $6\n                   FOR KEY SHARE NOWAIT\n               ), queued AS (\n                   INSERT INTO scoring_queue (league_season_id, matchday)\n                   SELECT page.id, $4\n                   FROM page CROSS JOIN rules_in_effect(page.id, $4) AS rules\n                   WHERE rules.formula_hash = $5\n                     AND NOT EXISTS (SELECT FROM scoring_runs\n                                     WHERE scoring_runs.league_season_id = page.id\n                                       AND scoring_runs.matchday = $4)\n                   ORDER BY page.id\n                   ON CONFLICT (league_season_id, matchday)\n                       DO UPDATE SET due_at = excluded.due_at, attempts = 0, failure = NULL\n               )\n               SELECT id AS \"last!\", count(*) OVER () AS \"leagues!\"\n               FROM page ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "leagues!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int2",
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "5fe54c755f1c3b2b6e7ef5df8682d7440f03e6c0706d80a12a37935e3031e5c1"
+}

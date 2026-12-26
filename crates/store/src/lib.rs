@@ -11,6 +11,7 @@ mod passkeys;
 mod refresh;
 mod registry;
 mod rules;
+mod scoring;
 mod teams;
 
 use std::time::Duration;
@@ -46,6 +47,11 @@ pub use registry::{
 };
 
 pub use rules::{Published, RulesVersion};
+pub use scoring::{
+    Candidate, LeagueMatchday, LineupToScore, MAX_ATTEMPTS, MAX_TOTAL, MatchdayState, Outdated,
+    Processed, QueuedMatchday, Requested, Run, Scored, ScoredLineup, ScoredMatchday, ScoringInputs,
+    Standing, TeamResult, TeamScore, TeamToScore,
+};
 pub use teams::{Bought, CreatedTeam, Moved, Purchase, Released, RosterEntry, Team, Traded};
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
@@ -62,6 +68,9 @@ pub enum Error {
     /// A squad or a fixture names a club the season does not have, so nothing was written.
     #[error("club {club_id} is not entered in season {season_id}")]
     NotInSeason { club_id: Uuid, season_id: Uuid },
+    /// Scoring stopped for a reason that has nothing to do with the league, so nothing was written.
+    #[error("scoring was interrupted: {0}")]
+    Interrupted(String),
 }
 
 #[derive(Debug, Clone)]

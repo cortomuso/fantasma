@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scoring_queue (league_season_id, matchday, failure) VALUES ($1, $2, $3)\n         ON CONFLICT (league_season_id, matchday) DO UPDATE SET failure = excluded.failure",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d8c699fc86f20a33b74922306a1149507eadf0ca45a448752aa91997b295ce67"
+}

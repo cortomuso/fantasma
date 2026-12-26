@@ -2,7 +2,7 @@ use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::leagues::{lock, lock_with_teams, permitted};
+use crate::leagues::{has_season, lock, lock_with_teams, permitted};
 use crate::{Db, Error, Position, Refusal, Role};
 
 /// A member's team for a league season.
@@ -127,15 +127,7 @@ impl Db {
         let created = if let Some(team) = team {
             CreatedTeam::Created(team)
         } else {
-            let exists = sqlx::query_scalar!(
-                r#"SELECT EXISTS (SELECT FROM league_seasons WHERE id = $1 AND league_id = $2)
-                   AS "exists!""#,
-                league_season_id,
-                league_id,
-            )
-            .fetch_one(&mut *tx)
-            .await?;
-            if !exists {
+            if !has_season(&mut tx, league_id, league_season_id).await? {
                 return Ok(Err(Refusal::NotFound));
             }
             CreatedTeam::AlreadyHasTeam
