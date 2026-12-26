@@ -1114,6 +1114,26 @@ async fn an_invite_revoked_as_it_is_accepted_admits_nobody(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deletion_only_an_owner_may_ask_for_locks_nothing_for_anyone_else(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    join(&db, mario, &owned, luigi, 1).await;
+
+    let _pause = hold(&pool, MEMBERSHIP, owned.member_id).await;
+    for (caller, refusal) in [(luigi, Refusal::NotAllowed), (peach, Refusal::NotMember)] {
+        let refused =
+            tokio::time::timeout(Duration::from_secs(5), db.delete_league(caller, owned.id))
+                .await
+                .expect("waits for no lock")
+                .expect("delete");
+        assert_eq!(refused, Err(refusal));
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_league_deleted_as_its_invite_is_accepted_admits_nobody(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let mario = account(&pool, "mario@example.it").await;

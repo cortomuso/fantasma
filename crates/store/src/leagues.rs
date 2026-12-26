@@ -355,7 +355,7 @@ impl Db {
         account_id: Uuid,
         league_id: Uuid,
     ) -> Result<Result<(), Refusal>, Error> {
-        // Finding the former memberships reads the whole table, so only an owner gets that far.
+        // Only an owner gets to lock the league: others could keep its writes waiting.
         match self.my_league(account_id, league_id).await? {
             None => return Ok(Err(Refusal::NotMember)),
             Some(league) if !is_owner(league.role) => return Ok(Err(Refusal::NotAllowed)),
