@@ -5440,6 +5440,8 @@
           "memberships",
           "teams",
           "lineups",
+          "scoring_runs",
+          "team_scores",
           "publishers",
           "fantavoti_sets"
         ],
@@ -5503,12 +5505,26 @@
             },
             "description": "Applications that can keep acting without the user present."
           },
+          "scoring_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoringRunExport"
+            },
+            "description": "Every scoring run the account asked for, oldest first."
+          },
           "sessions": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SessionExport"
             },
             "description": "Browsers signed in now."
+          },
+          "team_scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamScoreExport"
+            },
+            "description": "What every scoring run gave the account's teams, oldest first. The newest run of a matchday\ncounts."
           },
           "teams": {
             "type": "array",
@@ -7979,6 +7995,35 @@
           }
         }
       },
+      "ScoringRunExport": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "league_id",
+              "league_season_id",
+              "matchday"
+            ],
+            "properties": {
+              "league_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "matchday": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          }
+        ]
+      },
       "SeasonView": {
         "type": "object",
         "required": [
@@ -8272,6 +8317,60 @@
           }
         ],
         "description": "A team with the players it holds, measured against the league season's newest rules."
+      },
+      "TeamScoreExport": {
+        "type": "object",
+        "description": "A team's score without who counted, which the lineup and the fantavoti tell.",
+        "required": [
+          "team_id",
+          "matchday",
+          "run_version",
+          "fantavoti_set_id",
+          "total",
+          "scored_at"
+        ],
+        "properties": {
+          "fantavoti_set_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lineup_matchday": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The matchday the lineup that counted was submitted for; absent when none counted."
+          },
+          "lineup_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "run_version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "scored_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In hundredths."
+          }
+        }
       },
       "TeamScoreView": {
         "type": "object",

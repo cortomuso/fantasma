@@ -6,8 +6,8 @@ use fantasma_store::{
     AddedSeason, CreatedPublisher, CreatedTeam, Db, Error, Fantavoti, FantavotiSet, Followed,
     Joined, LeagueMatchday, LeagueSeason, MAX_ATTEMPTS, MAX_TOTAL, MatchdayState, MyLeague,
     Outdated, Position, Processed, Published, PublishedFantavoti, Publisher, Purchase,
-    QueuedMatchday, Refusal, Requested, Role, Run, Scored, ScoringInputs, Selection, Standing,
-    Submitted, Team, TeamResult, Traded,
+    QueuedMatchday, Refusal, Requested, Role, Run, Scored, ScoringInputs, ScoringRunRecord,
+    Selection, Standing, Submitted, Team, TeamResult, TeamScoreRecord, Traded,
 };
 use sqlx::PgPool;
 use tokio::sync::oneshot;
@@ -832,6 +832,14 @@ async fn a_set_reaches_more_leagues_than_one_transaction_queues(pool: PgPool) {
     tokio::join!(work(), work());
     assert_eq!(f.count("sets_to_queue").await, 0);
     assert_eq!(f.count("scoring_queue").await, 2101);
+
+    // The planner knows of them, or connections go on reading the queue as when it was empty.
+    let known: f32 =
+        sqlx::query_scalar("SELECT reltuples FROM pg_class WHERE oid = 'scoring_queue'::regclass")
+            .fetch_one(&f.pool)
+            .await
+            .expect("statistics");
+    assert!(known > 2000.0, "{known}");
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -1577,6 +1585,44 @@ async fn an_account_deleted_before_or_during_a_run_leaves_the_leagues_results(po
     assert_eq!(f.scored(1).await.0.requested_by, Some(f.peach_member));
     // Mario's players went back to the pool before matchday 3 started.
     assert_eq!(f.scored(3).await.2, f.totals(0, 600));
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_exports_the_runs_it_asked_for_and_what_its_teams_got(pool: PgPool) {
+    let f = fixture(pool).await;
+    f.starts_in(1, 0).await;
+    let first_set = f.publish_final(1, 600).await;
+    let first = run(&drain(&f.db).await[0]);
+    let second_set = f.publish(&f.bar, 1, true, &[(f.pulisic, 700)]).await;
+    let second = requested(&f.request(f.peach, 1, second_set.id).await);
+    let export = async |account_id| {
+        let data = f.db.account_data(account_id).await.expect("export");
+        let data = data.expect("account");
+        (data.scoring_runs, data.team_scores)
+    };
+    let score = |run: Run, set: &FantavotiSet, total| TeamScoreRecord {
+        team_id: f.marios.id,
+        matchday: 1,
+        run_version: run.version,
+        fantavoti_set_id: set.id,
+        lineup: Some((1, 1)),
+        total,
+        scored_at: run.scored_at,
+    };
+    assert_eq!(
+        export(f.mario).await,
+        (
+            vec![],
+            vec![score(first, &first_set, 600), score(second, &second_set, 0)]
+        )
+    );
+    let asked = ScoringRunRecord {
+        league_id: f.league.id,
+        league_season_id: f.season.id,
+        matchday: 1,
+        run: second,
+    };
+    assert_eq!(export(f.peach).await, (vec![asked], vec![]));
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

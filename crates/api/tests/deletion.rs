@@ -182,6 +182,26 @@ async fn exports_everything_but_secrets(pool: PgPool) {
     .await
     .expect("set");
 
+    sqlx::query(
+        "WITH run AS (
+             INSERT INTO scoring_runs (league_season_id, matchday, version, set_id, rules_version,
+                                       deadline, requested_by, scored_at)
+             VALUES ($1, 3, 1, $2, 1, '2026-09-12T18:00:00Z', $3, '2026-09-15T10:05:00Z')
+             RETURNING league_season_id, matchday, version
+         )
+         INSERT INTO team_scores (league_season_id, matchday, version, team_id, lineup_matchday,
+                                  lineup_version, fielded, fantavoti, total)
+         SELECT league_season_id, matchday, version, $4, 3, 1, ARRAY[$5], '{650}', 650 FROM run",
+    )
+    .bind(league_season.id)
+    .bind(set_id)
+    .bind(league.member_id)
+    .bind(team.id)
+    .bind(player)
+    .execute(app.db.write())
+    .await
+    .expect("run");
+
     let response = app.get("/account/export", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
@@ -237,6 +257,33 @@ async fn exports_everything_but_secrets(pool: PgPool) {
             "late": false,
             "submitted_by": league.member_id,
             "submitted_at": "2026-09-12T10:00:00Z",
+        }])
+    );
+    assert_eq!(
+        export["scoring_runs"],
+        json!([{
+            "league_id": league.id,
+            "league_season_id": league_season.id,
+            "matchday": 3,
+            "version": 1,
+            "fantavoti_set_id": set_id,
+            "rules_version": 1,
+            "deadline": "2026-09-12T18:00:00Z",
+            "requested_by": league.member_id,
+            "scored_at": "2026-09-15T10:05:00Z",
+        }])
+    );
+    assert_eq!(
+        export["team_scores"],
+        json!([{
+            "team_id": team.id,
+            "matchday": 3,
+            "run_version": 1,
+            "fantavoti_set_id": set_id,
+            "lineup_matchday": 3,
+            "lineup_version": 1,
+            "total": 650,
+            "scored_at": "2026-09-15T10:05:00Z",
         }])
     );
     assert_eq!(

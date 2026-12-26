@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::fantavoti::{lock_account, publishers};
 use crate::leagues::lock_all;
 use crate::teams::release_departed;
-use crate::{Account, Db, Error, Grant, LineupVersion, Passkey, Publisher, Role, TokenHash};
+use crate::{Account, Db, Error, Grant, LineupVersion, Passkey, Publisher, Role, Run, TokenHash};
 
 /// What a membership is called once its account is deleted.
 pub const DELETED_MEMBER: &str = "Deleted user";
@@ -28,6 +28,10 @@ pub struct AccountData {
     pub teams: Vec<TeamRecord>,
     /// Every lineup version submitted under those memberships, for whichever team, oldest first.
     pub lineups: Vec<LineupRecord>,
+    /// Every run asked for under those memberships, oldest first.
+    pub scoring_runs: Vec<ScoringRunRecord>,
+    /// What every run gave those teams, oldest first.
+    pub team_scores: Vec<TeamScoreRecord>,
     /// Oldest first.
     pub publishers: Vec<Publisher>,
     /// Every set of fantavoti those publishers sent, oldest first.
@@ -60,6 +64,28 @@ pub struct LineupRecord {
     pub league_id: Uuid,
     pub league_season_id: Uuid,
     pub lineup: LineupVersion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoringRunRecord {
+    pub league_id: Uuid,
+    pub league_season_id: Uuid,
+    pub matchday: i16,
+    pub run: Run,
+}
+
+/// A [`TeamScore`](crate::TeamScore) without who counted, which the lineup and the set tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamScoreRecord {
+    pub team_id: Uuid,
+    pub matchday: i16,
+    pub run_version: i32,
+    pub fantavoti_set_id: Uuid,
+    /// The matchday and the version of the lineup that counted.
+    pub lineup: Option<(i16, i32)>,
+    /// In hundredths.
+    pub total: i64,
+    pub scored_at: OffsetDateTime,
 }
 
 /// A [`FantavotiSet`](crate::FantavotiSet) without the fantavoti, which run to hundreds a set.
@@ -171,6 +197,8 @@ impl Db {
         .fetch_all(&mut *tx)
         .await?;
         let lineups = submitted_lineups(&mut tx, account_id).await?;
+        let scoring_runs = requested_runs(&mut tx, account_id).await?;
+        let team_scores = team_scores(&mut tx, account_id).await?;
         let publishers = publishers(&mut tx, account_id).await?;
         let fantavoti_sets = published_sets(&mut tx, account_id).await?;
         tx.commit().await?;
@@ -183,6 +211,8 @@ impl Db {
             memberships,
             teams,
             lineups,
+            scoring_runs,
+            team_scores,
             publishers,
             fantavoti_sets,
         }))
@@ -307,6 +337,65 @@ async fn submitted_lineups(
             submitted_by: row.submitted_by,
             submitted_at: row.submitted_at,
         },
+    })
+    .fetch_all(conn)
+    .await?)
+}
+
+/// The runs the account asked for, oldest first.
+async fn requested_runs(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<ScoringRunRecord>, Error> {
+    Ok(sqlx::query!(
+        "SELECT league_members.league_id, runs.league_season_id, runs.matchday, runs.version,
+                runs.set_id, runs.rules_version, runs.deadline, runs.requested_by, runs.scored_at
+         FROM scoring_runs AS runs JOIN league_members ON league_members.id = runs.requested_by
+         WHERE league_members.account_id = $1
+         ORDER BY runs.scored_at, runs.league_season_id, runs.matchday, runs.version",
+        account_id,
+    )
+    .map(|row| ScoringRunRecord {
+        league_id: row.league_id,
+        league_season_id: row.league_season_id,
+        matchday: row.matchday,
+        run: Run {
+            version: row.version,
+            set_id: row.set_id,
+            rules_version: row.rules_version,
+            deadline: row.deadline,
+            requested_by: row.requested_by,
+            scored_at: row.scored_at,
+        },
+    })
+    .fetch_all(conn)
+    .await?)
+}
+
+/// What every run gave the account's teams, oldest first.
+async fn team_scores(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<TeamScoreRecord>, Error> {
+    Ok(sqlx::query!(
+        "SELECT scores.team_id, scores.matchday, scores.version, runs.set_id,
+                scores.lineup_matchday, scores.lineup_version, scores.total, runs.scored_at
+         FROM league_members
+              JOIN teams ON teams.member_id = league_members.id
+              JOIN team_scores AS scores USING (league_season_id)
+              JOIN scoring_runs AS runs USING (league_season_id, matchday, version)
+         WHERE league_members.account_id = $1 AND scores.team_id = teams.id
+         ORDER BY runs.scored_at, scores.team_id, scores.matchday, scores.version",
+        account_id,
+    )
+    .map(|row| TeamScoreRecord {
+        team_id: row.team_id,
+        matchday: row.matchday,
+        run_version: row.version,
+        fantavoti_set_id: row.set_id,
+        lineup: row.lineup_matchday.zip(row.lineup_version),
+        total: row.total,
+        scored_at: row.scored_at,
     })
     .fetch_all(conn)
     .await?)

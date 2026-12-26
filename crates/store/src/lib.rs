@@ -24,7 +24,7 @@ pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHas
 pub use clients::{Client, ClientMetadata};
 pub use export::{
     AccountData, DELETED_MEMBER, DELETED_PUBLISHER, FantavotiSetRecord, LineupRecord,
-    MembershipRecord, RefreshRecord, SessionRecord, TeamRecord,
+    MembershipRecord, RefreshRecord, ScoringRunRecord, SessionRecord, TeamRecord, TeamScoreRecord,
 };
 pub use fantavoti::{
     CreatedPublisher, Fantavoti, FantavotiSet, MAX_PUBLISHERS, PublishedFantavoti, Publisher,
