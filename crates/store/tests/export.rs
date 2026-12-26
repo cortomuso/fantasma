@@ -2,9 +2,9 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use fantasma_store::{
-    AddedSeason, Ceremony, CodeGrant, CreatedPublisher, CreatedTeam, Db, Fantavoti,
-    FantavotiSetRecord, Joined, LineupRecord, MyLeague, PublishedFantavoti, Publisher,
-    RefreshGrant, RefreshLifetime, Role, Selection, Submitted, Team, TokenHash,
+    AddedSeason, CodeGrant, CreatedPublisher, CreatedTeam, Db, Fantavoti, FantavotiSetRecord,
+    Joined, LineupRecord, MyLeague, PublishedFantavoti, Publisher, RefreshGrant, RefreshLifetime,
+    Role, Selection, Submitted, Team, TokenHash,
 };
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -49,7 +49,8 @@ async fn populate(db: &Db, account_id: Uuid, seed: u8) {
         .expect("passkey");
     db.save_grant(account_id, client.id, &["openid".into()])
         .await
-        .expect("grant");
+        .expect("grant")
+        .expect("account and client exist");
     let auth_time = OffsetDateTime::now_utc();
     let code = CodeGrant {
         client_id: client.id,
@@ -62,7 +63,8 @@ async fn populate(db: &Db, account_id: Uuid, seed: u8) {
     };
     db.create_authorization_code(&hash(seed), &code, Duration::from_mins(1))
         .await
-        .expect("code");
+        .expect("code")
+        .expect("account and client exist");
     let created = db
         .create_refresh_family(
             &hash(seed),
@@ -82,14 +84,10 @@ async fn populate(db: &Db, account_id: Uuid, seed: u8) {
         .await
         .expect("refresh");
     assert!(created);
-    db.start_ceremony(
-        Ceremony::Register,
-        Some(account_id),
-        "{}",
-        Duration::from_mins(5),
-    )
-    .await
-    .expect("ceremony");
+    db.start_registration_ceremony(account_id, "{}", Duration::from_mins(5))
+        .await
+        .expect("ceremony")
+        .expect("account exists");
 }
 
 async fn season(db: &Db) -> Uuid {

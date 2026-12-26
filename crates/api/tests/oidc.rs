@@ -7,8 +7,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{
     App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize, authorize_uri,
-    challenge_for, claims, code, form, json, location, query, session_cookie, text, token_request,
-    tokens,
+    challenge_for, claims, code, form, get, json, location, query, session_cookie, text,
+    token_request, tokens,
 };
 use fantasma_auth::Token;
 use sqlx::PgPool;
@@ -557,6 +557,48 @@ async fn untrusted_requests_are_refused_without_redirecting(pool: PgPool) {
         assert!(!response.headers().contains_key(header::LOCATION));
         assert!(text(response).await.contains("Cannot sign in"));
     }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_client_deleted_during_the_request_is_refused_without_redirecting(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    code(&app, &client, &cookie).await;
+
+    let uri = authorize_uri(&client, "");
+    let response = app
+        .send_as_it_goes("clients", get(&uri, Some(&cookie)))
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!response.headers().contains_key(header::LOCATION));
+    assert_eq!(
+        text(response).await,
+        text(app.get(&uri, Some(&cookie)).await).await
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_deleted_during_the_request_is_asked_to_sign_in(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+
+    let cookie = app.signed_in("mario@example.it").await;
+    code(&app, &client, &cookie).await;
+    let uri = authorize_uri(&client, "");
+    let response = app
+        .send_as_it_goes("accounts", get(&uri, Some(&cookie)))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(text(response).await, text(app.get(&uri, None).await).await);
+
+    let cookie = app.signed_in("mario@example.it").await;
+    code(&app, &client, &cookie).await;
+    let silent = authorize_uri(&client, "&prompt=none");
+    let response = app
+        .send_as_it_goes("accounts", get(&silent, Some(&cookie)))
+        .await;
+    assert_callback_error(&response, "login_required");
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

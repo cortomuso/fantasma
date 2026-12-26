@@ -47,10 +47,12 @@ async fn consent_only_widens_a_grant(pool: PgPool) {
 
     db.save_grant(mario, app, &scopes(&["openid", "leagues:read"]))
         .await
-        .expect("save");
+        .expect("save")
+        .expect("account and client exist");
     db.save_grant(mario, app, &scopes(&["openid", "email"]))
         .await
-        .expect("save");
+        .expect("save")
+        .expect("account and client exist");
     assert_eq!(
         db.granted_scopes(mario, app).await.expect("scopes"),
         Some(scopes(&["email", "leagues:read", "openid"]))
@@ -67,12 +69,14 @@ async fn lists_an_accounts_grants_by_keyset(pool: PgPool) {
         let app = client(&db, name).await;
         db.save_grant(mario, app, &scopes(&["openid"]))
             .await
-            .expect("save");
+            .expect("save")
+            .expect("account and client exist");
         apps.push(app);
     }
     db.save_grant(luigi, apps[0], &scopes(&["email"]))
         .await
-        .expect("save");
+        .expect("save")
+        .expect("account and client exist");
     apps.sort();
 
     let first = db.grants(mario, None, 2).await.expect("page");
@@ -106,7 +110,8 @@ async fn revoking_withdraws_the_grant_its_refresh_tokens_and_pending_codes(pool:
     for (seed, client_id) in [(10u8, app), (20, other)] {
         db.save_grant(mario, client_id, &scopes(&["openid", "offline_access"]))
             .await
-            .expect("save");
+            .expect("save")
+            .expect("account and client exist");
         let refresh = RefreshGrant {
             client_id,
             account_id: mario,
@@ -124,7 +129,8 @@ async fn revoking_withdraws_the_grant_its_refresh_tokens_and_pending_codes(pool:
         };
         db.create_authorization_code(&hash(seed), &code, Duration::from_mins(1))
             .await
-            .expect("code");
+            .expect("code")
+            .expect("account and client exist");
         let family = Uuid::from_bytes([seed; 16]);
         let created = db
             .create_refresh_family(

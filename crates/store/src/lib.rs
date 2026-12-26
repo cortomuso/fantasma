@@ -30,7 +30,7 @@ pub use fantavoti::{
     CreatedPublisher, Fantavoti, FantavotiSet, MAX_PUBLISHERS, PublishedFantavoti, Publisher,
 };
 pub use following::{Followed, FollowedPublisher, LeagueFantavoti, NeededFormula, NeededFormulas};
-pub use grants::Grant;
+pub use grants::{Gone, Grant};
 pub use leagues::{
     AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Refusal, Role,
 };

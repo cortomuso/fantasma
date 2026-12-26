@@ -29,7 +29,8 @@ async fn redeemed_code(db: &Db, code: u8, grant: &RefreshGrant) {
     };
     db.create_authorization_code(&hash(code), &code_grant, Duration::from_mins(1))
         .await
-        .expect("code");
+        .expect("code")
+        .expect("account and client exist");
     assert!(matches!(
         db.redeem_authorization_code(&hash(code))
             .await

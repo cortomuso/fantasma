@@ -88,7 +88,8 @@ async fn a_code_redeems_once_and_a_second_presentation_is_a_replay(pool: PgPool)
     let grant = grant(client.id, account_id);
     db.create_authorization_code(&hash(1), &grant, Duration::from_mins(1))
         .await
-        .expect("code");
+        .expect("code")
+        .expect("account and client exist");
 
     let Redemption::Redeemed(redeemed) = db
         .redeem_authorization_code(&hash(1))
@@ -128,7 +129,8 @@ async fn expired_codes_do_not_redeem_and_are_swept(pool: PgPool) {
             Duration::from_mins(1),
         )
         .await
-        .expect("code");
+        .expect("code")
+        .expect("account and client exist");
     }
     assert!(matches!(
         db.redeem_authorization_code(&hash(2))

@@ -1004,6 +1004,39 @@ async fn a_deletion_renames_the_membership_its_account_was_taking(pool: PgPool) 
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deletion_ends_the_memberships_its_account_took_while_it_waited(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let joined = league(&db, mario).await;
+
+    let pause = hold(
+        &pool,
+        "SELECT FROM accounts WHERE id = $1 FOR KEY SHARE",
+        luigi,
+    )
+    .await;
+    let deleting = {
+        let db = db.clone();
+        tokio::spawn(async move { delete_account(&db, luigi).await })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    join(&db, mario, &joined, luigi, 1).await;
+    league(&db, luigi).await;
+    pause.commit().await.expect("commit");
+
+    deleting.await.expect("deletion");
+    assert_eq!(
+        roster(&pool, joined.id).await,
+        [
+            ("Mario".into(), Role::Owner, true),
+            ("Deleted user".into(), Role::Member, false),
+        ]
+    );
+    assert_eq!(leagues(&pool).await, [joined.id]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_deletion_and_a_write_on_its_league_never_deadlock(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let mario = account(&pool, "mario@example.it").await;

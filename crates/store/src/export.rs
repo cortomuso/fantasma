@@ -252,7 +252,8 @@ impl Db {
         .fetch_all(&mut *tx)
         .await?;
         let ended = sqlx::query_scalar!(
-            "UPDATE league_members SET display_name = $2, left_at = coalesce(left_at, now())
+            "UPDATE league_members
+             SET display_name = $2, left_at = coalesce(left_at, statement_timestamp())
              WHERE account_id = $1
              RETURNING id",
             account_id,

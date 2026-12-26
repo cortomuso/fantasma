@@ -1,9 +1,10 @@
-//! Signing in, exchanging a code or revoking an application while the account or the client goes.
+//! What a request finds, and leaves behind, when its account or its client goes at the same moment.
 
 use std::time::Duration;
 
 use fantasma_store::{
-    Added, ClientMetadata, CodeGrant, Db, Redemption, RefreshGrant, RefreshLifetime, TokenHash,
+    Added, ClientMetadata, CodeGrant, Db, Error, Gone, Redemption, RefreshGrant, RefreshLifetime,
+    TokenHash,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -26,6 +27,7 @@ const SESSION: TokenHash = [2; 32];
 const CODE: TokenHash = [3; 32];
 const REFRESH: TokenHash = [4; 32];
 const REGISTRATION: TokenHash = [5; 32];
+const NEXT_CODE: TokenHash = [6; 32];
 const CODES: &str = "SELECT FROM authorization_codes WHERE account_id = $1 FOR UPDATE";
 
 async fn account(db: &Db) -> Uuid {
@@ -50,8 +52,8 @@ async fn deletion_of(
     deletion_underway(db, pool, account_id, alone.id).await
 }
 
-/// An account that allowed an application, whose code `CODE` is redeemed but not exchanged yet.
-async fn redeemed(db: &Db) -> RefreshGrant {
+/// An account and an application that holds its code `CODE`, with no grant kept.
+async fn code_given(db: &Db) -> CodeGrant {
     let account_id = account(db).await;
     let metadata = ClientMetadata {
         name: "App".into(),
@@ -64,9 +66,6 @@ async fn redeemed(db: &Db) -> RefreshGrant {
         .register_client(&metadata, None, &REGISTRATION)
         .await
         .expect("client");
-    db.save_grant(account_id, client.id, &["openid".into()])
-        .await
-        .expect("grant");
     let code = CodeGrant {
         client_id: client.id,
         account_id,
@@ -78,17 +77,71 @@ async fn redeemed(db: &Db) -> RefreshGrant {
     };
     db.create_authorization_code(&CODE, &code, MINUTE)
         .await
-        .expect("code");
+        .expect("code")
+        .expect("account and client exist");
+    code
+}
+
+/// An account that allowed an application, whose code `CODE` is redeemed but not exchanged yet.
+async fn redeemed(db: &Db) -> RefreshGrant {
+    let code = code_given(db).await;
+    db.save_grant(code.account_id, code.client_id, &["openid".into()])
+        .await
+        .expect("grant")
+        .expect("account and client exist");
     assert!(matches!(
         db.redeem_authorization_code(&CODE).await.expect("redeem"),
         Redemption::Redeemed(_)
     ));
     RefreshGrant {
-        client_id: client.id,
-        account_id,
+        client_id: code.client_id,
+        account_id: code.account_id,
         scope: code.scope,
         auth_time: code.auth_time,
     }
+}
+
+/// Which of the two parties to a code goes.
+#[derive(Debug, Clone, Copy)]
+enum Party {
+    Account,
+    Client,
+}
+
+/// What `request` gives when it starts as one party to a code is being deleted, and has to wait to
+/// know whether it goes.
+async fn as_it_goes<T: Send + 'static, F>(
+    db: &Db,
+    party: Party,
+    request: impl FnOnce(Db, CodeGrant) -> F,
+) -> T
+where
+    F: Future<Output = Result<T, Error>> + Send + 'static,
+{
+    let pool = db.write();
+    let code = code_given(db).await;
+    let (account_id, client_id) = (code.account_id, code.client_id);
+    let pause = hold(pool, CODES, account_id).await;
+    let deleting = {
+        let db = db.clone();
+        tokio::spawn(async move {
+            match party {
+                Party::Account => delete_account(&db, account_id).await,
+                Party::Client => assert!(
+                    db.delete_client(client_id, &REGISTRATION)
+                        .await
+                        .expect("delete client")
+                ),
+            }
+        })
+    };
+    wait_for_a_lock_waiter(pool).await;
+    let requesting = tokio::spawn(request(db.clone(), code));
+    wait_until_blocked(pool, &requesting).await;
+    pause.commit().await.expect("commit");
+
+    deleting.await.expect("deletion");
+    requesting.await.expect("task").expect("request")
 }
 
 /// What there is of an account and of the applications it allowed, one entry per row.
@@ -350,4 +403,75 @@ async fn a_revoked_grant_leaves_no_family_to_a_code_being_exchanged(pool: PgPool
     assert!(exchanging.await.expect("task").expect("exchange"));
     assert!(revoking.await.expect("task").expect("revoke"));
     assert_eq!(rows(&pool).await, ["account", "client"]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_account_gives_no_code(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
+        db.create_authorization_code(&NEXT_CODE, &code, MINUTE)
+            .await
+    })
+    .await;
+    assert_eq!(answer, Err(Gone::Account));
+    assert_eq!(rows(&pool).await, ["client"]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_client_is_given_no_code(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let answer = as_it_goes(&db, Party::Client, |db, code| async move {
+        db.create_authorization_code(&NEXT_CODE, &code, MINUTE)
+            .await
+    })
+    .await;
+    assert_eq!(answer, Err(Gone::Client));
+    assert_eq!(rows(&pool).await, ["account"]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_account_allows_no_client(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
+        db.save_grant(code.account_id, code.client_id, &["openid".into()])
+            .await
+    })
+    .await;
+    assert_eq!(answer, Err(Gone::Account));
+    assert_eq!(rows(&pool).await, ["client"]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_client_is_allowed_nothing(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let answer = as_it_goes(&db, Party::Client, |db, code| async move {
+        db.save_grant(code.account_id, code.client_id, &["openid".into()])
+            .await
+    })
+    .await;
+    assert_eq!(answer, Err(Gone::Client));
+    assert_eq!(rows(&pool).await, ["account"]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_account_gets_no_passkey(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
+        db.add_passkey(code.account_id, b"phone", "Phone", "{}")
+            .await
+    })
+    .await;
+    assert_eq!(answer, Added::NoSuchAccount);
+    assert_eq!(rows(&pool).await, ["client"]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deleted_account_starts_no_registration(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
+        db.start_registration_ceremony(code.account_id, "{}", MINUTE)
+            .await
+    })
+    .await;
+    assert_eq!(answer, None);
 }

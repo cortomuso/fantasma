@@ -211,12 +211,7 @@ pub async fn sign_in_options(
     }
     let id = state
         .db
-        .start_ceremony(
-            Ceremony::Authenticate,
-            None,
-            &to_json(&ceremony)?,
-            CEREMONY_TTL,
-        )
+        .start_sign_in_ceremony(&to_json(&ceremony)?, CEREMONY_TTL)
         .await
         .map_err(|error| unavailable(&error))?;
     Ok((
@@ -374,14 +369,10 @@ pub async fn register_options(
     }
     let id = state
         .db
-        .start_ceremony(
-            Ceremony::Register,
-            Some(account.id),
-            &to_json(&ceremony)?,
-            CEREMONY_TTL,
-        )
+        .start_registration_ceremony(account.id, &to_json(&ceremony)?, CEREMONY_TTL)
         .await
-        .map_err(|error| unavailable(&error))?;
+        .map_err(|error| unavailable(&error))?
+        .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED))?;
     Ok((
         [(header::CACHE_CONTROL, NO_STORE)],
         Json(Challenge {
@@ -463,6 +454,7 @@ pub async fn register(
         }
         Added::Full => Err(Problem::new(StatusCode::CONFLICT)
             .with_detail("an account holds at most 20 passkeys; remove one first")),
+        Added::NoSuchAccount => Err(Problem::new(StatusCode::UNAUTHORIZED)),
     }
 }
 

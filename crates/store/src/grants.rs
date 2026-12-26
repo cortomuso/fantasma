@@ -1,3 +1,4 @@
+use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -10,6 +11,14 @@ pub struct Grant {
     pub scopes: Vec<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+}
+
+/// Who was deleted before a client could be given something of an account's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone {
+    Account,
+    /// The account may be gone too.
+    Client,
 }
 
 impl Db {
@@ -34,7 +43,11 @@ impl Db {
         account_id: Uuid,
         client_id: Uuid,
         scopes: &[String],
-    ) -> Result<(), Error> {
+    ) -> Result<Result<(), Gone>, Error> {
+        let mut tx = self.write().begin().await?;
+        if let Err(gone) = lock_parties(&mut tx, account_id, client_id).await? {
+            return Ok(Err(gone));
+        }
         sqlx::query!(
             "INSERT INTO grants (account_id, client_id, scopes)
              VALUES ($1, $2, ARRAY(SELECT DISTINCT unnest($3::text[]) ORDER BY 1))
@@ -45,9 +58,10 @@ impl Db {
             client_id,
             scopes,
         )
-        .execute(self.write())
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await?;
+        Ok(Ok(()))
     }
 
     /// A page of `account_id`'s grants ordered by client, starting after `after`.
@@ -79,14 +93,7 @@ impl Db {
     /// deletion, and codes go before tokens, so a code being exchanged leaves no family behind.
     pub async fn revoke_grant(&self, account_id: Uuid, client_id: Uuid) -> Result<bool, Error> {
         let mut tx = self.write().begin().await?;
-        let parties = sqlx::query!(
-            "SELECT FROM accounts, clients WHERE accounts.id = $1 AND clients.id = $2 FOR KEY SHARE",
-            account_id,
-            client_id,
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        if parties.is_none() {
+        if lock_parties(&mut tx, account_id, client_id).await?.is_err() {
             return Ok(false);
         }
         let revoked = sqlx::query!(
@@ -114,4 +121,27 @@ impl Db {
         tx.commit().await?;
         Ok(revoked == 1)
     }
+}
+
+/// Keeps the account and the client from being deleted until the transaction ends, unless one is
+/// gone already.
+pub(crate) async fn lock_parties(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    client_id: Uuid,
+) -> Result<Result<(), Gone>, Error> {
+    let account = sqlx::query!(
+        "SELECT FROM accounts WHERE id = $1 FOR KEY SHARE",
+        account_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let client = sqlx::query!("SELECT FROM clients WHERE id = $1 FOR KEY SHARE", client_id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(match (account, client) {
+        (_, None) => Err(Gone::Client),
+        (None, _) => Err(Gone::Account),
+        _ => Ok(()),
+    })
 }

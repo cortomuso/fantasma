@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE league_members SET display_name = $2, left_at = coalesce(left_at, now())\n             WHERE account_id = $1\n             RETURNING id",
+  "query": "UPDATE league_members\n             SET display_name = $2, left_at = coalesce(left_at, statement_timestamp())\n             WHERE account_id = $1\n             RETURNING id",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "0d895be6887b7d27755205166d25db290dc76e6e1481add40c3d76616bf9ad2a"
+  "hash": "3d006117f35a41865cc7819cb965cc7fa29753c3969bed6608e4d16f0d9b20ae"
 }

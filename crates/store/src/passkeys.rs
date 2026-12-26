@@ -4,6 +4,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::accounts::open_session;
+use crate::fantavoti::lock_account;
 use crate::{Account, Db, Error, TokenHash};
 
 /// Most passkeys one account may hold, so a hijacked session cannot grow a list without bound.
@@ -51,23 +52,40 @@ pub enum Added {
     Duplicate,
     /// The account holds [`MAX_PASSKEYS`] already.
     Full,
+    NoSuchAccount,
 }
 
 impl Db {
-    /// Keeps a ceremony's state (JSON) until `ttl` passes or it is taken. Returns its id.
-    pub async fn start_ceremony(
+    /// Keeps the state (JSON) of a passkey being added to `account_id` until `ttl` passes or it is
+    /// taken. Returns the ceremony's id, or `None` when there is no such account.
+    pub async fn start_registration_ceremony(
         &self,
-        kind: Ceremony,
-        account_id: Option<Uuid>,
+        account_id: Uuid,
         state: &str,
         ttl: Duration,
-    ) -> Result<Uuid, Error> {
+    ) -> Result<Option<Uuid>, Error> {
         Ok(sqlx::query_scalar!(
             "INSERT INTO webauthn_ceremonies (kind, account_id, state, expires_at)
-             VALUES ($1, $2, $3::text::jsonb, now() + make_interval(secs => $4))
+             SELECT $1, id, $3::text::jsonb, now() + make_interval(secs => $4)
+             FROM accounts WHERE id = $2 FOR KEY SHARE
              RETURNING id",
-            kind.as_str(),
+            Ceremony::Register.as_str(),
             account_id,
+            state,
+            ttl.as_secs_f64(),
+        )
+        .fetch_optional(self.write())
+        .await?)
+    }
+
+    /// Keeps the state (JSON) of a sign-in until `ttl` passes or it is taken. Returns the
+    /// ceremony's id.
+    pub async fn start_sign_in_ceremony(&self, state: &str, ttl: Duration) -> Result<Uuid, Error> {
+        Ok(sqlx::query_scalar!(
+            "INSERT INTO webauthn_ceremonies (kind, state, expires_at)
+             VALUES ($1, $2::text::jsonb, now() + make_interval(secs => $3))
+             RETURNING id",
+            Ceremony::Authenticate.as_str(),
             state,
             ttl.as_secs_f64(),
         )
@@ -105,9 +123,9 @@ impl Db {
     ) -> Result<Added, Error> {
         let mut tx = self.write().begin().await?;
         // Serializes additions to one account so concurrent ones cannot all pass the cap.
-        sqlx::query!("SELECT FROM accounts WHERE id = $1 FOR UPDATE", account_id)
-            .execute(&mut *tx)
-            .await?;
+        if !lock_account(&mut tx, account_id).await? {
+            return Ok(Added::NoSuchAccount);
+        }
         let held = sqlx::query_scalar!(
             "SELECT count(*) AS \"count!\" FROM passkeys WHERE account_id = $1",
             account_id

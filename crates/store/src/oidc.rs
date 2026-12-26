@@ -3,7 +3,8 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{Db, Error, TokenHash};
+use crate::grants::lock_parties;
+use crate::{Db, Error, Gone, TokenHash};
 
 /// What an authorization code stands for, fixed when the user approves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +63,11 @@ impl Db {
         code_hash: &TokenHash,
         grant: &CodeGrant,
         ttl: Duration,
-    ) -> Result<(), Error> {
+    ) -> Result<Result<(), Gone>, Error> {
+        let mut tx = self.write().begin().await?;
+        if let Err(gone) = lock_parties(&mut tx, grant.account_id, grant.client_id).await? {
+            return Ok(Err(gone));
+        }
         sqlx::query!(
             "INSERT INTO authorization_codes
                  (code_hash, client_id, account_id, redirect_uri, scope, code_challenge, nonce, auth_time, expires_at)
@@ -77,9 +82,10 @@ impl Db {
             grant.auth_time,
             ttl.as_secs_f64(),
         )
-        .execute(self.write())
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await?;
+        Ok(Ok(()))
     }
 
     /// Spends an unexpired code. A spent code is kept until it expires, so presenting it again
