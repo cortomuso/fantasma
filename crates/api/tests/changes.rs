@@ -824,6 +824,44 @@ async fn a_write_that_rolls_back_leaves_no_change(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_change_of_a_type_this_server_does_not_know_is_sent_as_stored(pool: PgPool) {
+    let s = setup(pool).await;
+    let after = s.last_change().await;
+    let rename = async |name: &str| {
+        let name = json!({"name": name});
+        s.done(Method::PATCH, &s.uri, &s.mario, Some(name)).await;
+    };
+    rename("Lega").await;
+    sqlx::query(
+        "WITH league AS (
+             UPDATE leagues SET last_change = last_change + 1 WHERE id = $1
+             RETURNING id, last_change
+         )
+         INSERT INTO league_changes (league_id, seq, kind, subject)
+         SELECT id, last_change, 'coin.tossed', $2::jsonb FROM league",
+    )
+    .bind(s.league.id)
+    .bind(json!({"league_season_id": s.league_season_id, "toss_ids": [MISSING]}).to_string())
+    .execute(&s.pool)
+    .await
+    .expect("change");
+    rename("Lega del bar").await;
+
+    assert_eq!(
+        s.changes(after).await,
+        [
+            json!({"type": "league.renamed"}),
+            json!({
+                "type": "coin.tossed",
+                "league_season_id": s.league_season_id,
+                "toss_ids": [MISSING],
+            }),
+            json!({"type": "league.renamed"}),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_league_keeps_its_last_500_changes(pool: PgPool) {
     let s = setup(pool).await;
     for n in s.last_change().await..501 {

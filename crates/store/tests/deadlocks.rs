@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use fantasma_store::{
     Added, Change, ClientMetadata, CodeGrant, Db, Error, Gone, Joined, LeagueChanges, Redemption,
-    RefreshGrant, RefreshLifetime, TokenHash,
+    RefreshGrant, RefreshLifetime, StoredChange, TokenHash,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -546,7 +546,12 @@ async fn two_members_of_the_same_leagues_are_deleted_at_once(pool: PgPool) {
         };
         let left = changes
             .iter()
-            .filter(|change| matches!(change.change, Change::MemberLeft { .. }))
+            .filter(|change| {
+                matches!(
+                    change.change,
+                    StoredChange::Known(Change::MemberLeft { .. })
+                )
+            })
             .count();
         assert_eq!((left, changes.len() - left), (2, promotions));
     }

@@ -1,20 +1,24 @@
 //! Fantacalcio rules and scoring, free of I/O, clocks and randomness.
 
+pub mod calendar;
 pub mod formula;
 pub mod lineup;
 pub mod roster;
 pub mod rules;
 pub mod scoring;
+pub mod table;
 pub mod templates;
 
+pub use calendar::{Match, Round, Unplayable, check_rounds, round_robin};
 pub use formula::{Counted, Formula, FormulaError, Hook, Performance};
 pub use lineup::{Unfielded, check_lineup};
 pub use roster::{Entry, Held, MIN_PRICE, Refused, RoleCounts, Unfit, admit, fits};
 pub use rules::{
     Checked, Formation, Invalid, Lineup, LineupVisibility, MissingLineup, Points, Quota, Quotas,
-    Releases, Roster, Rules, Substitutions,
+    Releases, Roster, Rules, Substitutions, TieBreaker,
 };
 pub use scoring::{Fielded, Pick, Place, TeamScore, score_team};
+pub use table::{Side, Standing, table};
 pub use templates::{TEMPLATES, Template, classic, default_rules};
 
 /// A player's role in Classic fantacalcio, as rules and formulas name it. Ordered from the goal

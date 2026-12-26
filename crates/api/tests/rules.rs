@@ -276,6 +276,21 @@ async fn invalid_rules_are_refused_with_the_reason(pool: PgPool) {
     .await;
     assert_eq!(refused["detail"], "releases: refund_percent is above 100");
 
+    let mut no_tie_breakers = json!(fantasma_domain::classic());
+    no_tie_breakers
+        .as_object_mut()
+        .expect("rules")
+        .remove("tie_breakers");
+    let refused = assert_problem(
+        s.publish(&s.owner, json!(2), no_tie_breakers).await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        refused["detail"],
+        "tie_breakers: required from schema_version 4"
+    );
+
     let mut unknown_field = classic();
     unknown_field["salary_cap"] = json!(1);
     let mut bad_formation = classic();
