@@ -299,6 +299,7 @@ pub async fn confirm_magic_link(
 #[utoipa::path(
     post,
     path = "/auth/email/verify",
+    operation_id = "sign_in_with_magic_link",
     tag = "auth",
     request_body(content = MagicLink, content_type = "application/x-www-form-urlencoded"),
     responses(

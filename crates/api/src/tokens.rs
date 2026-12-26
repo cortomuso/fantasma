@@ -361,6 +361,7 @@ const LIFETIME: RefreshLifetime = RefreshLifetime {
 #[utoipa::path(
     post,
     path = "/oauth/token",
+    operation_id = "issue_token",
     tag = "oidc",
     request_body(content = TokenRequest, content_type = "application/x-www-form-urlencoded"),
     responses(
@@ -570,6 +571,7 @@ pub struct TokenQuery {
 #[utoipa::path(
     post,
     path = "/oauth/revoke",
+    operation_id = "revoke_token",
     tag = "oidc",
     request_body(content = TokenQuery, content_type = "application/x-www-form-urlencoded"),
     responses(
@@ -639,6 +641,7 @@ pub struct Introspection {
 #[utoipa::path(
     post,
     path = "/oauth/introspect",
+    operation_id = "introspect_token",
     tag = "oidc",
     request_body(content = TokenQuery, content_type = "application/x-www-form-urlencoded"),
     responses(

@@ -341,6 +341,7 @@ pub(crate) fn refused(refusal: Refusal, owner: &str) -> Response {
 #[utoipa::path(
     post,
     path = "/v1/leagues",
+    operation_id = "create_league",
     tag = "leagues",
     request_body = NewLeague,
     security(("bearer" = ["leagues:write"])),
@@ -373,6 +374,7 @@ pub async fn create(
 #[utoipa::path(
     get,
     path = "/v1/leagues",
+    operation_id = "list_leagues",
     tag = "leagues",
     params(PageQuery),
     security(("bearer" = ["leagues:read"])),
@@ -408,6 +410,7 @@ pub async fn list(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}",
+    operation_id = "read_league",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid")),
     security(("bearer" = ["leagues:read"])),
@@ -432,6 +435,7 @@ pub async fn read(
 #[utoipa::path(
     patch,
     path = "/v1/leagues/{league_id}",
+    operation_id = "update_league",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid")),
     request_body = LeagueChange,
@@ -467,6 +471,7 @@ pub async fn update(
 #[utoipa::path(
     delete,
     path = "/v1/leagues/{league_id}",
+    operation_id = "delete_league",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid")),
     security(("bearer" = ["leagues:write"])),
@@ -496,6 +501,7 @@ pub async fn delete(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/members",
+    operation_id = "list_members",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid"), PageQuery),
     security(("bearer" = ["leagues:read"])),
@@ -535,6 +541,7 @@ pub async fn members(
 #[utoipa::path(
     patch,
     path = "/v1/leagues/{league_id}/members/{member_id}",
+    operation_id = "change_member_role",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -628,6 +635,7 @@ pub async fn remove_member(
 #[utoipa::path(
     post,
     path = "/v1/leagues/{league_id}/owner",
+    operation_id = "transfer_league",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid")),
     request_body = NewOwner,
@@ -721,6 +729,7 @@ pub async fn create_invite(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/invites",
+    operation_id = "list_invites",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid"), PageQuery),
     security(("bearer" = ["leagues:read"])),
@@ -795,6 +804,7 @@ pub async fn revoke_invite(
 #[utoipa::path(
     post,
     path = "/v1/invites/accept",
+    operation_id = "accept_invite",
     tag = "leagues",
     request_body = Acceptance,
     security(("bearer" = ["leagues:write"])),
@@ -842,6 +852,7 @@ pub async fn accept(
 #[utoipa::path(
     post,
     path = "/v1/leagues/{league_id}/seasons",
+    operation_id = "add_league_season",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid")),
     request_body = NewLeagueSeason,
@@ -894,6 +905,7 @@ pub async fn add_season(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/seasons",
+    operation_id = "list_league_seasons",
     tag = "leagues",
     params(("league_id" = String, Path, format = "uuid"), PageQuery),
     security(("bearer" = ["leagues:read"])),

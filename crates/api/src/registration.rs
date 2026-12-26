@@ -243,6 +243,7 @@ fn json_body(
 #[utoipa::path(
     post,
     path = "/oauth/register",
+    operation_id = "register_client",
     tag = "oidc",
     request_body = RegistrationRequest,
     responses(
@@ -296,6 +297,7 @@ fn credentials(
 #[utoipa::path(
     get,
     path = "/oauth/register/{client_id}",
+    operation_id = "read_client",
     tag = "oidc",
     params(("client_id" = String, Path, format = "uuid")),
     security(("registration_access_token" = [])),
@@ -328,6 +330,7 @@ pub async fn read(
 #[utoipa::path(
     put,
     path = "/oauth/register/{client_id}",
+    operation_id = "update_client",
     tag = "oidc",
     params(("client_id" = String, Path, format = "uuid")),
     security(("registration_access_token" = [])),
@@ -384,6 +387,7 @@ pub async fn update(
 #[utoipa::path(
     delete,
     path = "/oauth/register/{client_id}",
+    operation_id = "delete_client",
     tag = "oidc",
     params(("client_id" = String, Path, format = "uuid")),
     security(("registration_access_token" = [])),

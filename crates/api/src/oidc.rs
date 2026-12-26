@@ -61,6 +61,7 @@ pub fn discovery(issuer: &str) -> serde_json::Value {
 #[utoipa::path(
     get,
     path = "/.well-known/openid-configuration",
+    operation_id = "openid_configuration",
     tag = "oidc",
     responses(
         (status = 200, description = "OpenID Connect discovery", content_type = "application/json"),
@@ -570,9 +571,27 @@ pub struct UserInfo {
     email_verified: Option<bool>,
 }
 
+/// What the GET answers. The standard requires both.
 #[utoipa::path(
-    method(get, post),
+    post,
     path = "/oauth/userinfo",
+    operation_id = "read_userinfo_by_post",
+    tag = "oidc",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Claims about the signed-in user, as the token's scopes allow", body = UserInfo),
+        (status = 401, description = "Missing, invalid or expired access token"),
+        (status = 403, description = "The token lacks the openid scope")
+    )
+)]
+pub async fn userinfo_by_post(state: State<AppState>, headers: HeaderMap) -> Response {
+    userinfo(state, headers).await
+}
+
+#[utoipa::path(
+    get,
+    path = "/oauth/userinfo",
+    operation_id = "read_userinfo",
     tag = "oidc",
     security(("bearer" = [])),
     responses(

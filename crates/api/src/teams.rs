@@ -236,6 +236,7 @@ fn unfitting(unfit: Unfit, team_id: Uuid) -> Response {
 #[utoipa::path(
     post,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams",
+    operation_id = "create_team",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -288,6 +289,7 @@ pub async fn create(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams",
+    operation_id = "list_teams",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -332,6 +334,7 @@ pub async fn list(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}",
+    operation_id = "read_team",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -395,6 +398,7 @@ pub async fn read(
 #[utoipa::path(
     post,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/players",
+    operation_id = "buy_player",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -462,6 +466,7 @@ pub async fn buy(
 #[utoipa::path(
     delete,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/players/{player_id}",
+    operation_id = "release_player",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -517,6 +522,7 @@ pub async fn release(
 #[utoipa::path(
     post,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/trades",
+    operation_id = "trade_players",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
