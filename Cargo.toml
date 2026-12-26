@@ -76,7 +76,7 @@ opt-level = "z"
 opt-level = "z"
 
 # These run at startup, at sign-in, in the importer or when telemetry is sent, not on every request.
-# Building them for size saves 0.8 MB.
+# Building them for size saves 0.6 MB.
 [profile.release.package.clap_builder]
 opt-level = "z"
 
@@ -95,9 +95,6 @@ opt-level = "z"
 [profile.release.package.opentelemetry-proto]
 opt-level = "z"
 
-[profile.release.package.opentelemetry_sdk]
-opt-level = "z"
-
 [profile.release.package.regex-automata]
 opt-level = "z"
 
@@ -108,9 +105,6 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.release.package.serde_cbor_2]
-opt-level = "z"
-
-[profile.release.package.tracing-subscriber]
 opt-level = "z"
 
 [profile.release.package.utoipa]
