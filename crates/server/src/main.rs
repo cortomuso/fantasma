@@ -12,6 +12,7 @@ use fantasma_store::Db;
 use telemetry::LogFormat;
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 use url::Url;
 
@@ -121,6 +122,10 @@ enum Command {
         /// it scores, and queueing the leagues holds one more.
         #[arg(long, env = "FANTASMA_SCORING_WORKERS", default_value_t = 4)]
         scoring_workers: u32,
+        /// How long to keep serving after a stop signal, with `/readyz` answering 503 so that load
+        /// balancers send traffic elsewhere first. A second signal ends the wait.
+        #[arg(long, env = "FANTASMA_DRAIN_SECONDS", default_value_t = 0)]
+        drain_seconds: u64,
     },
     Migrate,
     Openapi,
@@ -201,6 +206,7 @@ async fn main() -> anyhow::Result<()> {
             mail,
             kek,
             scoring_workers,
+            drain_seconds,
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
             let connections = cli.database.max_connections;
@@ -233,8 +239,10 @@ async fn main() -> anyhow::Result<()> {
                 &fantasma_api::Config {
                     request_timeout: Duration::from_millis(request_timeout_ms),
                     public_url,
+                    stopping,
                 },
             );
+            let mut stop_signals = StopSignals::listen()?;
             let listener = TcpListener::bind(listen).await?;
             tracing::info!(%listen, "serving");
             axum::serve(
@@ -242,8 +250,11 @@ async fn main() -> anyhow::Result<()> {
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
             .with_graceful_shutdown(async move {
-                shutdown().await;
+                stop_signals.next().await;
+                tracing::info!(drain_seconds, "shutting down");
                 stop.send_replace(true);
+                let drain = Duration::from_secs(drain_seconds);
+                let _ = tokio::time::timeout(drain, stop_signals.next()).await;
             })
             .await?;
             scoring.join_all().await;
@@ -404,22 +415,26 @@ async fn sweep_expired(db: Db) {
     }
 }
 
-async fn shutdown() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c().await.ok();
-    };
-    let terminate = async {
-        if let Ok(mut signal) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            signal.recv().await;
-        }
-    };
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
+/// Registered once, so a signal that arrives between two waits is not lost.
+struct StopSignals {
+    interrupt: Signal,
+    terminate: Signal,
+}
+
+impl StopSignals {
+    fn listen() -> std::io::Result<Self> {
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
     }
-    tracing::info!("shutting down");
+
+    async fn next(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {},
+            _ = self.terminate.recv() => {},
+        }
+    }
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgPool};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tower::ServiceExt;
 use url::Url;
 use uuid::Uuid;
@@ -39,6 +39,7 @@ pub fn config(request_timeout: Duration) -> Config {
     Config {
         request_timeout,
         public_url: Url::parse(ORIGIN).expect("url"),
+        stopping: watch::channel(false).1,
     }
 }
 
