@@ -15,6 +15,7 @@ mod registration;
 mod registry;
 mod rules;
 mod scopes;
+mod scoring;
 mod teams;
 mod telemetry;
 mod tokens;
@@ -51,6 +52,7 @@ pub use oidc::CODE_TTL;
 pub use passkeys::CEREMONY_TTL;
 pub use problem::Problem;
 pub use scopes::{CATALOG, Scope};
+pub use scoring::start_scoring;
 pub use tokens::{ACCESS_TOKEN_TTL, ID_TOKEN_TTL, REFRESH_ABSOLUTE, REFRESH_IDLE};
 
 #[derive(Debug, Clone)]
