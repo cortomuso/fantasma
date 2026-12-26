@@ -45,6 +45,10 @@ ci: lint test coverage audit secrets workflows
 bench: pg
     cargo bench --workspace
 
+# Scores a matchday of that many leagues with one instance while others read, and says how fast.
+drain leagues="10000" scored="19" workers="4": pg
+    DRAIN_LEAGUES={{leagues}} DRAIN_SCORED={{scored}} DRAIN_WORKERS={{workers}} cargo test --release --locked -p fantasma-api --test drain -- --ignored --nocapture
+
 # Refresh .sqlx/ after changing a query! so offline builds (image, benches) keep compiling.
 prepare: pg
     cargo sqlx prepare --workspace -- --all-targets --locked
