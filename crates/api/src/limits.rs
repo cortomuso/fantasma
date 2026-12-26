@@ -99,6 +99,12 @@ fn quota(burst: u32, period: Duration) -> Quota {
 const CLIENT_BURST: u32 = 1000;
 const CLIENT_PERIOD: Duration = Duration::from_millis(10);
 
+/// Checks of rules and formulas, and matchdays scored on request, for one account. Checks take
+/// turns: a burst of the slowest takes 2.5 s, half of what a request may wait. Scoring holds a
+/// database connection, and a burst holds half of an instance's.
+const EVALUATION_BURST: u32 = 10;
+const EVALUATION_PERIOD: Duration = Duration::from_secs(3);
+
 /// Per-instance request budgets. Each instance counts on its own, so behind a load balancer a
 /// caller can get up to as many budgets as there are instances; the limits are sized for that.
 #[derive(Debug, Clone)]
@@ -108,6 +114,7 @@ pub struct Limits(Arc<Inner>);
 struct Inner {
     by_ip: Vec<DefaultKeyedRateLimiter<IpKey>>,
     by_client: DefaultKeyedRateLimiter<Uuid>,
+    evaluations_by_account: DefaultKeyedRateLimiter<Uuid>,
     /// Held by the check that is running.
     checking: Arc<Mutex<()>>,
     trusted_proxy_hops: usize,
@@ -153,6 +160,7 @@ impl Limits {
                 .map(|class| RateLimiter::keyed(class.quota()))
                 .collect(),
             by_client: RateLimiter::keyed(quota(CLIENT_BURST, CLIENT_PERIOD)),
+            evaluations_by_account: RateLimiter::keyed(quota(EVALUATION_BURST, EVALUATION_PERIOD)),
             checking: Arc::default(),
             trusted_proxy_hops,
         }))
@@ -172,12 +180,26 @@ impl Limits {
         })
     }
 
-    /// Runs `check`, on rules or a formula a caller sent, away from the threads that answer
+    /// Spends one unit of what the account may ask for that evaluates rules.
+    pub fn check_account(&self, account_id: Uuid) -> Result<(), RetryAfter> {
+        self.0
+            .evaluations_by_account
+            .check_key(&account_id)
+            .map_err(|not_until| {
+                RetryAfter(not_until.wait_time_from(DefaultClock::default().now()))
+            })
+    }
+
+    /// Runs `check`, on rules or a formula the account sent, away from the threads that answer
     /// requests. One runs at a time: the slowest keep a processor busy for a quarter of a second.
+    /// Answers 429 to an account over its budget, before it waits for a turn.
     pub async fn check_in_turn<T: Send + 'static>(
         &self,
+        account_id: Uuid,
         check: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, Problem> {
+    ) -> Result<T, Response> {
+        self.check_account(account_id)
+            .map_err(IntoResponse::into_response)?;
         let turn = Arc::clone(&self.0.checking).lock_owned().await;
         tokio::task::spawn_blocking(move || {
             // A request that times out does not stop its check, which keeps the turn until it ends.
@@ -185,7 +207,7 @@ impl Limits {
             check()
         })
         .await
-        .map_err(|error| unavailable(&error))
+        .map_err(|error| unavailable(&error).into_response())
     }
 
     /// Forgets callers whose budgets have refilled, bounding memory to recent traffic.
@@ -196,6 +218,8 @@ impl Limits {
         }
         self.0.by_client.retain_recent();
         self.0.by_client.shrink_to_fit();
+        self.0.evaluations_by_account.retain_recent();
+        self.0.evaluations_by_account.shrink_to_fit();
     }
 
     /// The caller's address: the peer, or with trusted proxies the entry the outermost one
@@ -435,7 +459,7 @@ mod tests {
         let limits = Limits::default();
         let (end, ended) = std::sync::mpsc::channel::<()>();
         let (start, started) = oneshot::channel();
-        let mut abandoned = Box::pin(limits.check_in_turn(move || {
+        let mut abandoned = Box::pin(limits.check_in_turn(Uuid::nil(), move || {
             start.send(()).expect("the test waits for the start");
             ended.recv_timeout(Duration::from_secs(10))
         }));
@@ -447,11 +471,31 @@ mod tests {
         }
         drop(abandoned);
 
-        let mut next = pin!(limits.check_in_turn(|| 7));
+        let mut next = pin!(limits.check_in_turn(Uuid::nil(), || 7));
         let early = tokio::time::timeout(Duration::from_millis(50), &mut next).await;
         assert!(early.is_err(), "the check nobody waits for still runs");
         drop(end);
         assert_eq!(next.await.expect("checked"), 7);
+    }
+
+    #[tokio::test]
+    async fn an_account_over_its_budget_of_checks_is_refused_without_waiting_for_a_turn() {
+        let limits = Limits::default();
+        for _ in 0..EVALUATION_BURST {
+            assert!(limits.check_in_turn(Uuid::nil(), || ()).await.is_ok());
+        }
+        assert!(
+            limits.check_in_turn(Uuid::max(), || ()).await.is_ok(),
+            "accounts are separate"
+        );
+
+        let _turn = limits.0.checking.lock().await;
+        let refused = limits
+            .check_in_turn(Uuid::nil(), || ())
+            .await
+            .expect_err("limited");
+        assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refused.headers()[header::RETRY_AFTER], "3");
     }
 
     #[test]

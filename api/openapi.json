@@ -3087,6 +3087,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "The account asked for too many evaluations of rules; retry after `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3595,6 +3605,16 @@
           },
           "409": {
             "description": "The matchday has started",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The account asked for too many evaluations of rules; retry after `Retry-After`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5208,6 +5228,16 @@
           },
           "413": {
             "description": "The body is over 64 KiB"
+          },
+          "429": {
+            "description": "The account asked for too many evaluations of rules; retry after `Retry-After`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [

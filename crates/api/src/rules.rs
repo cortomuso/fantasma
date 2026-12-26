@@ -2,7 +2,7 @@ use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use std::sync::LazyLock;
 
 use fantasma_domain::{Rules, TEMPLATES as TEMPLATES_LIST};
@@ -181,7 +181,8 @@ fn views(versions: &[RulesVersion]) -> Result<Vec<RulesView>, Response> {
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such league or league season, or the caller is not in it", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The matchday has started", body = Problem, content_type = "application/problem+json")
+        (status = 409, description = "The matchday has started", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The account asked for too many evaluations of rules; retry after `Retry-After`", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn publish(
@@ -204,9 +205,8 @@ pub async fn publish(
     }
     let checked = state
         .limits
-        .check_in_turn(|| request.rules.check())
-        .await
-        .map_err(IntoResponse::into_response)?
+        .check_in_turn(account_id, || request.rules.check())
+        .await?
         .map_err(|invalid| problem(StatusCode::BAD_REQUEST, &invalid.to_string()))?;
     let document = serde_json::to_string(&checked.rules).map_err(|error| {
         tracing::error!(%error, "rules do not serialize");
