@@ -355,12 +355,6 @@ impl Db {
         account_id: Uuid,
         league_id: Uuid,
     ) -> Result<Result<(), Refusal>, Error> {
-        // Finding the former memberships reads the whole table, so only an owner gets that far.
-        match self.my_league(account_id, league_id).await? {
-            None => return Ok(Err(Refusal::NotMember)),
-            Some(league) if !is_owner(league.role) => return Ok(Err(Refusal::NotAllowed)),
-            Some(_) => {}
-        }
         let mut tx = self.write().begin().await?;
         let caller = lock_to_delete(&mut tx, &[league_id], None)
             .await?

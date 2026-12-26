@@ -2,6 +2,7 @@ use std::io::ErrorKind;
 use std::time::Duration;
 
 use fantasma_store::{Config, Db, Error};
+use sqlx::PgPool;
 
 fn env(key: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| panic!("{key} is unset: run the tests with `just test`"))
@@ -84,4 +85,28 @@ async fn rejects_an_untrusted_server_certificate() {
         "{error:?}"
     );
     assert!(error.to_string().contains("certificate"), "{error}");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn deleting_an_account_a_league_or_a_client_finds_what_references_it_by_index(pool: PgPool) {
+    let unindexed: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE deleted (relation) AS (
+             SELECT unnest('{accounts,leagues,clients}'::regclass[])::oid
+             UNION
+             SELECT conrelid FROM pg_constraint JOIN deleted ON confrelid = relation
+             WHERE contype = 'f' AND confdeltype = 'c'
+         )
+         SELECT conname::text FROM pg_constraint JOIN deleted ON confrelid = relation
+         WHERE contype = 'f' AND NOT EXISTS (
+             SELECT FROM pg_index
+                  JOIN pg_attribute ON attrelid = indrelid AND attnum = indkey[0]
+             WHERE indrelid = conrelid AND attnum = ANY (conkey)
+               AND (indpred IS NULL
+                    OR pg_get_expr(indpred, indrelid) = format('(%I IS NOT NULL)', attname)))
+         ORDER BY conname",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("foreign keys");
+    assert_eq!(unindexed, Vec::<String>::new());
 }
