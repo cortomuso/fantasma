@@ -41,7 +41,7 @@
           doCheck = false;
           SQLX_OFFLINE = "true";
           CARGO_BUILD_TARGET = target;
-          CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static";
+          CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static -C link-arg=-Wl,-z,pack-relative-relocs";
           "CC_${builtins.replaceStrings [ "-" ] [ "_" ] target}" = "${musl.stdenv.cc}/bin/${musl.stdenv.cc.targetPrefix}cc";
           "CARGO_TARGET_${lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] target)}_LINKER" = "${musl.stdenv.cc}/bin/${musl.stdenv.cc.targetPrefix}cc";
         };
