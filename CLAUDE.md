@@ -15,6 +15,7 @@ just workflows  # actionlint + zizmor
 just run serve  # the server against the devshell Postgres
 just smoke      # static musl image via crane: size budget, readiness, /readyz p99 under load
 just ci         # all of the above
+just release    # opens the release PR; merging it tags, publishes and signs the image
 ```
 
 Before calling work done: `just lint`, `just test` and `just coverage` pass. CI (`.github/workflows/ci.yml`) runs the same recipes in the same devshell; `ci-ok` is the required check.

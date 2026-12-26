@@ -1,0 +1,16 @@
+[workspace]
+git_only = true
+release_always = false
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "fantasma"
+git_tag_enable = true
+git_release_enable = true
+git_release_name = "v{{ version }}"
+changelog_update = true
+changelog_path = "CHANGELOG.md"
+changelog_include = ["fantasma-api", "fantasma-auth", "fantasma-domain", "fantasma-registry", "fantasma-store"]

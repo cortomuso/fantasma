@@ -124,7 +124,11 @@ impl FromRef<AppState> for Db {
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Fantasma", description = "Portable fantacalcio leagues"),
+    info(
+        title = "Fantasma",
+        version = "1",
+        description = "Portable fantacalcio leagues"
+    ),
     components(schemas(Problem))
 )]
 struct ApiDoc;
