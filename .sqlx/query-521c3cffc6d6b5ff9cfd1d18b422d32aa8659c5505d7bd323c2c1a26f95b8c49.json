@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT sets.id, sets.publisher_id, sets.season_id, sets.matchday,\n                fantavoto_formulas.source AS formula, sets.version, sets.published_at\n         FROM fantavoti_sets AS sets\n              JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash\n              JOIN publishers ON publishers.id = sets.publisher_id\n         WHERE publishers.account_id = $1\n         ORDER BY sets.published_at, sets.id",
+  "query": "SELECT sets.id, sets.publisher_id, sets.season_id, sets.matchday,\n                fantavoto_formulas.source AS formula, sets.version, sets.final,\n                sets.published_at\n         FROM fantavoti_sets AS sets\n              JOIN fantavoto_formulas ON fantavoto_formulas.hash = sets.formula_hash\n              JOIN publishers ON publishers.id = sets.publisher_id\n         WHERE publishers.account_id = $1\n         ORDER BY sets.published_at, sets.id",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "final",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "fantavoti_sets",
+            "name": "final"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "published_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -93,8 +104,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "78b27d6e70e110e4022ddcda80be7ac52fff721aee8e3ae6876b5abac86da988"
+  "hash": "521c3cffc6d6b5ff9cfd1d18b422d32aa8659c5505d7bd323c2c1a26f95b8c49"
 }

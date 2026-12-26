@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scoring_queue WHERE league_season_id = $1 AND matchday = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4fa32ed66c895dccf951298f0b6290adc6e7d978429c89dd4e974a87147fe79e"
+}

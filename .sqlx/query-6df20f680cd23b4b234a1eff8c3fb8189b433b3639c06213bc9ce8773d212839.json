@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scoring_queue (league_season_id, matchday)\n         SELECT season.id, matchdays.number\n         FROM league_seasons AS season\n              JOIN matchdays ON matchdays.season_id = season.season_id\n              CROSS JOIN final_set_in_effect(season.id, matchdays.number)\n         WHERE season.id = $1 AND matchdays.number >= $2\n           AND NOT EXISTS (SELECT FROM scoring_runs\n                           WHERE scoring_runs.league_season_id = season.id\n                             AND scoring_runs.matchday = matchdays.number)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6df20f680cd23b4b234a1eff8c3fb8189b433b3639c06213bc9ce8773d212839"
+}

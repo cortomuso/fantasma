@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM sets_to_queue WHERE set_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dfe7a142a22149fd2af16e9bf216e3ae1775b37a77dbc11d61f1862e420e0a10"
+}

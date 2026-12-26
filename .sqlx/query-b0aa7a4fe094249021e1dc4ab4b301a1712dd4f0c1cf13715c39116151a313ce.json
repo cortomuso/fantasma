@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT teams.id AS team_id, coalesce(standings.total, 0) AS \"total!\",\n                      coalesce(standings.matchdays, 0::smallint) AS \"matchdays!\"\n               FROM teams\n                    LEFT JOIN standings ON standings.league_season_id = teams.league_season_id\n                                       AND standings.team_id = teams.id\n               WHERE teams.league_season_id = $1\n                 AND ($2::uuid IS NULL\n                      OR (-coalesce(standings.total, 0), teams.id)\n                         > (-coalesce((SELECT total FROM standings\n                                       WHERE league_season_id = $1 AND team_id = $2), 0), $2))\n               ORDER BY coalesce(standings.total, 0) DESC, teams.id\n               LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "matchdays!",
+        "type_info": "Int2",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "b0aa7a4fe094249021e1dc4ab4b301a1712dd4f0c1cf13715c39116151a313ce"
+}

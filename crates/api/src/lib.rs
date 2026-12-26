@@ -13,8 +13,10 @@ mod problem;
 mod publishers;
 mod registration;
 mod registry;
+mod results;
 mod rules;
 mod scopes;
+mod scoring;
 mod teams;
 mod telemetry;
 mod tokens;
@@ -31,6 +33,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use fantasma_auth::Mailer;
 use fantasma_store::Db;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -51,6 +54,7 @@ pub use oidc::CODE_TTL;
 pub use passkeys::CEREMONY_TTL;
 pub use problem::Problem;
 pub use scopes::{CATALOG, Scope};
+pub use scoring::start_scoring;
 pub use tokens::{ACCESS_TOKEN_TTL, ID_TOKEN_TTL, REFRESH_ABSOLUTE, REFRESH_IDLE};
 
 #[derive(Debug, Clone)]
@@ -168,6 +172,10 @@ fn api() -> OpenApiRouter<AppState> {
             following::read
         ))
         .routes(routes!(following::fantavoti))
+        .routes(routes!(results::request))
+        .routes(routes!(results::run))
+        .routes(routes!(results::matchday))
+        .routes(routes!(results::standings))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))
@@ -412,6 +420,22 @@ fn cached(
         HeaderValue::from_static("application/json"),
     )];
     (cache_headers, content_type, body).into_response()
+}
+
+/// `view` as JSON with a strong `ETag`.
+fn tagged(
+    headers: &HeaderMap,
+    view: &impl Serialize,
+    cache_control: HeaderValue,
+) -> Result<Response, Response> {
+    let body = Bytes::from(serde_json::to_vec(view).map_err(|error| {
+        tracing::error!(%error, "a response does not serialize");
+        Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_detail("cannot show this")
+            .into_response()
+    })?);
+    let tag = etag(&body);
+    Ok(cached(headers, body, &tag, cache_control))
 }
 
 static SPEC: LazyLock<(Bytes, HeaderValue)> = LazyLock::new(|| {

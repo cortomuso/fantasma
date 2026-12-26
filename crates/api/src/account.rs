@@ -5,7 +5,7 @@ use axum::extract::{Form, Json, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::Token;
-use fantasma_store::{Account, AccountData, Grant, Passkey, Session};
+use fantasma_store::{Account, AccountData, Grant, Passkey, Session, TeamScoreRecord};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
@@ -21,6 +21,7 @@ use crate::lineups::LineupView;
 use crate::pages::{escape, page, page_with_passkeys};
 use crate::passkeys::{PasskeyView, remove_token};
 use crate::publishers::PublisherView;
+use crate::results::RunView;
 use crate::{AppState, Problem, scopes};
 
 /// What a withdraw button acts on; its token is bound to this and the client.
@@ -350,6 +351,38 @@ pub struct LineupExport {
     lineup: LineupView,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScoringRunExport {
+    #[schema(value_type = String, format = "uuid")]
+    league_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    league_season_id: Uuid,
+    matchday: i16,
+    #[serde(flatten)]
+    run: RunView,
+}
+
+/// A team's score without who counted, which the lineup and the fantavoti tell.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TeamScoreExport {
+    #[schema(value_type = String, format = "uuid")]
+    team_id: Uuid,
+    matchday: i16,
+    run_version: i32,
+    #[schema(value_type = String, format = "uuid")]
+    fantavoti_set_id: Uuid,
+    /// The matchday the lineup that counted was submitted for; absent when none counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lineup_matchday: Option<i16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lineup_version: Option<i32>,
+    /// In hundredths.
+    total: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    scored_at: OffsetDateTime,
+}
+
 /// A set without its fantavoti: `GET /v1/publishers/{publisher_id}/fantavoti/{id}` has them.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct FantavotiSetExport {
@@ -362,6 +395,7 @@ pub struct FantavotiSetExport {
     matchday: i16,
     formula: String,
     version: i32,
+    r#final: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     published_at: OffsetDateTime,
@@ -392,10 +426,30 @@ pub struct AccountExport {
     /// Every lineup the account submitted, for its own teams or, running a league, for other
     /// members', oldest first.
     lineups: Vec<LineupExport>,
+    /// Every scoring run the account asked for, oldest first.
+    scoring_runs: Vec<ScoringRunExport>,
+    /// What every scoring run gave the account's teams, oldest first. The newest run of a matchday
+    /// counts.
+    team_scores: Vec<TeamScoreExport>,
     /// The publishers the account sends fantavoti as, oldest first.
     publishers: Vec<PublisherView>,
     /// Every version of the fantavoti those publishers sent, oldest first.
     fantavoti_sets: Vec<FantavotiSetExport>,
+}
+
+impl From<TeamScoreRecord> for TeamScoreExport {
+    fn from(record: TeamScoreRecord) -> Self {
+        Self {
+            team_id: record.team_id,
+            matchday: record.matchday,
+            run_version: record.run_version,
+            fantavoti_set_id: record.fantavoti_set_id,
+            lineup_matchday: record.lineup.map(|(matchday, _)| matchday),
+            lineup_version: record.lineup.map(|(_, version)| version),
+            total: record.total,
+            scored_at: record.scored_at,
+        }
+    }
 }
 
 impl From<AccountData> for AccountExport {
@@ -460,6 +514,17 @@ impl From<AccountData> for AccountExport {
                     lineup: record.lineup.into(),
                 })
                 .collect(),
+            scoring_runs: data
+                .scoring_runs
+                .into_iter()
+                .map(|record| ScoringRunExport {
+                    league_id: record.league_id,
+                    league_season_id: record.league_season_id,
+                    matchday: record.matchday,
+                    run: record.run.into(),
+                })
+                .collect(),
+            team_scores: data.team_scores.into_iter().map(Into::into).collect(),
             publishers: data
                 .publishers
                 .into_iter()
@@ -475,6 +540,7 @@ impl From<AccountData> for AccountExport {
                     matchday: set.matchday,
                     formula: set.formula,
                     version: set.version,
+                    r#final: set.r#final,
                     published_at: set.published_at,
                 })
                 .collect(),

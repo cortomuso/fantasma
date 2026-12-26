@@ -16,7 +16,7 @@ use crate::leagues::{
     PAGE, READ, WRITE, body, database, id, membership, next, not_found, private, problem, refused,
 };
 use crate::oidc::bearer_account;
-use crate::{AppState, Problem, cached, etag};
+use crate::{AppState, Problem, cached, etag, tagged};
 
 /// Templates change only with the binary.
 const TEMPLATES_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
@@ -313,14 +313,7 @@ pub async fn version(
         .await
         .map_err(|error| database(&error))?
         .ok_or_else(not_found)?;
-    let body = Bytes::from(
-        serde_json::to_vec(&RulesView::new(&version)?).map_err(|error| {
-            tracing::error!(%error, "rules view does not serialize");
-            problem(StatusCode::INTERNAL_SERVER_ERROR, "cannot show these rules")
-        })?,
-    );
-    let tag = etag(&body);
-    Ok(cached(&headers, body, &tag, VERSION_CACHE_CONTROL))
+    tagged(&headers, &RulesView::new(&version)?, VERSION_CACHE_CONTROL)
 }
 
 /// The rules a matchday is played under: the newest version that applies from it or earlier.

@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT scores.team_id, scores.matchday, scores.version, runs.set_id,\n                scores.lineup_matchday, scores.lineup_version, scores.total, runs.scored_at\n         FROM league_members\n              JOIN teams ON teams.member_id = league_members.id\n              JOIN team_scores AS scores USING (league_season_id)\n              JOIN scoring_runs AS runs USING (league_season_id, matchday, version)\n         WHERE league_members.account_id = $1 AND scores.team_id = teams.id\n         ORDER BY runs.scored_at, scores.team_id, scores.matchday, scores.version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "set_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "set_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "lineup_matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "lineup_matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "lineup_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "lineup_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "total"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "scored_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "scored_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "17fabaf4372b90025865cd1603b218c3d1c45ae1f5fe898c0ec4f251516761fa"
+}

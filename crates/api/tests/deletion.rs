@@ -171,8 +171,8 @@ async fn exports_everything_but_secrets(pool: PgPool) {
              INSERT INTO fantavoto_formulas (hash, source) VALUES (sha256('vote'), 'vote')
          )
          INSERT INTO fantavoti_sets (publisher_id, season_id, matchday, formula_hash, version,
-                                     players, fantavoti, published_at)
-         VALUES ($1, $2, 3, sha256('vote'), 1, ARRAY[$3], '{650}', '2026-09-15T10:00:00Z')
+                                     players, fantavoti, final, published_at)
+         VALUES ($1, $2, 3, sha256('vote'), 1, ARRAY[$3], '{650}', true, '2026-09-15T10:00:00Z')
          RETURNING id",
     )
     .bind(publisher.id)
@@ -181,6 +181,26 @@ async fn exports_everything_but_secrets(pool: PgPool) {
     .fetch_one(app.db.write())
     .await
     .expect("set");
+
+    sqlx::query(
+        "WITH run AS (
+             INSERT INTO scoring_runs (league_season_id, matchday, version, set_id, rules_version,
+                                       deadline, requested_by, scored_at)
+             VALUES ($1, 3, 1, $2, 1, '2026-09-12T18:00:00Z', $3, '2026-09-15T10:05:00Z')
+             RETURNING league_season_id, matchday, version
+         )
+         INSERT INTO team_scores (league_season_id, matchday, version, team_id, lineup_matchday,
+                                  lineup_version, fielded, fantavoti, total)
+         SELECT league_season_id, matchday, version, $4, 3, 1, ARRAY[$5], '{650}', 650 FROM run",
+    )
+    .bind(league_season.id)
+    .bind(set_id)
+    .bind(league.member_id)
+    .bind(team.id)
+    .bind(player)
+    .execute(app.db.write())
+    .await
+    .expect("run");
 
     let response = app.get("/account/export", Some(&cookie)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -240,6 +260,33 @@ async fn exports_everything_but_secrets(pool: PgPool) {
         }])
     );
     assert_eq!(
+        export["scoring_runs"],
+        json!([{
+            "league_id": league.id,
+            "league_season_id": league_season.id,
+            "matchday": 3,
+            "version": 1,
+            "fantavoti_set_id": set_id,
+            "rules_version": 1,
+            "deadline": "2026-09-12T18:00:00Z",
+            "requested_by": league.member_id,
+            "scored_at": "2026-09-15T10:05:00Z",
+        }])
+    );
+    assert_eq!(
+        export["team_scores"],
+        json!([{
+            "team_id": team.id,
+            "matchday": 3,
+            "run_version": 1,
+            "fantavoti_set_id": set_id,
+            "lineup_matchday": 3,
+            "lineup_version": 1,
+            "total": 650,
+            "scored_at": "2026-09-15T10:05:00Z",
+        }])
+    );
+    assert_eq!(
         export["publishers"],
         json!([{
             "id": publisher.id,
@@ -256,6 +303,7 @@ async fn exports_everything_but_secrets(pool: PgPool) {
             "matchday": 3,
             "formula": "vote",
             "version": 1,
+            "final": true,
             "published_at": "2026-09-15T10:00:00Z",
         }])
     );

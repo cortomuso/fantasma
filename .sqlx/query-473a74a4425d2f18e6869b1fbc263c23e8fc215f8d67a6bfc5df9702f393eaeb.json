@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "ANALYZE scoring_queue",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "473a74a4425d2f18e6869b1fbc263c23e8fc215f8d67a6bfc5df9702f393eaeb"
+}

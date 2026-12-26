@@ -140,7 +140,7 @@ impl Setup {
             .zip(fantavoti)
             .map(|(player_id, fantavoto)| json!({"player_id": player_id, "fantavoto": fantavoto}))
             .collect();
-        json!({"formula": formula, "fantavoti": entries})
+        json!({"formula": formula, "final": true, "fantavoti": entries})
     }
 }
 
@@ -276,6 +276,7 @@ async fn every_version_of_a_matchday_stays_readable(pool: PgPool) {
             "formula": FORMULA,
             "version": 1,
             "published_at": first["published_at"],
+            "final": true,
             "fantavoti": [
                 {"player_id": s.players[0], "fantavoto": 650},
                 {"player_id": s.players[1], "fantavoto": -100},
@@ -299,11 +300,18 @@ async fn every_version_of_a_matchday_stays_readable(pool: PgPool) {
     assert_eq!(back["fantavoti"], first["fantavoti"]);
     assert_ne!(back["id"], first["id"]);
 
+    let mut partial = reordered.clone();
+    partial["final"] = json!(false);
+    let reopened = s.published(&partial).await;
+    assert_eq!(reopened["version"], 4);
+    assert_eq!(reopened["final"], false);
+    assert_eq!(reopened["fantavoti"], first["fantavoti"]);
+
     let other = s.published(&s.body(OTHER_FORMULA, &[650])).await;
     assert_eq!(other["version"], 1);
-    assert_eq!(s.published(&reordered).await, back);
+    assert_eq!(s.published(&partial).await, reopened);
 
-    for set in [first, corrected, back, other] {
+    for set in [first, corrected, back, reopened, other] {
         let uri = format!(
             "{}/fantavoti/{}",
             s.publisher,
@@ -370,7 +378,7 @@ async fn the_largest_set_fits_a_request(pool: PgPool) {
     assert_eq!(highest["fantavoti"][0]["fantavoto"], 10_000);
 
     let too_large = s
-        .publish(&json!({"formula": "x".repeat(64 * 1024), "fantavoti": []}))
+        .publish(&json!({"formula": "x".repeat(64 * 1024), "final": true, "fantavoti": []}))
         .await;
     assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
@@ -382,6 +390,7 @@ async fn a_malformed_set_writes_nothing(pool: PgPool) {
     let one = |fantavoto: Value| {
         json!({
             "formula": FORMULA,
+            "final": true,
             "fantavoti": [{"player_id": player, "fantavoto": fantavoto}],
         })
     };
@@ -415,7 +424,14 @@ async fn a_malformed_set_writes_nothing(pool: PgPool) {
             "fantavoto: longer than 4096 bytes",
         ),
         (s.body("vote\0", &[650]), "NUL"),
-        (json!({"fantavoti": []}), "missing field `formula`"),
+        (
+            json!({"final": true, "fantavoti": []}),
+            "missing field `formula`",
+        ),
+        (
+            json!({"formula": FORMULA, "fantavoti": []}),
+            "missing field `final`",
+        ),
     ] {
         let problem = assert_problem(s.publish(&body).await, StatusCode::BAD_REQUEST).await;
         let found = problem["detail"].as_str().expect("detail");

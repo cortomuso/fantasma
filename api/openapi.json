@@ -2890,6 +2890,321 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/results": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The matchday's results, by the newest run, or why there are none. Revalidate them by `ETag`.",
+        "operationId": "read_matchday_results",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the matchday stands, with up to 50 scores",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchdayResultsView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "Invalid `after`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league season or matchday, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/runs": {
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Scores a matchday again, or for the first time after a failure, with the final set the request\nnames. Owner and admins. A league season's matchday is scored by itself once, when its\npublisher sends the first final set; a correction, a late lineup or another publisher changes\nnothing until this is called. Asking again with nothing changed returns the run there is, so a\nrequest is safe to retry.",
+        "operationId": "request_scoring_run",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The newest run, which used the set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body names no set",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league season or matchday, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The set is not the newest final one from the followed publisher for the formula in effect, the matchday has not started, or the rules cannot score it. An earlier run still counts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/runs/{version}": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "One run of a matchday and the scores it gave. It never changes, so this carries a strong\n`ETag`.",
+        "operationId": "read_scoring_run",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "matchday",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 50 scores",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunResultsView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "Invalid `after`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league season, matchday or run, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/leagues/{league_id}/seasons/{league_season_id}/publisher": {
       "get": {
         "tags": [
@@ -3431,6 +3746,93 @@
           },
           "404": {
             "description": "No such version, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/standings": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Every team's total over the matchdays scored so far, by their newest runs. Revalidate it by\n`ETag`.",
+        "operationId": "read_standings",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 50 teams",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingsView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "Invalid `after`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league season, or the caller is not in the league",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4715,7 +5117,7 @@
         "tags": [
           "publishers"
         ],
-        "summary": "Publishes a matchday's fantavoti for one formula, once the matchday is complete. They replace\nthe previous version whole, which stays readable. Sending the current version again, in any\nplayer order, changes nothing and returns it, so a request is safe to retry.",
+        "summary": "Publishes a matchday's fantavoti for one formula, from its first kick-off on. They replace the\nprevious version whole, which stays readable. Sending the current version again, in any player\norder, changes nothing and returns it, so a request is safe to retry. The same fantavoti sent\nagain as final are a new version.",
         "operationId": "publish_fantavoti",
         "parameters": [
           {
@@ -5038,6 +5440,8 @@
           "memberships",
           "teams",
           "lineups",
+          "scoring_runs",
+          "team_scores",
           "publishers",
           "fantavoti_sets"
         ],
@@ -5101,12 +5505,26 @@
             },
             "description": "Applications that can keep acting without the user present."
           },
+          "scoring_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoringRunExport"
+            },
+            "description": "Every scoring run the account asked for, oldest first."
+          },
           "sessions": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SessionExport"
             },
             "description": "Browsers signed in now."
+          },
+          "team_scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamScoreExport"
+            },
+            "description": "What every scoring run gave the account's teams, oldest first. The newest run of a matchday\ncounts."
           },
           "teams": {
             "type": "array",
@@ -5265,6 +5683,61 @@
           }
         }
       },
+      "CountedLineupView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "None counted, so the team scored zero.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "none"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The kick-off was put back since, and until it comes only the member who plays the team\nsees its lineup.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "hidden"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ScoredLineupView"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "visible"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "CreatedInvite": {
         "allOf": [
           {
@@ -5310,9 +5783,13 @@
           "matchday",
           "formula",
           "version",
+          "final",
           "published_at"
         ],
         "properties": {
+          "final": {
+            "type": "boolean"
+          },
           "formula": {
             "type": "string"
           },
@@ -5353,6 +5830,7 @@
           "formula",
           "version",
           "published_at",
+          "final",
           "fantavoti"
         ],
         "properties": {
@@ -5362,6 +5840,10 @@
               "$ref": "#/components/schemas/PlayerFantavoto"
             },
             "description": "Ordered by player id."
+          },
+          "final": {
+            "type": "boolean",
+            "description": "Whether the publisher expects to add nothing. A player left out of a final set did not play."
           },
           "formula": {
             "type": "string"
@@ -6030,6 +6512,122 @@
         ],
         "description": "The lineup that counts for a team on a matchday, as far as the caller may see it."
       },
+      "MatchdayResultsView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MatchdayStateView"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "final_fantavoti_set_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The final set to name when asking for a run; absent when there is none."
+              }
+            }
+          }
+        ],
+        "description": "Where a league season stands with a matchday."
+      },
+      "MatchdayStateView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The followed publisher has no final set for the matchday, or the league season follows\nnobody.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "not_scored"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Its final set is about to score it.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "queued"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The rules cannot score it. Another final set, another publisher or a request for a run\ntries again.",
+            "required": [
+              "reason",
+              "status"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ScoresView"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "run",
+                  "outdated"
+                ],
+                "properties": {
+                  "outdated": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/OutdatedView"
+                    },
+                    "description": "Why the owner or an admin may want to score the matchday again; empty when nothing\nchanged. Nothing here changes the results until they do."
+                  },
+                  "run": {
+                    "$ref": "#/components/schemas/RunView"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "The results of the newest run.",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "scored"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The results of the newest run."
+          }
+        ]
+      },
       "MatchdayView": {
         "type": "object",
         "required": [
@@ -6246,6 +6844,7 @@
         "description": "What one formula gives the players of a matchday. Votes, stats and events stay with the client:\na request that carries any other field is refused.",
         "required": [
           "formula",
+          "final",
           "fantavoti"
         ],
         "properties": {
@@ -6254,9 +6853,13 @@
             "items": {
               "$ref": "#/components/schemas/PlayerFantavoto"
             },
-            "description": "In any order, each player once. A player left out did not play.",
+            "description": "In any order, each player once. A player left out of a final set did not play.",
             "maxItems": 800,
             "minItems": 1
+          },
+          "final": {
+            "type": "boolean",
+            "description": "Whether the publisher expects to add nothing. The first final set scores the matchday for\nthe leagues it serves, and later ones are corrections. A set that is not final is only read."
           },
           "formula": {
             "type": "string",
@@ -6478,6 +7081,15 @@
           }
         }
       },
+      "OutdatedView": {
+        "type": "string",
+        "description": "What has changed since a run.",
+        "enum": [
+          "fantavoti",
+          "lineups",
+          "rules"
+        ]
+      },
       "PasskeySignIn": {
         "type": "object",
         "required": [
@@ -6541,6 +7153,35 @@
             "items": {
               "$ref": "#/components/schemas/PasskeyView"
             }
+          }
+        }
+      },
+      "PlaceView": {
+        "type": "object",
+        "description": "Who counted in a starter's place.",
+        "required": [
+          "starter"
+        ],
+        "properties": {
+          "counted": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The starter, or who came on from the bench; absent when nobody counted."
+          },
+          "fantavoto": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Theirs, in hundredths."
+          },
+          "starter": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -7232,6 +7873,157 @@
           }
         }
       },
+      "RunRequest": {
+        "type": "object",
+        "required": [
+          "fantavoti_set_id"
+        ],
+        "properties": {
+          "fantavoti_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The final set being accepted, as the matchday's results name it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RunResultsView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunView"
+          },
+          {
+            "$ref": "#/components/schemas/ScoresView"
+          }
+        ],
+        "description": "A run and what it gave each team."
+      },
+      "RunView": {
+        "type": "object",
+        "description": "What a league matchday was scored with. It never changes.",
+        "required": [
+          "version",
+          "fantavoti_set_id",
+          "rules_version",
+          "deadline",
+          "scored_at"
+        ],
+        "properties": {
+          "deadline": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the matchday started, as known when it was scored. The rosters, their roles and the\nlineups carried over are those of this moment."
+          },
+          "fantavoti_set_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requested_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The member who asked for it; absent when the first final set scored the matchday."
+          },
+          "rules_version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "scored_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts the times the matchday was scored; the newest counts.",
+            "minimum": 1
+          }
+        }
+      },
+      "ScoredLineupView": {
+        "type": "object",
+        "description": "The lineup a team was scored with.",
+        "required": [
+          "matchday",
+          "version",
+          "places"
+        ],
+        "properties": {
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matchday it was submitted for: an earlier one when it was carried over.",
+            "minimum": 1
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaceView"
+            },
+            "description": "One for each starter."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        }
+      },
+      "ScoresView": {
+        "type": "object",
+        "description": "A page of a run's scores.",
+        "required": [
+          "scores"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after` for the next page; absent on the last one."
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamScoreView"
+            },
+            "description": "One for each team the league season had, ordered by team id."
+          }
+        }
+      },
+      "ScoringRunExport": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "league_id",
+              "league_season_id",
+              "matchday"
+            ],
+            "properties": {
+              "league_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "matchday": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          }
+        ]
+      },
       "SeasonView": {
         "type": "object",
         "required": [
@@ -7348,6 +8140,55 @@
           "redirect": {
             "type": "string",
             "description": "Where the browser goes next."
+          }
+        }
+      },
+      "StandingView": {
+        "type": "object",
+        "description": "A team's total so far.",
+        "required": [
+          "team_id",
+          "total",
+          "matchdays"
+        ],
+        "properties": {
+          "matchdays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many matchdays the team was scored for.",
+            "minimum": 0
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In hundredths, over the matchdays below."
+          }
+        }
+      },
+      "StandingsView": {
+        "type": "object",
+        "required": [
+          "standings"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after` for the next page; absent on the last one."
+          },
+          "standings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StandingView"
+            },
+            "description": "Highest total first, and teams level on it by id."
           }
         }
       },
@@ -7476,6 +8317,83 @@
           }
         ],
         "description": "A team with the players it holds, measured against the league season's newest rules."
+      },
+      "TeamScoreExport": {
+        "type": "object",
+        "description": "A team's score without who counted, which the lineup and the fantavoti tell.",
+        "required": [
+          "team_id",
+          "matchday",
+          "run_version",
+          "fantavoti_set_id",
+          "total",
+          "scored_at"
+        ],
+        "properties": {
+          "fantavoti_set_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lineup_matchday": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The matchday the lineup that counted was submitted for; absent when none counted."
+          },
+          "lineup_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "run_version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "scored_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In hundredths."
+          }
+        }
+      },
+      "TeamScoreView": {
+        "type": "object",
+        "description": "What a run gave a team.",
+        "required": [
+          "team_id",
+          "total",
+          "lineup"
+        ],
+        "properties": {
+          "lineup": {
+            "$ref": "#/components/schemas/CountedLineupView"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In hundredths."
+          }
+        }
       },
       "TeamView": {
         "type": "object",

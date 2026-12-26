@@ -110,7 +110,7 @@ pub enum AddedSeason {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Locked {
     pub(crate) id: Uuid,
-    account_id: Option<Uuid>,
+    pub(crate) account_id: Option<Uuid>,
     pub(crate) role: Role,
 }
 
@@ -168,6 +168,40 @@ pub(crate) async fn lock_with_teams(
     Ok(rows
         .into_iter()
         .find(|row| row.account_id == Some(account_id)))
+}
+
+/// Locks every current membership of the leagues, in id order as `lock` does. Whatever changes a
+/// roster, a lineup, the rules or the publisher holds one of them, so none of it changes under the
+/// caller, and a league can be deleted without meeting someone halfway through its members.
+pub(crate) async fn lock_all(
+    connection: &mut PgConnection,
+    league_ids: &[Uuid],
+) -> Result<Vec<Locked>, Error> {
+    Ok(sqlx::query_as!(
+        Locked,
+        r#"SELECT id, account_id, role AS "role: Role" FROM league_members
+           WHERE league_id = ANY($1) AND left_at IS NULL
+           ORDER BY id
+           FOR UPDATE"#,
+        league_ids,
+    )
+    .fetch_all(connection)
+    .await?)
+}
+
+pub(crate) async fn has_season(
+    conn: &mut PgConnection,
+    league_id: Uuid,
+    league_season_id: Uuid,
+) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT FROM league_seasons WHERE id = $1 AND league_id = $2)
+                  AS "exists!""#,
+        league_season_id,
+        league_id,
+    )
+    .fetch_one(conn)
+    .await?)
 }
 
 /// The caller, when a current member whose role passes `allowed`.
@@ -297,7 +331,10 @@ impl Db {
         league_id: Uuid,
     ) -> Result<Result<(), Refusal>, Error> {
         let mut tx = self.write().begin().await?;
-        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        let caller = lock_all(&mut tx, &[league_id])
+            .await?
+            .into_iter()
+            .find(|member| member.account_id == Some(account_id));
         if let Err(refusal) = permitted(caller, is_owner) {
             return Ok(Err(refusal));
         }

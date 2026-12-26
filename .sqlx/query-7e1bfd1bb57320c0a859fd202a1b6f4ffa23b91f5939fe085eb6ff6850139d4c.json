@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT league_members.league_id, runs.league_season_id, runs.matchday, runs.version,\n                runs.set_id, runs.rules_version, runs.deadline, runs.requested_by, runs.scored_at\n         FROM scoring_runs AS runs JOIN league_members ON league_members.id = runs.requested_by\n         WHERE league_members.account_id = $1\n         ORDER BY runs.scored_at, runs.league_season_id, runs.matchday, runs.version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "league_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_members",
+            "name": "league_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "league_season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "league_season_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "set_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "set_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "rules_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "rules_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "deadline",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "deadline"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "requested_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "requested_by"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "scored_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "scored_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "7e1bfd1bb57320c0a859fd202a1b6f4ffa23b91f5939fe085eb6ff6850139d4c"
+}

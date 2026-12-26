@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO standings (league_season_id, team_id, total, matchdays)\n         SELECT $1, scores.team_id, sum(scores.total), count(*)\n         FROM (SELECT DISTINCT ON (matchday) matchday, version FROM scoring_runs\n               WHERE league_season_id = $1\n               ORDER BY matchday, version DESC) AS newest\n              JOIN team_scores AS scores ON scores.league_season_id = $1\n                                        AND scores.matchday = newest.matchday\n                                        AND scores.version = newest.version\n         GROUP BY scores.team_id\n         ON CONFLICT (league_season_id, team_id)\n             DO UPDATE SET total = excluded.total, matchdays = excluded.matchdays",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c38dd6ca940d4659efb2ff30dae2e845a19b91af2b5f8b43bcdfb6a0842a62b"
+}

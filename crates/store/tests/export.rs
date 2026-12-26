@@ -195,6 +195,7 @@ async fn publish(
             matchday: set.fantavoti.matchday,
             formula: set.fantavoti.formula,
             version: set.version,
+            r#final: set.fantavoti.r#final,
             published_at: set.published_at,
         },
         other => panic!("not published: {other:?}"),
@@ -510,19 +511,20 @@ async fn exports_the_publishers_of_the_account_and_what_they_sent(pool: PgPool) 
     let second = publisher(&db, mario, "Voti di riserva").await;
     let luigis = publisher(&db, luigi, "Voti di Luigi").await;
 
-    let sent = |matchday, formula: &str, value| Fantavoti {
+    let sent = |matchday, formula: &str, r#final, value| Fantavoti {
         season_id,
         matchday,
         formula: formula.into(),
+        r#final,
         by_player: [(player, value)].into(),
     };
     let sets = [
-        publish(&db, mario, second.id, sent(2, "vote", 600)).await,
-        publish(&db, mario, first.id, sent(1, "vote", 600)).await,
-        publish(&db, mario, first.id, sent(1, "vote", 650)).await,
-        publish(&db, mario, first.id, sent(1, "vote + goals", 650)).await,
+        publish(&db, mario, second.id, sent(2, "vote", true, 600)).await,
+        publish(&db, mario, first.id, sent(1, "vote", false, 600)).await,
+        publish(&db, mario, first.id, sent(1, "vote", true, 650)).await,
+        publish(&db, mario, first.id, sent(1, "vote + goals", true, 650)).await,
     ];
-    let luigis_set = publish(&db, luigi, luigis.id, sent(1, "vote", 600)).await;
+    let luigis_set = publish(&db, luigi, luigis.id, sent(1, "vote", true, 600)).await;
 
     let export = async |account_id| {
         let data = db
@@ -553,6 +555,7 @@ async fn what_a_deleted_account_published_stays_under_no_name(pool: PgPool) {
             season_id,
             matchday: 1,
             formula: "vote".into(),
+            r#final: true,
             by_player: [(player, 650)].into(),
         },
     )

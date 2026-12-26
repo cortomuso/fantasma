@@ -12,6 +12,7 @@ use fantasma_store::Db;
 use telemetry::LogFormat;
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use url::Url;
 
 mod telemetry;
@@ -115,6 +116,11 @@ enum Command {
             hide_env_values = true
         )]
         kek: Option<String>,
+        /// How many leagues this instance scores at once when final fantavoti arrive; at 0 it
+        /// leaves them to the other instances. Each holds a database connection of the pool while
+        /// it scores, and queueing the leagues holds one more.
+        #[arg(long, env = "FANTASMA_SCORING_WORKERS", default_value_t = 4)]
+        scoring_workers: u32,
     },
     Migrate,
     Openapi,
@@ -186,33 +192,7 @@ async fn main() -> anyhow::Result<()> {
             name,
             redirect_uris,
             confidential,
-        } => {
-            // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
-            // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
-            for uri in &redirect_uris {
-                redirect::validate(uri, ApplicationType::Web)
-                    .map_err(|reason| anyhow::anyhow!("{uri}: {reason}"))?;
-            }
-            let secret = confidential.then(Token::generate);
-            let client = cli
-                .database
-                .connect()
-                .await?
-                .create_client(
-                    &name,
-                    &redirect_uris,
-                    secret.as_ref().map(Token::hash).as_ref(),
-                )
-                .await?;
-            let mut created = serde_json::json!({
-                "client_id": client.id,
-                "token_endpoint_auth_method": client.token_endpoint_auth_method,
-            });
-            if let Some(secret) = secret {
-                created["client_secret"] = secret.encode().into();
-            }
-            println!("{created}");
-        }
+        } => create_client(cli.database, &name, &redirect_uris, confidential).await?,
         Command::Serve {
             listen,
             request_timeout_ms,
@@ -221,8 +201,15 @@ async fn main() -> anyhow::Result<()> {
             public_url,
             mail,
             kek,
+            scoring_workers,
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
+            let connections = cli.database.max_connections;
+            anyhow::ensure!(
+                scoring_workers == 0 || scoring_workers.saturating_add(1) < connections,
+                "FANTASMA_SCORING_WORKERS {scoring_workers} would leave requests none of the \
+                 {connections} database connections"
+            );
             let public_url = resolve_public_url(public_url)?;
             let db = cli.database.connect().await?;
             if migrate {
@@ -237,6 +224,8 @@ async fn main() -> anyhow::Result<()> {
             tokio::spawn(sweep_expired(db.clone()));
             let limits = Limits::new(trusted_proxy_hops);
             tokio::spawn(prune_limits(limits.clone()));
+            let (stop, stopping) = watch::channel(false);
+            let scoring = fantasma_api::start_scoring(&db, scoring_workers as usize, &stopping);
             let app = fantasma_api::router(
                 db,
                 mail.mailer()?,
@@ -253,10 +242,47 @@ async fn main() -> anyhow::Result<()> {
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(shutdown())
+            .with_graceful_shutdown(async move {
+                shutdown().await;
+                stop.send_replace(true);
+            })
             .await?;
+            scoring.join_all().await;
         }
     }
+    Ok(())
+}
+
+async fn create_client(
+    database: Database,
+    name: &str,
+    redirect_uris: &[String],
+    confidential: bool,
+) -> anyhow::Result<()> {
+    // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
+    // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
+    for uri in redirect_uris {
+        redirect::validate(uri, ApplicationType::Web)
+            .map_err(|reason| anyhow::anyhow!("{uri}: {reason}"))?;
+    }
+    let secret = confidential.then(Token::generate);
+    let client = database
+        .connect()
+        .await?
+        .create_client(
+            name,
+            redirect_uris,
+            secret.as_ref().map(Token::hash).as_ref(),
+        )
+        .await?;
+    let mut created = serde_json::json!({
+        "client_id": client.id,
+        "token_endpoint_auth_method": client.token_endpoint_auth_method,
+    });
+    if let Some(secret) = secret {
+        created["client_secret"] = secret.encode().into();
+    }
+    println!("{created}");
     Ok(())
 }
 

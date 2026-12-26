@@ -3,6 +3,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::leagues::{lock, permitted};
+use crate::scoring::requeue;
 use crate::{Db, Error, LeagueSeason, Refusal, Role};
 
 /// One version of a league season's rules. The document is stored as given, once checked by
@@ -65,7 +66,9 @@ impl Db {
         };
         // Locking the league season numbers its versions one publication at a time.
         let Some(season_id) = sqlx::query_scalar!(
-            "SELECT season_id FROM league_seasons WHERE id = $1 AND league_id = $2 FOR UPDATE",
+            "SELECT season_id FROM league_seasons
+             WHERE id = $1 AND league_id = $2
+             FOR NO KEY UPDATE",
             league_season_id,
             league_id,
         )
@@ -108,6 +111,8 @@ impl Db {
         )
         .fetch_one(&mut *tx)
         .await?;
+        // A matchday put off after it was played may have a set for this formula.
+        requeue(&mut tx, league_season_id, effective_from_matchday).await?;
         tx.commit().await?;
         Ok(Ok(Published::Published(rules)))
     }

@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sets.id, waiting.after, sets.publisher_id, sets.season_id, sets.matchday,\n                      sets.formula_hash\n               FROM sets_to_queue AS waiting JOIN fantavoti_sets AS sets ON sets.id = waiting.set_id\n               ORDER BY waiting.set_id\n               LIMIT 1\n               FOR UPDATE OF waiting SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "fantavoti_sets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "after",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sets_to_queue",
+            "name": "after"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "publisher_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "fantavoti_sets",
+            "name": "publisher_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "season_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "fantavoti_sets",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "fantavoti_sets",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "formula_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "fantavoti_sets",
+            "name": "formula_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "70f6c1a49942ad55e91735cdd50e21f93a751c16b24cbf82116b35bead78d982"
+}

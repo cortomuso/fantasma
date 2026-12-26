@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, version, published_at,\n                      players = $5 AND fantavoti = $6 AS \"same!\"\n               FROM fantavoti_sets\n               WHERE publisher_id = $1 AND season_id = $2 AND matchday = $3\n                 AND formula_hash = fantavoto_formula_hash($4)\n               ORDER BY version DESC LIMIT 1",
+  "query": "SELECT id, version, published_at,\n                      players = $5 AND fantavoti = $6 AND final = $7 AS \"same!\"\n               FROM fantavoti_sets\n               WHERE publisher_id = $1 AND season_id = $2 AND matchday = $3\n                 AND formula_hash = fantavoto_formula_hash($4)\n               ORDER BY version DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -50,7 +50,8 @@
         "Int2",
         "Text",
         "UuidArray",
-        "Int4Array"
+        "Int4Array",
+        "Bool"
       ]
     },
     "nullable": [
@@ -60,5 +61,5 @@
       null
     ]
   },
-  "hash": "512e41c980ce00002fb4005ecc2fd66ae3b06409a6cd251f2978796a81e3c5ec"
+  "hash": "149f34bf909d0824b43789a63bb6df804ec08b9d038a7ceda18a52de2735f616"
 }

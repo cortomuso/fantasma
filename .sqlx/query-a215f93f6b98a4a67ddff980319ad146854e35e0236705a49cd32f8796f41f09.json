@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM publishers\n         WHERE id = (SELECT publisher_id FROM league_seasons WHERE id = $1)\n         FOR SHARE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a215f93f6b98a4a67ddff980319ad146854e35e0236705a49cd32f8796f41f09"
+}

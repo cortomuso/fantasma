@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT league_id FROM league_members\n             WHERE account_id = $1 AND role = 'owner' AND left_at IS NULL\n             FOR UPDATE",
+  "query": "SELECT league_id FROM league_members WHERE account_id = $1 AND left_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "bcdf27fa6e2d3d5a854518b9579cc0433fe1ccb08367045571479e9cf91a4a27"
+  "hash": "1d87e569ac5f2edfa4aa9d4adc385183802564f11a8272c483be599fe953d22d"
 }

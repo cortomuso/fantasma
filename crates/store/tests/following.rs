@@ -111,6 +111,7 @@ impl Fixture {
             season_id: self.season_id,
             matchday: 1,
             formula: FORMULA.into(),
+            r#final: true,
             by_player: [(self.player_id, hundredths)].into(),
         };
         match self

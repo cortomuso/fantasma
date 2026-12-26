@@ -236,6 +236,7 @@ impl Setup {
                 &self.bowser,
                 Some(json!({
                     "formula": formula,
+                    "final": true,
                     "fantavoti": [{"player_id": self.player_id, "fantavoto": hundredths}],
                 })),
             )

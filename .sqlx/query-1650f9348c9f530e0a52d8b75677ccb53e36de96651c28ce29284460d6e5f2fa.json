@@ -1,0 +1,116 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT scores.team_id, teams.member_id, scores.total,\n                  scores.lineup_matchday, scores.lineup_version, lineups.starters AS \"starters?\",\n                  scores.fielded AS \"fielded: Vec<Option<Uuid>>\",\n                  scores.fantavoti AS \"fantavoti: Vec<Option<i32>>\"\n           FROM team_scores AS scores\n                JOIN teams ON teams.id = scores.team_id\n                LEFT JOIN lineups ON lineups.team_id = scores.team_id\n                                 AND lineups.matchday = scores.lineup_matchday\n                                 AND lineups.version = scores.lineup_version\n           WHERE scores.league_season_id = $1 AND scores.matchday = $2 AND scores.version = $3\n             AND ($4::uuid IS NULL OR scores.team_id > $4)\n           ORDER BY scores.team_id\n           LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "member_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "member_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "total"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "lineup_matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "lineup_matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "lineup_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "lineup_version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "starters?",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "lineups",
+            "name": "starters"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "fielded: Vec<Option<Uuid>>",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "fielded"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "fantavoti: Vec<Option<i32>>",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "fantavoti"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Int4",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "1650f9348c9f530e0a52d8b75677ccb53e36de96651c28ce29284460d6e5f2fa"
+}
