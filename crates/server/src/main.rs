@@ -121,6 +121,10 @@ enum Command {
         /// it scores, and queueing the leagues holds one more.
         #[arg(long, env = "FANTASMA_SCORING_WORKERS", default_value_t = 4)]
         scoring_workers: u32,
+        /// How long to keep serving after a stop signal, with `/readyz` answering 503 so that load
+        /// balancers send traffic elsewhere first. A second signal ends the wait.
+        #[arg(long, env = "FANTASMA_DRAIN_SECONDS", default_value_t = 0)]
+        drain_seconds: u64,
     },
     Migrate,
     Openapi,
@@ -201,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
             mail,
             kek,
             scoring_workers,
+            drain_seconds,
         } => {
             let _telemetry = telemetry::init(cli.log_format)?;
             let connections = cli.database.max_connections;
@@ -233,6 +238,7 @@ async fn main() -> anyhow::Result<()> {
                 &fantasma_api::Config {
                     request_timeout: Duration::from_millis(request_timeout_ms),
                     public_url,
+                    stopping,
                 },
             );
             let listener = TcpListener::bind(listen).await?;
@@ -244,6 +250,8 @@ async fn main() -> anyhow::Result<()> {
             .with_graceful_shutdown(async move {
                 shutdown().await;
                 stop.send_replace(true);
+                let drain = Duration::from_secs(drain_seconds);
+                let _ = tokio::time::timeout(drain, shutdown()).await;
             })
             .await?;
             scoring.join_all().await;

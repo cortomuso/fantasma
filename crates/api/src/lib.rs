@@ -36,6 +36,7 @@ use fantasma_auth::Mailer;
 use fantasma_store::Db;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
@@ -63,6 +64,8 @@ pub struct Config {
     pub request_timeout: Duration,
     /// Where browsers reach this server; sign-in links, origin checks and the token issuer derive from it.
     pub public_url: Url,
+    /// Turns true when this server is about to stop, so `/readyz` sends traffic elsewhere.
+    pub stopping: watch::Receiver<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -115,6 +118,7 @@ struct AppState {
     discovery: Arc<(Bytes, HeaderValue)>,
     mail_timeout: Duration,
     webauthn: Option<Arc<webauthn_rs::Webauthn>>,
+    stopping: watch::Receiver<bool>,
 }
 
 impl FromRef<AppState> for Db {
@@ -307,6 +311,7 @@ pub fn router(
         issuer,
         mail_timeout: config.request_timeout / 2,
         webauthn: passkeys::relying_party(&config.public_url).map(Arc::new),
+        stopping: config.stopping.clone(),
     };
     let https = config.public_url.scheme() == "https";
     let histogram = telemetry::duration_histogram();
@@ -386,10 +391,17 @@ async fn healthz() -> StatusCode {
     tag = "ops",
     responses(
         (status = 204, description = "Ready to serve traffic"),
-        (status = 503, description = "A dependency is unavailable", body = Problem, content_type = "application/problem+json")
+        (status = 503, description = "A dependency is unavailable, or the server is stopping", body = Problem, content_type = "application/problem+json")
     )
 )]
-async fn readyz(State(db): State<Db>) -> Result<StatusCode, Problem> {
+async fn readyz(
+    State(AppState { db, stopping, .. }): State<AppState>,
+) -> Result<StatusCode, Problem> {
+    if *stopping.borrow() {
+        return Err(
+            Problem::new(StatusCode::SERVICE_UNAVAILABLE).with_detail("the server is stopping")
+        );
+    }
     db.ping().await.map_err(|error| {
         tracing::warn!(%error, "not ready");
         Problem::new(StatusCode::SERVICE_UNAVAILABLE).with_detail("database unreachable")
