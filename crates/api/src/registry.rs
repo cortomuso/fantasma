@@ -78,7 +78,7 @@ pub struct PlayersQuery {
     wikidata: Option<WikidataId>,
 }
 
-fn source_name(source: Source) -> &'static str {
+pub(crate) fn source_name(source: Source) -> &'static str {
     match source {
         Source::Wikidata => "wikidata",
         Source::Openfootball => "openfootball",
@@ -86,7 +86,7 @@ fn source_name(source: Source) -> &'static str {
     }
 }
 
-fn licence_name(licence: Licence) -> &'static str {
+pub(crate) fn licence_name(licence: Licence) -> &'static str {
     match licence {
         Licence::Cc0 => "CC0-1.0",
         Licence::CcBySa4 => "CC-BY-SA-4.0",
@@ -125,7 +125,7 @@ pub struct MatchdayAttribution {
     licence: &'static str,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Position {
     Goalkeeper,

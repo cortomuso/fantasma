@@ -12,6 +12,17 @@ fn committed_spec_matches_the_code() {
 }
 
 #[test]
+fn committed_league_schema_matches_the_code() {
+    let generated = serde_json::to_string_pretty(&fantasma_api::league_schema()).expect("schema");
+    let committed = include_str!("../../../api/league-v1.schema.json");
+    assert_eq!(
+        committed.trim_end(),
+        generated,
+        "api/league-v1.schema.json is stale: run `just openapi`"
+    );
+}
+
+#[test]
 fn every_operation_has_a_name_of_its_own() {
     let spec = serde_json::to_value(fantasma_api::openapi()).expect("spec");
     let mut names = BTreeSet::new();

@@ -6,6 +6,7 @@ mod cups;
 mod following;
 mod grants;
 mod keys;
+mod league_file;
 mod leagues;
 mod limits;
 mod lineups;
@@ -53,6 +54,7 @@ pub use auth::{
     FRESH_COOKIE, MAGIC_LINK_COOLDOWN, MAGIC_LINK_TTL, RECENT_SIGN_IN, SESSION_COOKIE, SESSION_TTL,
 };
 pub use keys::{Keys, KeysError, ROTATION};
+pub use league_file::{LeagueFile, league_schema};
 pub use limits::Limits;
 pub use oidc::CODE_TTL;
 pub use passkeys::CEREMONY_TTL;
@@ -154,6 +156,8 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(registry::player))
         .routes(routes!(leagues::create, leagues::list))
         .routes(routes!(leagues::read, leagues::update, leagues::delete))
+        .routes(routes!(league_file::export))
+        .routes(routes!(league_file::schema))
         .routes(routes!(changes::list))
         .routes(routes!(leagues::members))
         .routes(routes!(leagues::change_role, leagues::remove_member))
@@ -236,13 +240,18 @@ const CROSS_ORIGIN_PATHS: &[&str] = &[
     "/oauth/userinfo",
 ];
 
-/// Collections whose reads are public and use no cookies: the registry and the rules templates.
+/// Where the schema of the league file is served.
+const LEAGUE_SCHEMA: &str = "/schemas/league/v1.json";
+
+/// Collections whose reads are public and use no cookies: the registry, the rules templates and
+/// the schema of the league file.
 /// Only those reads, and the preflights for them, are open to every origin this way.
 const REGISTRY_READS: &[&str] = &[
     "/v1/seasons",
     "/v1/clubs",
     "/v1/players",
     "/v1/rules/templates",
+    LEAGUE_SCHEMA,
 ];
 
 fn registry_read(request: &axum::http::request::Parts) -> bool {

@@ -61,7 +61,7 @@ impl LeagueCompetitionView {
 }
 
 /// A stored format read back.
-fn stored<T: DeserializeOwned>(format: &str) -> Result<T, Response> {
+pub(crate) fn stored<T: DeserializeOwned>(format: &str) -> Result<T, Response> {
     serde_json::from_str(format).map_err(|error| {
         tracing::error!(%error, "a stored format does not parse");
         StatusCode::INTERNAL_SERVER_ERROR.into_response()

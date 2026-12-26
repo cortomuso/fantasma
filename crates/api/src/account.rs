@@ -374,8 +374,10 @@ pub struct TeamScoreExport {
     team_id: Uuid,
     matchday: i16,
     run_version: i32,
-    #[schema(value_type = String, format = "uuid")]
-    fantavoti_set_id: Uuid,
+    /// Absent when the run was imported with the league.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    fantavoti_set_id: Option<Uuid>,
     /// The matchday the lineup that counted was submitted for; absent when none counted.
     #[serde(skip_serializing_if = "Option::is_none")]
     lineup_matchday: Option<i16>,

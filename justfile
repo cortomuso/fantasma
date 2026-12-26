@@ -55,6 +55,7 @@ prepare: pg
 
 openapi:
     cargo run -q -p fantasma -- openapi > api/openapi.json
+    cargo run -q -p fantasma-api --example league_schema > api/league-v1.schema.json
 
 smoke:
     scripts/smoke.sh
