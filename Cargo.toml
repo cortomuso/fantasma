@@ -67,14 +67,6 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# Formulas compile when rules are saved and evaluate in microseconds, so their parser is built
-# for size: it costs 1.4 MB of the image otherwise.
-[profile.release.package.cel]
-opt-level = "z"
-
-[profile.release.package.antlr4rust]
-opt-level = "z"
-
 # These run at startup, at sign-in, in the importer or when telemetry is sent, not on every request.
 # Building them for size saves 0.6 MB.
 [profile.release.package.clap_builder]
