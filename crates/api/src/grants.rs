@@ -68,6 +68,7 @@ async fn signed_in(state: &AppState, headers: &HeaderMap) -> Result<Uuid, Proble
 #[utoipa::path(
     get,
     path = "/account/grants",
+    operation_id = "list_grants",
     tag = "auth",
     params(GrantsQuery),
     responses(
@@ -108,6 +109,7 @@ pub async fn list(
 #[utoipa::path(
     delete,
     path = "/account/grants/{client_id}",
+    operation_id = "revoke_grant",
     tag = "auth",
     params(("client_id" = String, Path, format = "uuid", description = "The application to cut off")),
     responses(

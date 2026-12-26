@@ -206,7 +206,7 @@ fn api() -> OpenApiRouter<AppState> {
             registration::update,
             registration::delete
         ))
-        .routes(routes!(oidc::userinfo))
+        .routes(routes!(oidc::userinfo, oidc::userinfo_by_post))
 }
 
 /// Browser apps are public clients: they read metadata and trade codes for tokens cross-origin,
@@ -450,6 +450,7 @@ const SPEC_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-ag
 #[utoipa::path(
     get,
     path = "/openapi.json",
+    operation_id = "openapi",
     tag = "meta",
     responses(
         (status = 200, description = "This OpenAPI document", content_type = "application/json"),

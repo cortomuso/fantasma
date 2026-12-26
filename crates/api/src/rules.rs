@@ -168,6 +168,7 @@ fn views(versions: &[RulesVersion]) -> Result<Vec<RulesView>, Response> {
 #[utoipa::path(
     post,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/rules",
+    operation_id = "publish_rules",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -248,6 +249,7 @@ pub async fn publish(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/rules",
+    operation_id = "list_rules_versions",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -290,6 +292,7 @@ pub async fn versions(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/rules/{version}",
+    operation_id = "read_rules_version",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -327,6 +330,7 @@ pub async fn version(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/rules/matchdays/{matchday}",
+    operation_id = "read_matchday_rules",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -362,6 +366,7 @@ pub async fn for_matchday(
 #[utoipa::path(
     get,
     path = "/v1/rules/templates",
+    operation_id = "list_rules_templates",
     tag = "leagues",
     responses(
         (status = 200, description = "Every template, the default first", body = TemplatesView),

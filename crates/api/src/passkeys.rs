@@ -158,6 +158,7 @@ async fn signed_in_recently(state: &AppState, headers: &HeaderMap) -> Result<Ses
 #[utoipa::path(
     get,
     path = "/passkeys.js",
+    operation_id = "passkeys_script",
     tag = "auth",
     responses(
         (status = 200, description = "The script behind the passkey buttons on Fantasma's own pages", content_type = "text/javascript"),
@@ -186,6 +187,7 @@ pub async fn script(headers: HeaderMap) -> Response {
 #[utoipa::path(
     post,
     path = "/auth/passkey/options",
+    operation_id = "sign_in_with_passkey_options",
     tag = "auth",
     responses(
         (status = 200, description = "A challenge for `navigator.credentials.get`", body = Challenge),
@@ -228,6 +230,7 @@ pub async fn sign_in_options(
 #[utoipa::path(
     post,
     path = "/auth/passkey",
+    operation_id = "sign_in_with_passkey",
     tag = "auth",
     request_body = PasskeySignIn,
     responses(
@@ -301,6 +304,7 @@ pub async fn sign_in(
 #[utoipa::path(
     get,
     path = "/account/passkeys",
+    operation_id = "list_passkeys",
     tag = "auth",
     responses(
         (status = 200, description = "Every passkey on the account; there are at most 20", body = Passkeys),
@@ -327,6 +331,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<R
 #[utoipa::path(
     post,
     path = "/account/passkeys/options",
+    operation_id = "register_passkey_options",
     tag = "auth",
     responses(
         (status = 200, description = "A challenge for `navigator.credentials.create`", body = Challenge),
@@ -387,6 +392,7 @@ pub async fn register_options(
 #[utoipa::path(
     post,
     path = "/account/passkeys",
+    operation_id = "register_passkey",
     tag = "auth",
     request_body = NewPasskey,
     responses(
@@ -462,6 +468,7 @@ pub async fn register(
 #[utoipa::path(
     delete,
     path = "/account/passkeys/{id}",
+    operation_id = "remove_passkey",
     tag = "auth",
     params(("id" = String, Path, format = "uuid", description = "The passkey to remove")),
     responses(
@@ -511,6 +518,7 @@ pub struct RemoveForm {
 #[utoipa::path(
     post,
     path = "/account/passkeys/remove",
+    operation_id = "remove_passkey_form",
     tag = "auth",
     request_body(content = RemoveForm, content_type = "application/x-www-form-urlencoded"),
     responses(

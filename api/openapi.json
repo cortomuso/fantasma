@@ -34,7 +34,7 @@
         "tags": [
           "oidc"
         ],
-        "operationId": "configuration",
+        "operationId": "openid_configuration",
         "responses": {
           "200": {
             "description": "OpenID Connect discovery",
@@ -54,7 +54,7 @@
           "auth"
         ],
         "summary": "The signed-in account as JSON, or for browsers a page to manage it.",
-        "operationId": "account",
+        "operationId": "read_account",
         "parameters": [
           {
             "name": "after",
@@ -110,7 +110,7 @@
           "auth"
         ],
         "summary": "Deletes the signed-in account and everything Fantasma keeps about it. Applications lose\naccess at once: their refresh tokens go, and access tokens stop working at `/oauth/userinfo`.\nLeagues keep the account's past as \"Deleted user\", and its teams put their players back in the\npool with no refund; a league it owned passes to its longest-standing admin, else member, or is\ndeleted when nobody is left. What its publishers sent stays too, from a \"Deleted publisher\".",
-        "operationId": "delete",
+        "operationId": "delete_account",
         "responses": {
           "204": {
             "description": "Deleted; the session cookie is cleared",
@@ -152,7 +152,7 @@
           "auth"
         ],
         "summary": "The account page's withdraw button: what `DELETE /account/grants/{client_id}` does, for a form.",
-        "operationId": "withdraw",
+        "operationId": "withdraw_grant_form",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -186,7 +186,7 @@
           "auth"
         ],
         "summary": "The account page's delete button: what `DELETE /account` does, for a form.",
-        "operationId": "delete_form",
+        "operationId": "delete_account_form",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -223,7 +223,7 @@
           "auth"
         ],
         "summary": "Everything about the signed-in account, as a file to keep.",
-        "operationId": "export",
+        "operationId": "export_account",
         "responses": {
           "200": {
             "description": "The account's data, as an attachment",
@@ -262,7 +262,7 @@
           "auth"
         ],
         "summary": "The applications the signed-in user has allowed, and what each may do.",
-        "operationId": "list",
+        "operationId": "list_grants",
         "parameters": [
           {
             "name": "after",
@@ -315,7 +315,7 @@
           "auth"
         ],
         "summary": "Withdraws an application's access: its grant, refresh tokens and pending codes. Access tokens\nit already holds lapse within 15 minutes. The next sign-in through it asks for consent again.",
-        "operationId": "revoke",
+        "operationId": "revoke_grant",
         "parameters": [
           {
             "name": "client_id",
@@ -361,7 +361,7 @@
           "auth"
         ],
         "summary": "The signed-in user's passkeys, oldest first.",
-        "operationId": "list",
+        "operationId": "list_passkeys",
         "responses": {
           "200": {
             "description": "Every passkey on the account; there are at most 20",
@@ -390,7 +390,7 @@
           "auth"
         ],
         "summary": "Finishes adding a passkey: verifies the browser's answer and keeps the credential.",
-        "operationId": "register",
+        "operationId": "register_passkey",
         "requestBody": {
           "content": {
             "application/json": {
@@ -481,7 +481,7 @@
           "auth"
         ],
         "summary": "Starts adding a passkey to the signed-in account, which must have signed in recently.",
-        "operationId": "register_options",
+        "operationId": "register_passkey_options",
         "responses": {
           "200": {
             "description": "A challenge for `navigator.credentials.create`",
@@ -532,7 +532,7 @@
           "auth"
         ],
         "summary": "The account page's remove button: what `DELETE /account/passkeys/{id}` does, for a form.",
-        "operationId": "remove_form",
+        "operationId": "remove_passkey_form",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -566,7 +566,7 @@
           "auth"
         ],
         "summary": "Removes a passkey from the signed-in account; sessions it opened stay open.",
-        "operationId": "remove",
+        "operationId": "remove_passkey",
         "parameters": [
           {
             "name": "id",
@@ -718,7 +718,7 @@
         "tags": [
           "auth"
         ],
-        "operationId": "sign_in",
+        "operationId": "sign_in_with_magic_link",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -843,7 +843,7 @@
           "auth"
         ],
         "summary": "Finishes a passkey sign-in: verifies the browser's answer and opens a session.",
-        "operationId": "sign_in",
+        "operationId": "sign_in_with_passkey",
         "requestBody": {
           "content": {
             "application/json": {
@@ -922,7 +922,7 @@
           "auth"
         ],
         "summary": "Starts a sign-in with whichever passkey the browser offers; nobody is named up front.",
-        "operationId": "sign_in_options",
+        "operationId": "sign_in_with_passkey_options",
         "responses": {
           "200": {
             "description": "A challenge for `navigator.credentials.get`",
@@ -1131,7 +1131,7 @@
           "oidc"
         ],
         "summary": "RFC 7662, for resource servers: confidential clients only. Any of them may introspect access\ntokens; a refresh token is active only to the client it was issued to.",
-        "operationId": "introspect",
+        "operationId": "introspect_token",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -1172,7 +1172,7 @@
           "oidc"
         ],
         "summary": "Registers an application (RFC 7591). Open to anyone: users still consent to every client.",
-        "operationId": "register",
+        "operationId": "register_client",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1212,7 +1212,7 @@
         "tags": [
           "oidc"
         ],
-        "operationId": "read",
+        "operationId": "read_client",
         "parameters": [
           {
             "name": "client_id",
@@ -1257,7 +1257,7 @@
           "oidc"
         ],
         "summary": "Replaces the client's metadata (RFC 7592 §2.2). A public client stays public and a\nconfidential one keeps its secret.",
-        "operationId": "update",
+        "operationId": "update_client",
         "parameters": [
           {
             "name": "client_id",
@@ -1322,7 +1322,7 @@
           "oidc"
         ],
         "summary": "Deletes the client and with it every grant, code and refresh token it holds.",
-        "operationId": "delete",
+        "operationId": "delete_client",
         "parameters": [
           {
             "name": "client_id",
@@ -1362,7 +1362,7 @@
           "oidc"
         ],
         "summary": "RFC 7009. Revoking a refresh token ends its whole family, even when the token is a stale\ngeneration: holding one means the family leaked, as with replay detection on refresh. Access\ntokens are self-contained and live 15 minutes, so they cannot be revoked; the response says so.",
-        "operationId": "revoke",
+        "operationId": "revoke_token",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -1405,7 +1405,7 @@
         "tags": [
           "oidc"
         ],
-        "operationId": "token",
+        "operationId": "issue_token",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -1465,7 +1465,7 @@
         "tags": [
           "oidc"
         ],
-        "operationId": "userinfo",
+        "operationId": "read_userinfo",
         "responses": {
           "200": {
             "description": "Claims about the signed-in user, as the token's scopes allow",
@@ -1494,7 +1494,8 @@
         "tags": [
           "oidc"
         ],
-        "operationId": "userinfo",
+        "summary": "What the GET answers. The standard requires both.",
+        "operationId": "read_userinfo_by_post",
         "responses": {
           "200": {
             "description": "Claims about the signed-in user, as the token's scopes allow",
@@ -1525,7 +1526,7 @@
         "tags": [
           "meta"
         ],
-        "operationId": "spec",
+        "operationId": "openapi",
         "responses": {
           "200": {
             "description": "This OpenAPI document",
@@ -1544,7 +1545,7 @@
         "tags": [
           "auth"
         ],
-        "operationId": "script",
+        "operationId": "passkeys_script",
         "responses": {
           "200": {
             "description": "The script behind the passkey buttons on Fantasma's own pages",
@@ -1652,7 +1653,7 @@
           "leagues"
         ],
         "summary": "Joins the league an invite code belongs to.",
-        "operationId": "accept",
+        "operationId": "accept_invite",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1726,7 +1727,7 @@
           "leagues"
         ],
         "summary": "The caller's leagues, ordered by id.",
-        "operationId": "list",
+        "operationId": "list_leagues",
         "parameters": [
           {
             "name": "after",
@@ -1780,7 +1781,7 @@
           "leagues"
         ],
         "summary": "Creates a league; the caller becomes its owner.",
-        "operationId": "create",
+        "operationId": "create_league",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1833,7 +1834,7 @@
         "tags": [
           "leagues"
         ],
-        "operationId": "read",
+        "operationId": "read_league",
         "parameters": [
           {
             "name": "league_id",
@@ -1886,7 +1887,7 @@
           "leagues"
         ],
         "summary": "Deletes the league with everything in it. Owner only.",
-        "operationId": "delete",
+        "operationId": "delete_league",
         "parameters": [
           {
             "name": "league_id",
@@ -1939,7 +1940,7 @@
           "leagues"
         ],
         "summary": "Renames the league. Owner and admins.",
-        "operationId": "update",
+        "operationId": "update_league",
         "parameters": [
           {
             "name": "league_id",
@@ -2021,7 +2022,7 @@
           "leagues"
         ],
         "summary": "The league's invites that still admit someone. Owner and admins.",
-        "operationId": "invites",
+        "operationId": "list_invites",
         "parameters": [
           {
             "name": "league_id",
@@ -2247,7 +2248,7 @@
           "leagues"
         ],
         "summary": "The league's current members, ordered by id.",
-        "operationId": "members",
+        "operationId": "list_members",
         "parameters": [
           {
             "name": "league_id",
@@ -2394,7 +2395,7 @@
           "leagues"
         ],
         "summary": "Makes a member an admin or a plain member. Owner only.",
-        "operationId": "change_role",
+        "operationId": "change_member_role",
         "parameters": [
           {
             "name": "league_id",
@@ -2495,7 +2496,7 @@
           "leagues"
         ],
         "summary": "Hands the league to another member, who becomes owner; the caller stays on as admin.",
-        "operationId": "transfer",
+        "operationId": "transfer_league",
         "parameters": [
           {
             "name": "league_id",
@@ -2560,7 +2561,7 @@
           "leagues"
         ],
         "summary": "The registry seasons the league plays, ordered by id.",
-        "operationId": "seasons",
+        "operationId": "list_league_seasons",
         "parameters": [
           {
             "name": "league_id",
@@ -2633,7 +2634,7 @@
           "leagues"
         ],
         "summary": "Enters the league in a registry season. Owner and admins. The season starts with the default\ntemplate, Classic, as version 1 of its rules, from the first matchday.",
-        "operationId": "add_season",
+        "operationId": "add_league_season",
         "parameters": [
           {
             "name": "league_id",
@@ -3446,7 +3447,7 @@
           "leagues"
         ],
         "summary": "The league season's rules versions, oldest first.",
-        "operationId": "versions",
+        "operationId": "list_rules_versions",
         "parameters": [
           {
             "name": "league_id",
@@ -3528,7 +3529,7 @@
           "leagues"
         ],
         "summary": "Publishes a new version of the league season's rules. Owner and admins. The document is\nchecked whole: its shape, its numbers and its formulas.",
-        "operationId": "publish",
+        "operationId": "publish_rules",
         "parameters": [
           {
             "name": "league_id",
@@ -3639,7 +3640,7 @@
           "leagues"
         ],
         "summary": "The rules a matchday is played under: the newest version that applies from it or earlier.\nClients read the fantavoto formula here. It can change until the matchday starts.",
-        "operationId": "for_matchday",
+        "operationId": "read_matchday_rules",
         "parameters": [
           {
             "name": "league_id",
@@ -3713,7 +3714,7 @@
           "leagues"
         ],
         "summary": "One version of the rules. Versions never change, so this carries a strong `ETag`.",
-        "operationId": "version",
+        "operationId": "read_rules_version",
         "parameters": [
           {
             "name": "league_id",
@@ -3877,7 +3878,7 @@
           "leagues"
         ],
         "summary": "The league season's teams, ordered by id.",
-        "operationId": "list",
+        "operationId": "list_teams",
         "parameters": [
           {
             "name": "league_id",
@@ -3959,7 +3960,7 @@
           "leagues"
         ],
         "summary": "Creates a team for the league season. Members create their own; the owner and admins create\none for any member. Each member has at most one team per league season.",
-        "operationId": "create",
+        "operationId": "create_team",
         "parameters": [
           {
             "name": "league_id",
@@ -4060,7 +4061,7 @@
           "leagues"
         ],
         "summary": "A team with its roster, its credits left, its players of each role and whether the roster is\ncomplete, all under the league season's newest rules.",
-        "operationId": "read",
+        "operationId": "read_team",
         "parameters": [
           {
             "name": "league_id",
@@ -4133,7 +4134,7 @@
           "leagues"
         ],
         "summary": "The lineup that counts for the team on a matchday: the last one submitted for it, or else,\nwhen the rules carry it over, the one the latest earlier matchday had at this one's first\nkick-off. Before the first kick-off the rules may hide it from everyone but the member who\nplays the team, the owner and admins included.",
-        "operationId": "read",
+        "operationId": "read_lineup",
         "parameters": [
           {
             "name": "league_id",
@@ -4214,7 +4215,7 @@
           "leagues"
         ],
         "summary": "Submits the team's lineup for a matchday. The member who plays the team may until the\nmatchday's first kick-off; the owner and admins may for any team, and after it the lineup is\nrecorded as late. It is checked under the rules the matchday is played under, against the\nplayers the team held at the first kick-off, or holds now before it. Sending the current\nlineup again changes nothing and returns it.",
-        "operationId": "submit",
+        "operationId": "submit_lineup",
         "parameters": [
           {
             "name": "league_id",
@@ -4437,7 +4438,7 @@
           "leagues"
         ],
         "summary": "Records a player won at the auction on the team. Owner and admins. The player must be in the\nregistry season's squads and held by no team of the league season, and the team must afford\nthem within its roster's size and role quotas, under the league season's newest rules.",
-        "operationId": "buy",
+        "operationId": "buy_player",
         "parameters": [
           {
             "name": "league_id",
@@ -4547,7 +4548,7 @@
           "leagues"
         ],
         "summary": "Releases a player from the team back to the pool. Owner and admins. The team gets back the\nshare of the price that the league season's newest rules set.",
-        "operationId": "release",
+        "operationId": "release_player",
         "parameters": [
           {
             "name": "league_id",
@@ -4639,7 +4640,7 @@
           "leagues"
         ],
         "summary": "Trades players between two teams of the league season. Owner and admins. Each player moves\nfrom the team holding them to the other at the price paid for them, which the old team gets\nback in full and the new one pays. Afterwards both rosters must fit the league season's newest\nrules: their size, every role's max, and 1 credit kept for each place still empty.",
-        "operationId": "trade",
+        "operationId": "trade_players",
         "parameters": [
           {
             "name": "league_id",
@@ -5255,7 +5256,7 @@
           "leagues"
         ],
         "summary": "The rules templates leagues can start from. Public: they hold no league data.",
-        "operationId": "templates",
+        "operationId": "list_rules_templates",
         "responses": {
           "200": {
             "description": "Every template, the default first",

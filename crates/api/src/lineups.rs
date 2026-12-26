@@ -220,6 +220,7 @@ fn unfielded(unfielded: Unfielded<Uuid>, rules: &Lineup) -> Response {
 #[utoipa::path(
     put,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/lineups/{matchday}",
+    operation_id = "submit_lineup",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),
@@ -294,6 +295,7 @@ pub async fn submit(
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}/seasons/{league_season_id}/teams/{team_id}/lineups/{matchday}",
+    operation_id = "read_lineup",
     tag = "leagues",
     params(
         ("league_id" = String, Path, format = "uuid"),

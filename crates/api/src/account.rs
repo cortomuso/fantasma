@@ -67,6 +67,7 @@ fn wants_html(headers: &HeaderMap) -> bool {
 #[utoipa::path(
     get,
     path = "/account",
+    operation_id = "read_account",
     tag = "auth",
     params(AccountQuery),
     responses(
@@ -234,6 +235,7 @@ pub struct WithdrawForm {
 #[utoipa::path(
     post,
     path = "/account/apps/withdraw",
+    operation_id = "withdraw_grant_form",
     tag = "auth",
     request_body(content = WithdrawForm, content_type = "application/x-www-form-urlencoded"),
     responses(
@@ -552,6 +554,7 @@ impl From<AccountData> for AccountExport {
 #[utoipa::path(
     get,
     path = "/account/export",
+    operation_id = "export_account",
     tag = "auth",
     responses(
         (status = 200, description = "The account's data, as an attachment", body = AccountExport, headers(("content-disposition" = String, description = "attachment; filename=\"fantasma-account.json\""))),
@@ -591,6 +594,7 @@ pub async fn export(
 #[utoipa::path(
     delete,
     path = "/account",
+    operation_id = "delete_account",
     tag = "auth",
     responses(
         (status = 204, description = "Deleted; the session cookie is cleared", headers(("set-cookie" = String, description = "The cleared session"))),
@@ -638,6 +642,7 @@ pub struct DeleteForm {
 #[utoipa::path(
     post,
     path = "/account/delete",
+    operation_id = "delete_account_form",
     tag = "auth",
     request_body(content = DeleteForm, content_type = "application/x-www-form-urlencoded"),
     responses(
