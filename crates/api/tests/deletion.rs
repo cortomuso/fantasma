@@ -267,6 +267,7 @@ async fn exports_everything_but_secrets(pool: PgPool) {
             "matchday": 3,
             "version": 1,
             "fantavoti_set_id": set_id,
+            "imported": false,
             "rules_version": 1,
             "deadline": "2026-09-12T18:00:00Z",
             "requested_by": league.member_id,

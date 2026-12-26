@@ -1,0 +1,1163 @@
+{
+  "$comment": "SPDX-License-Identifier: CC0-1.0",
+  "$defs": {
+    "FileCompetition": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/Format"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rounds": {
+          "items": {
+            "$ref": "#/$defs/FileRound"
+          },
+          "type": "array"
+        },
+        "teams": {
+          "description": "Who takes part, in draw order, which for a cup is the seed order.",
+          "example": [
+            "s1t1",
+            "s1t2"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "format",
+        "created_at",
+        "teams",
+        "rounds"
+      ],
+      "type": "object"
+    },
+    "FileFormat": {
+      "enum": [
+        "fantasma.league"
+      ],
+      "type": "string"
+    },
+    "FileLeague": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "FileLineup": {
+      "additionalProperties": false,
+      "properties": {
+        "bench": {
+          "description": "In the order they come on.",
+          "example": [
+            "p3"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "late": {
+          "description": "Whether it was submitted once its matchday had started.",
+          "type": "boolean"
+        },
+        "matchday": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rules_version": {
+          "description": "The rules it was checked under.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "starters": {
+          "example": [
+            "p1",
+            "p2"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "submitted_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "submitted_by": {
+          "description": "The team's member, or the owner or an admin in their place.",
+          "example": "m1",
+          "type": "string"
+        },
+        "version": {
+          "description": "Counts the lineups the team submitted for that matchday.",
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "matchday",
+        "version",
+        "starters",
+        "bench",
+        "rules_version",
+        "late",
+        "submitted_by",
+        "submitted_at"
+      ],
+      "type": "object"
+    },
+    "FileMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "description": "Absent when the home team has a bye.",
+          "example": "s1t2",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "home": {
+          "example": "s1t1",
+          "type": "string"
+        },
+        "results": {
+          "description": "One for each run of the matchday that gave one, oldest first.",
+          "items": {
+            "$ref": "#/$defs/FileResult"
+          },
+          "type": "array"
+        },
+        "slot": {
+          "description": "Its place in the round.",
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slot",
+        "home",
+        "results"
+      ],
+      "type": "object"
+    },
+    "FileMember": {
+      "additionalProperties": false,
+      "description": "Someone who is or was in the league. Nothing here says which account they had.",
+      "properties": {
+        "id": {
+          "example": "m1",
+          "type": "string"
+        },
+        "joined_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "left_at": {
+          "description": "Absent while they are in the league.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "\"Deleted user\" when their account was deleted before the export.",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role",
+        "joined_at"
+      ],
+      "type": "object"
+    },
+    "FilePlace": {
+      "additionalProperties": false,
+      "properties": {
+        "player": {
+          "description": "The starter, or who came on from the bench.",
+          "example": "p1",
+          "type": "string"
+        },
+        "points": {
+          "example": 650,
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "player",
+        "points"
+      ],
+      "type": "object"
+    },
+    "FilePlayer": {
+      "additionalProperties": false,
+      "description": "A player as the football registry knows them. `source` and `source_id` name them on every\nserver.",
+      "properties": {
+        "id": {
+          "example": "p1",
+          "type": "string"
+        },
+        "licence": {
+          "description": "The licence the source publishes the entry under.",
+          "example": "CC0-1.0",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "example": "wikidata",
+          "type": "string"
+        },
+        "source_id": {
+          "example": "Q20010812",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "source_id",
+        "licence",
+        "name"
+      ],
+      "type": "object"
+    },
+    "FileRelease": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "refund": {
+          "description": "Credits the team got back, at most the price.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "refund"
+      ],
+      "type": "object"
+    },
+    "FileResult": {
+      "additionalProperties": false,
+      "properties": {
+        "away_goals": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "away_points": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "home_goals": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "home_points": {
+          "description": "Table points, which a knockout does not use.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "run_version": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run_version",
+        "home_goals",
+        "away_goals",
+        "home_points",
+        "away_points"
+      ],
+      "type": "object"
+    },
+    "FileRosterEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "acquired_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "player": {
+          "example": "p1",
+          "type": "string"
+        },
+        "price": {
+          "description": "Credits paid.",
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "released": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FileRelease",
+              "description": "Absent while the team holds the player."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/Position",
+          "description": "The player's role when they joined the team."
+        }
+      },
+      "required": [
+        "player",
+        "role",
+        "price",
+        "acquired_at"
+      ],
+      "type": "object"
+    },
+    "FileRound": {
+      "additionalProperties": false,
+      "properties": {
+        "matchday": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "matches": {
+          "description": "None in a competition without matches, and in a round of a cup nobody has reached.",
+          "items": {
+            "$ref": "#/$defs/FileMatch"
+          },
+          "type": "array"
+        },
+        "round": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "round",
+        "matchday",
+        "matches"
+      ],
+      "type": "object"
+    },
+    "FileRules": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_by": {
+          "description": "The member who published them.",
+          "example": "m1",
+          "type": "string"
+        },
+        "document": {
+          "$ref": "#/$defs/Rules",
+          "description": "It has a `schema_version` of its own."
+        },
+        "effective_from_matchday": {
+          "description": "They hold from this matchday until the one a later version starts from.",
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "version": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "effective_from_matchday",
+        "created_by",
+        "created_at",
+        "document"
+      ],
+      "type": "object"
+    },
+    "FileRun": {
+      "additionalProperties": false,
+      "description": "A matchday scored once. The newest version counts.",
+      "properties": {
+        "deadline": {
+          "description": "When the matchday started, as known when it was scored.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "matchday": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requested_by": {
+          "description": "The member who asked for it; absent when nobody had to.",
+          "example": "m1",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rules_version": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "scored_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "scores": {
+          "description": "One for each team there was.",
+          "items": {
+            "$ref": "#/$defs/FileScore"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "matchday",
+        "version",
+        "rules_version",
+        "deadline",
+        "scored_at",
+        "scores"
+      ],
+      "type": "object"
+    },
+    "FileScore": {
+      "additionalProperties": false,
+      "properties": {
+        "home_total": {
+          "description": "The total of the team when at home; absent when no match needed it.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lineup": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FileScoredLineup",
+              "description": "Absent when none counted, or when `withheld_lineups` has the team and the matchday."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "team": {
+          "example": "s1t1",
+          "type": "string"
+        },
+        "total": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "team",
+        "total"
+      ],
+      "type": "object"
+    },
+    "FileScoredLineup": {
+      "additionalProperties": false,
+      "description": "The lineup a team was scored with.",
+      "properties": {
+        "matchday": {
+          "description": "The matchday it was submitted for, earlier than the scored one when it was carried over.",
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "places": {
+          "description": "Who counted in the place of each starter, in the lineup's order; null where nobody did.",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/FilePlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "matchday",
+        "version",
+        "places"
+      ],
+      "type": "object"
+    },
+    "FileSeason": {
+      "additionalProperties": false,
+      "description": "A championship season the league plays. `source` and `source_id` name it on every server.",
+      "properties": {
+        "competitions": {
+          "description": "Oldest first.",
+          "items": {
+            "$ref": "#/$defs/FileCompetition"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "description": "When the league took it on.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "licence": {
+          "description": "The licence the source publishes the entry under.",
+          "example": "CC0-1.0",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rules": {
+          "description": "Every version, oldest first.",
+          "items": {
+            "$ref": "#/$defs/FileRules"
+          },
+          "type": "array"
+        },
+        "runs": {
+          "description": "Every time a matchday was scored, by matchday and version.",
+          "items": {
+            "$ref": "#/$defs/FileRun"
+          },
+          "type": "array"
+        },
+        "source": {
+          "example": "wikidata",
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "teams": {
+          "description": "Oldest first.",
+          "items": {
+            "$ref": "#/$defs/FileTeam"
+          },
+          "type": "array"
+        },
+        "withheld_lineups": {
+          "description": "What the member who exported the file could not see yet. Its lineups are left out of the\nteams, and out of the scores when the matchday was scored before its kick-off was put\nback.",
+          "items": {
+            "$ref": "#/$defs/WithheldLineup"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "source",
+        "source_id",
+        "licence",
+        "name",
+        "created_at",
+        "rules",
+        "teams",
+        "runs",
+        "competitions",
+        "withheld_lineups"
+      ],
+      "type": "object"
+    },
+    "FileTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "example": "s1t1",
+          "type": "string"
+        },
+        "lineups": {
+          "description": "Every version, by matchday.",
+          "items": {
+            "$ref": "#/$defs/FileLineup"
+          },
+          "type": "array"
+        },
+        "member": {
+          "description": "Who plays it.",
+          "example": "m1",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "roster": {
+          "description": "Everyone the team ever held, in the order it got them.",
+          "items": {
+            "$ref": "#/$defs/FileRosterEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "member",
+        "name",
+        "created_at",
+        "roster",
+        "lineups"
+      ],
+      "type": "object"
+    },
+    "Format": {
+      "description": "How a competition is played.",
+      "oneOf": [
+        {
+          "description": "Every team meets the others in turn, and points make the table.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "championship"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A knockout, after a group stage when there are `groups`. The winners meet again until one\nis left. A tie goes to the team with more goals, then with the higher total, then to the\nbetter seed.",
+          "properties": {
+            "groups": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Groups"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "enum": [
+                "cup"
+              ],
+              "type": "string"
+            },
+            "legs": {
+              "description": "The matches of each knockout tie. The better seed is at home in the last.",
+              "format": "int32",
+              "maximum": 2,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "legs",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Each matchday places the teams by their totals and gives points for it.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "formula_one"
+              ],
+              "type": "string"
+            },
+            "points": {
+              "description": "What each place gives, the first place first. They never increase, and a place beyond\nthem gives none.",
+              "items": {
+                "format": "int32",
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 50,
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "points",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Groups": {
+      "additionalProperties": false,
+      "description": "The group stage before the knockout. Teams enter the groups in seed order, forward then\nbackward.",
+      "properties": {
+        "count": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "legs": {
+          "description": "How many times each pair of a group meets.",
+          "format": "int32",
+          "maximum": 2,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "qualifiers": {
+          "description": "How many teams of each group go through.",
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "legs",
+        "qualifiers"
+      ],
+      "type": "object"
+    },
+    "Lineup": {
+      "additionalProperties": false,
+      "properties": {
+        "bench": {
+          "description": "Players on the bench, in the order they come on.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "formations": {
+          "description": "Allowed formations, defenders-midfielders-forwards, such as `3-4-3`.",
+          "example": [
+            "3-4-3",
+            "4-4-2"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/MissingLineup",
+              "description": "What a team without a lineup for a matchday plays. Required from version 3; earlier\nversions have none and reuse its last one."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "visibility": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LineupVisibility",
+              "description": "Who sees a lineup before its matchday starts. Required from version 3; earlier versions\nhave none and hide it until then."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "formations",
+        "bench"
+      ],
+      "type": "object"
+    },
+    "LineupVisibility": {
+      "description": "Who sees a lineup before its matchday starts. Afterwards the whole league does.",
+      "enum": [
+        "after_deadline",
+        "on_submission"
+      ],
+      "type": "string"
+    },
+    "MissingLineup": {
+      "description": "What a team without a lineup for a matchday plays.",
+      "enum": [
+        "reuse_last",
+        "none"
+      ],
+      "type": "string"
+    },
+    "Points": {
+      "additionalProperties": false,
+      "description": "League table points for a head-to-head result. Whole points: scores are in hundredths,\ntable points are not.",
+      "properties": {
+        "draw": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "loss": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "win": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "win",
+        "draw",
+        "loss"
+      ],
+      "type": "object"
+    },
+    "Position": {
+      "enum": [
+        "goalkeeper",
+        "defender",
+        "midfielder",
+        "forward"
+      ],
+      "type": "string"
+    },
+    "Quotas": {
+      "additionalProperties": false,
+      "description": "How many players of each role a roster holds, as `[min, max]`.",
+      "properties": {
+        "defender": {
+          "items": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "forward": {
+          "items": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "goalkeeper": {
+          "items": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "midfielder": {
+          "items": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "goalkeeper",
+        "defender",
+        "midfielder",
+        "forward"
+      ],
+      "type": "object"
+    },
+    "Releases": {
+      "additionalProperties": false,
+      "properties": {
+        "refund_percent": {
+          "description": "The share of a released player's price the team gets back, 0 to 100, rounded down to a\nwhole credit.",
+          "format": "int32",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "refund_percent"
+      ],
+      "type": "object"
+    },
+    "Role": {
+      "enum": [
+        "owner",
+        "admin",
+        "member"
+      ],
+      "type": "string"
+    },
+    "Roster": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "description": "Credits each team has at the auction.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "roles": {
+          "$ref": "#/$defs/Quotas"
+        },
+        "size": {
+          "description": "Players in a full roster.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "budget",
+        "size",
+        "roles"
+      ],
+      "type": "object"
+    },
+    "Rules": {
+      "additionalProperties": false,
+      "properties": {
+        "fantavoto": {
+          "description": "CEL over one player's match: `vote`, `goals`, `assists`, `penalties_scored`,\n`penalties_missed`, `penalties_saved`, `own_goals`, `yellow_cards`, `red_cards`,\n`goals_conceded`, `clean_sheet`, `role`. `goals` counts every goal, penalties included;\n`penalties_scored` counts the ones from the spot. Returns hundredths. Clients evaluate it\nwith their own data; Fantasma never does.",
+          "type": "string"
+        },
+        "lineup": {
+          "$ref": "#/$defs/Lineup"
+        },
+        "match_result": {
+          "description": "CEL over `home_total` and `away_total`. Returns `{'home': goals, 'away': goals}`.",
+          "type": "string"
+        },
+        "points": {
+          "$ref": "#/$defs/Points"
+        },
+        "releases": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Releases",
+              "description": "What a team gets back for a player it releases. Required from version 2; version 1 has\nnone and refunds nothing."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "roster": {
+          "$ref": "#/$defs/Roster"
+        },
+        "schema_version": {
+          "description": "1 to 4. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`,\nversion 4 `tie_breakers`.",
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "substitutions": {
+          "$ref": "#/$defs/Substitutions"
+        },
+        "team_score": {
+          "description": "CEL over `players` and `home`. `players` are those who count after substitutions, eleven\nor fewer, each `{role, fantavoto}`, from the goalkeeper to the forwards and the best first\nwithin a role. Returns the team's total in hundredths.",
+          "type": "string"
+        },
+        "tie_breakers": {
+          "description": "What orders the teams level on points in a head-to-head table: each of the four once, the\nfirst to apply first. Required from version 4; earlier versions have none and use `total`,\n`head_to_head`, `goal_difference`, `goals_scored`.",
+          "items": {
+            "$ref": "#/$defs/TieBreaker"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "roster",
+        "lineup",
+        "substitutions",
+        "fantavoto",
+        "team_score",
+        "match_result",
+        "points"
+      ],
+      "type": "object"
+    },
+    "Substitutions": {
+      "description": "How the bench covers starters who did not play.",
+      "oneOf": [
+        {
+          "description": "Bench players who played come on in bench order, up to `max`, each for the first starter\nin the lineup who is still absent and whom they may replace. One who may replace nobody\nis passed over, and a starter nobody replaces leaves the team short.\n\nWith `same_role` a player replaces only their own role. Without it a goalkeeper still\nreplaces only a goalkeeper, and the players on the pitch must fit in an allowed formation\nor the one that started, counting no absent starter. When a 4-4-2 loses a defender and a\nmidfielder, a forward may come on, since 3-3-3 fits in 3-4-3; then a second one may not,\nsince no formation has room for 3-3-4.",
+          "properties": {
+            "max": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "same_role": {
+              "type": "boolean"
+            },
+            "strategy": {
+              "enum": [
+                "bench_order"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "max",
+            "same_role",
+            "strategy"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TieBreaker": {
+      "description": "What sets apart teams level on points in a head-to-head table, the higher first: `total`, the\nfantavoti of their matches; `head_to_head`, the points in the matches among the teams still\nlevel when it applies; `goal_difference`; or `goals_scored`.",
+      "enum": [
+        "total",
+        "head_to_head",
+        "goal_difference",
+        "goals_scored"
+      ],
+      "type": "string"
+    },
+    "WithheldLineup": {
+      "additionalProperties": false,
+      "properties": {
+        "matchday": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "team": {
+          "example": "s1t1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "team",
+        "matchday"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A fantacalcio league and its whole history, to keep, read or move to another server. Ids mean\nsomething only inside the file. Points and totals are integers, in hundredths. Fields this\nschema does not name are refused.",
+  "properties": {
+    "exported_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "exported_from": {
+      "description": "The server that says it wrote the file. Anyone can edit a file, so this proves nothing.",
+      "example": "https://fantasma.example",
+      "type": "string"
+    },
+    "format": {
+      "$ref": "#/$defs/FileFormat"
+    },
+    "league": {
+      "$ref": "#/$defs/FileLeague"
+    },
+    "members": {
+      "description": "Everyone who was ever in the league, in the order they joined.",
+      "items": {
+        "$ref": "#/$defs/FileMember"
+      },
+      "type": "array"
+    },
+    "players": {
+      "description": "Every player the rosters name, with where their entry in the football registry is from.",
+      "items": {
+        "$ref": "#/$defs/FilePlayer"
+      },
+      "type": "array"
+    },
+    "seasons": {
+      "description": "Oldest first.",
+      "items": {
+        "$ref": "#/$defs/FileSeason"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "Rises with every new field.",
+      "format": "int32",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "exported_at",
+    "exported_from",
+    "league",
+    "members",
+    "players",
+    "seasons"
+  ],
+  "title": "Fantasma league file, version 1",
+  "type": "object"
+}

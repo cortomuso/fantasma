@@ -127,14 +127,14 @@ pub struct LineupVersionsPage {
 }
 
 /// A member reading lineups of one league season.
-struct Viewer {
+pub(crate) struct Viewer {
     member_id: Uuid,
     /// The rules read so far, by version.
     rules: HashMap<i32, Lineup>,
 }
 
 impl Viewer {
-    fn new(member_id: Uuid) -> Self {
+    pub(crate) fn new(member_id: Uuid) -> Self {
         Self {
             member_id,
             rules: HashMap::new(),
@@ -148,6 +148,20 @@ impl Viewer {
         })
     }
 
+    /// Whether this member sees a lineup of the team `played_by` plays, checked under version
+    /// `rules_version` of the rules, for a matchday that has `started` or not.
+    pub(crate) fn sees(
+        &mut self,
+        played_by: Uuid,
+        rules_version: i32,
+        document: &str,
+        started: bool,
+    ) -> Result<bool, Response> {
+        Ok(self.member_id == played_by
+            || started
+            || self.rules(rules_version, document)?.visibility() == LineupVisibility::OnSubmission)
+    }
+
     /// The lineup of the team `played_by` plays, unless it is still hidden from this member.
     fn show(
         &mut self,
@@ -159,10 +173,7 @@ impl Viewer {
             rules,
             started,
         } = judged;
-        let visible = self.member_id == played_by
-            || started
-            || self.rules(lineup.rules_version, &rules)?.visibility()
-                == LineupVisibility::OnSubmission;
+        let visible = self.sees(played_by, lineup.rules_version, &rules, started)?;
         Ok(visible.then(|| lineup.into()))
     }
 

@@ -6,6 +6,7 @@ mod export;
 mod fantavoti;
 mod following;
 mod grants;
+mod league_data;
 mod leagues;
 mod lineups;
 mod oidc;
@@ -41,6 +42,11 @@ pub use fantavoti::{
 };
 pub use following::{Followed, FollowedPublisher, LeagueFantavoti, NeededFormula, NeededFormulas};
 pub use grants::{Gone, Grant};
+pub use league_data::{
+    LeagueData, LeagueMemberRecord, LeagueSeasonRecord, MatchRecord, PlayerRecord, ResultRecord,
+    RosterRecord, RoundRecord, RulesRecord, SeasonCompetition, SeasonLineup, SeasonRun, SeasonTeam,
+    TeamRunScore,
+};
 pub use leagues::{
     AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Refusal, Role,
 };

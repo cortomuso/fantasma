@@ -3,7 +3,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgExecutor};
 
 use crate::changes::{Change, record};
 use crate::teams::release_departed;
@@ -260,6 +260,27 @@ pub(crate) fn permitted(
     }
 }
 
+/// The league as `account_id` sees it, if they are a member.
+pub(crate) async fn my_league(
+    executor: impl PgExecutor<'_>,
+    account_id: Uuid,
+    league_id: Uuid,
+) -> Result<Option<MyLeague>, Error> {
+    Ok(sqlx::query_as!(
+        MyLeague,
+        r#"SELECT leagues.id, leagues.name, leagues.created_at,
+                      league_members.id AS member_id, league_members.role AS "role: Role",
+                      leagues.last_change
+               FROM league_members JOIN leagues ON leagues.id = league_members.league_id
+               WHERE league_members.account_id = $1 AND league_members.league_id = $2
+                 AND league_members.left_at IS NULL"#,
+        account_id,
+        league_id,
+    )
+    .fetch_optional(executor)
+    .await?)
+}
+
 /// The league as the current member `member_id`, whose role is `role`, sees it.
 async fn league_as_seen(
     conn: &mut PgConnection,
@@ -322,19 +343,7 @@ impl Db {
         account_id: Uuid,
         league_id: Uuid,
     ) -> Result<Option<MyLeague>, Error> {
-        Ok(sqlx::query_as!(
-            MyLeague,
-            r#"SELECT leagues.id, leagues.name, leagues.created_at,
-                      league_members.id AS member_id, league_members.role AS "role: Role",
-                      leagues.last_change
-               FROM league_members JOIN leagues ON leagues.id = league_members.league_id
-               WHERE league_members.account_id = $1 AND league_members.league_id = $2
-                 AND league_members.left_at IS NULL"#,
-            account_id,
-            league_id,
-        )
-        .fetch_optional(self.write())
-        .await?)
+        my_league(self.write(), account_id, league_id).await
     }
 
     /// A page of the leagues `account_id` belongs to, ordered by league, after `after`.

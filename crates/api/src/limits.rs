@@ -17,8 +17,8 @@ use tokio::sync::Mutex;
 use tower::{Layer, Service};
 use uuid::Uuid;
 
-use crate::Problem;
 use crate::auth::unavailable;
+use crate::{LEAGUE_SCHEMA, Problem};
 
 /// Every request this API takes is a small form or JSON document.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -55,8 +55,10 @@ const CLASSES: [Class; 6] = [
 impl Class {
     /// `None` exempts the request: probes, the spec and discovery metadata, which caches absorb.
     fn of(method: &Method, path: &str) -> Option<Self> {
-        if matches!(path, "/healthz" | "/readyz" | "/openapi.json")
-            || path.starts_with("/.well-known/")
+        if matches!(
+            path,
+            "/healthz" | "/readyz" | "/openapi.json" | LEAGUE_SCHEMA
+        ) || path.starts_with("/.well-known/")
         {
             return None;
         }
@@ -344,6 +346,7 @@ mod tests {
     fn classifies_requests() {
         assert_eq!(Class::of(&Method::GET, "/healthz"), None);
         assert_eq!(Class::of(&Method::GET, "/.well-known/jwks.json"), None);
+        assert_eq!(Class::of(&Method::GET, LEAGUE_SCHEMA), None);
         assert_eq!(
             Class::of(&Method::POST, "/auth/email"),
             Some(Class::SignInEmail)

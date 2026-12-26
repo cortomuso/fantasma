@@ -86,7 +86,8 @@ pub struct TeamScoreRecord {
     pub team_id: Uuid,
     pub matchday: i16,
     pub run_version: i32,
-    pub fantavoti_set_id: Uuid,
+    /// `None` for a run imported with the league.
+    pub fantavoti_set_id: Option<Uuid>,
     /// The matchday and the version of the lineup that counted.
     pub lineup: Option<(i16, i32)>,
     /// In hundredths.

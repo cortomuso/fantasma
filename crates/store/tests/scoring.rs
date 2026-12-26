@@ -582,7 +582,7 @@ async fn the_first_final_set_scores_a_matchday_and_later_ones_only_mark_it(pool:
         panic!("one matchday: {processed:?}")
     };
     let automatic = run(processed);
-    assert_eq!((automatic.version, automatic.set_id), (1, first.id));
+    assert_eq!((automatic.version, automatic.set_id), (1, Some(first.id)));
     assert_eq!(automatic.requested_by, None);
     assert_eq!(
         f.scored(1).await,
@@ -602,7 +602,10 @@ async fn the_first_final_set_scores_a_matchday_and_later_ones_only_mark_it(pool:
     );
 
     let accepted = requested(&f.request(f.mario, 1, correction.id).await);
-    assert_eq!((accepted.version, accepted.set_id), (2, correction.id));
+    assert_eq!(
+        (accepted.version, accepted.set_id),
+        (2, Some(correction.id))
+    );
     assert_eq!(f.scored(1).await.2, f.totals(650, 650));
 }
 
@@ -748,7 +751,7 @@ async fn a_league_that_cannot_be_scored_says_why_and_holds_nobody_up(pool: PgPoo
     let correction = f.publish_final(1, 650).await;
     let processed = drain(&f.db).await;
     assert_eq!(processed.len(), 1);
-    assert_eq!(run(&processed[0]).set_id, correction.id);
+    assert_eq!(run(&processed[0]).set_id, Some(correction.id));
     assert_eq!(f.scored(1).await.2, f.totals(650, 650));
 }
 
@@ -1403,7 +1406,7 @@ async fn following_a_publisher_while_it_publishes_misses_no_set(pool: PgPool) {
     assert_eq!(f.matchday(1).await.state, MatchdayState::Queued);
     let processed = drain(&f.db).await;
     assert_eq!(processed.len(), 1);
-    assert_eq!(run(&processed[0]).set_id, set.id);
+    assert_eq!(run(&processed[0]).set_id, Some(set.id));
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -1444,7 +1447,7 @@ async fn a_newer_set_during_a_run_marks_the_matchday(pool: PgPool) {
             set
         })
         .await;
-    assert_ne!(run(&scored).set_id, correction.id);
+    assert_ne!(run(&scored).set_id, Some(correction.id));
     // The set was queued while the run was not there to see.
     assert_eq!(drain(&f.db).await, [Processed::Nothing]);
     assert_eq!(
@@ -1487,7 +1490,7 @@ async fn a_newer_set_during_a_run_that_fails_is_scored(pool: PgPool) {
     );
     let processed = drain(&f.db).await;
     assert_eq!(processed.len(), 1);
-    assert_eq!(run(&processed[0]).set_id, correction.id);
+    assert_eq!(run(&processed[0]).set_id, Some(correction.id));
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -1665,7 +1668,7 @@ async fn an_account_exports_the_runs_it_asked_for_and_what_its_teams_got(pool: P
         team_id: f.marios.id,
         matchday: 1,
         run_version: run.version,
-        fantavoti_set_id: set.id,
+        fantavoti_set_id: Some(set.id),
         lineup: Some((1, 1)),
         total,
         home_total: None,

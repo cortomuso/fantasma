@@ -166,7 +166,8 @@ pub enum Requested {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Run {
     pub version: i32,
-    pub set_id: Uuid,
+    /// `None` for a run imported with the league.
+    pub set_id: Option<Uuid>,
     pub rules_version: i32,
     /// When the matchday started, as known when it was scored.
     pub deadline: OffsetDateTime,
@@ -685,7 +686,7 @@ impl Current {
     fn outdated(&self, run: &Run) -> Vec<Outdated> {
         [
             (
-                self.final_set_id.is_some_and(|id| id != run.set_id),
+                self.final_set_id.is_some_and(|id| Some(id) != run.set_id),
                 Outdated::Fantavoti,
             ),
             (self.unused_lineups, Outdated::Lineups),
@@ -749,7 +750,7 @@ async fn current(
         run: (|| {
             Some(Run {
                 version: row.version?,
-                set_id: row.set_id?,
+                set_id: row.set_id,
                 rules_version: row.run_rules_version?,
                 deadline: row.deadline?,
                 requested_by: row.requested_by,

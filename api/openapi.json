@@ -1582,6 +1582,26 @@
         }
       }
     },
+    "/schemas/league/v1.json": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "The JSON Schema of the league file `/v1/leagues/{league_id}/export` returns. It is in the\npublic domain (CC0-1.0), so any tool may read and write the format.",
+        "operationId": "league_file_schema",
+        "responses": {
+          "200": {
+            "description": "A JSON Schema, draft 2020-12",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {
+            "description": "The cached document is current"
+          }
+        }
+      }
+    },
     "/v1/clubs/{id}": {
       "get": {
         "tags": [
@@ -2089,6 +2109,76 @@
           },
           "410": {
             "description": "Some of the changes after `after` are no longer kept; start again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/export": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The whole league as one open file, to keep or to move to another server. Owner and admins.\nIts schema is at `/schemas/league/v1.json`. Every version of the rules, the lineups and the\nresults is in it, and players the teams released. Lineups the caller may not see yet are left\nout and listed in `withheld_lineups`, for the owner and admins too. It has the names members\ngo by in the league, and no account ids, emails or fantavoti sets. A file exported before a\nmember deleted their account still has their name: Fantasma cannot reach that copy, so\nwhoever holds it answers for it.",
+        "operationId": "export_league",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The league, as an attachment in the format of `/schemas/league/v1.json`",
+            "headers": {
+              "content-disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment; filename=\"fantasma-league.json\""
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league, or the caller is not in it",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9846,7 +9936,7 @@
         "description": "What a league matchday was scored with. It never changes.",
         "required": [
           "version",
-          "fantavoti_set_id",
+          "imported",
           "rules_version",
           "deadline",
           "scored_at"
@@ -9858,8 +9948,16 @@
             "description": "When the matchday started, as known when it was scored. The rosters, their roles and the\nlineups carried over are those of this moment."
           },
           "fantavoti_set_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent when `imported`."
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Whether the run came with the league from another server, which kept the fantavoti. This\nserver did not compute it."
           },
           "requested_by": {
             "type": [
@@ -10400,14 +10498,17 @@
           "team_id",
           "matchday",
           "run_version",
-          "fantavoti_set_id",
           "total",
           "scored_at"
         ],
         "properties": {
           "fantavoti_set_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent when the run was imported with the league."
           },
           "home_total": {
             "type": [

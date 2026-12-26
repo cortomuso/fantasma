@@ -40,8 +40,13 @@ pub struct RunView {
     /// Counts the times the matchday was scored; the newest counts.
     #[schema(minimum = 1)]
     version: i32,
-    #[schema(value_type = String, format = "uuid")]
-    fantavoti_set_id: Uuid,
+    /// Absent when `imported`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    fantavoti_set_id: Option<Uuid>,
+    /// Whether the run came with the league from another server, which kept the fantavoti. This
+    /// server did not compute it.
+    imported: bool,
     rules_version: i32,
     /// When the matchday started, as known when it was scored. The rosters, their roles and the
     /// lineups carried over are those of this moment.
@@ -62,6 +67,7 @@ impl From<Run> for RunView {
         Self {
             version: run.version,
             fantavoti_set_id: run.set_id,
+            imported: run.set_id.is_none(),
             rules_version: run.rules_version,
             deadline: run.deadline,
             requested_by: run.requested_by,
