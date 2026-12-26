@@ -384,6 +384,33 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_over_a_map_the_samples_miss_fails_for_the_same_reason_every_time() {
+        let lineup = fielded(&FOUR_FOUR_TWO, &BENCH);
+        let fantavoti = sixes(&lineup, &[(31, Some(1000))]);
+        for (branch, expected) in [
+            (
+                "players[0].map(key, key == 'role' ? 1 : 2)[0]",
+                "cannot loop over a map",
+            ),
+            ("players[0] + 1", "Unsupported binary operator"),
+            ("players[0].sum()", "Unexpected type"),
+        ] {
+            let mut rules = classic();
+            rules.team_score = format!("players.exists(p, p.fantavoto > 900) ? {branch} : 0");
+            let rules = rules.check().expect("no sample reaches the branch");
+            let reasons: BTreeSet<String> = (0..64)
+                .map(|_| {
+                    score_team(&rules, Some(&lineup), &fantavoti, false)
+                        .expect_err(branch)
+                        .to_string()
+                })
+                .collect();
+            assert_eq!(reasons.len(), 1, "{branch}: {reasons:?}");
+            assert!(reasons.iter().all(|reason| reason.contains(expected)));
+        }
+    }
+
+    #[test]
     fn the_formula_sees_who_counts_from_goalkeeper_to_forwards_and_best_first() {
         let mut rules = classic();
         rules.team_score = [

@@ -1,12 +1,17 @@
 //! League formulas in CEL. A formula fills one hook of the scoring pipeline and sees only that
-//! hook's variables; Fantasma adds `sum()` on lists and `goals(total, threshold, step)`.
+//! hook's variables; Fantasma adds `sum()` on lists and `goals(total, threshold, step)`, and
+//! refuses loops over maps, whose order changes from one evaluation to the next.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
+use cel::common::ast::{CallExpr, EntryExpr, Expr, MapExpr, StructExpr};
+use cel::common::types::{DYN_TYPE, Kind};
+use cel::common::value::CowVal;
 use cel::objects::{Key, Map};
-use cel::{Context, Env, ExecutionError, Program, RuntimeOptions, Value};
+use cel::parser::Expression;
+use cel::{Context, Env, ExecutionError, RuntimeOptions, Value};
 
 /// Longer formulas are refused before parsing.
 pub const MAX_SOURCE: usize = 4096;
@@ -15,6 +20,8 @@ const COMPILE_STACK: usize = 64 * 1024 * 1024;
 /// Comprehension iterations one evaluation may run, across every `map`, `filter` and `all`.
 /// Saving rules evaluates `team_score` two dozen times, so this bounds that too.
 pub const MAX_ITERATIONS: u64 = 1_000;
+/// The function every loop passes its range through. No formula can spell the name.
+const LOOP_RANGE: &str = "@loop_range";
 
 /// Where a formula plugs into scoring, and so what it can see and must return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,8 +124,71 @@ pub struct Performance {
 static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
     let mut env = Env::stdlib();
     env.set_options(RuntimeOptions::default().with_max_iterations(MAX_ITERATIONS));
+    env.add_overload(LOOP_RANGE, LOOP_RANGE, vec![DYN_TYPE], loop_range)
+        .expect("the name is Fantasma's own");
     Arc::new(env)
 });
+
+fn loop_range<'b, 'v>(mut args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
+    let range = args.remove(0);
+    if range.get_type().kind() == Kind::Map {
+        return Err(ExecutionError::function_error(
+            "loop",
+            "cannot loop over a map, only over a list",
+        ));
+    }
+    Ok(range)
+}
+
+/// Passes the range of every loop in `expression` through [`loop_range`].
+fn guard_loops(expression: &mut Expression) {
+    match &mut expression.expr {
+        Expr::Comprehension(each) => {
+            let range = std::mem::take(&mut each.iter_range);
+            each.iter_range = Expression {
+                id: range.id,
+                expr: Expr::Call(CallExpr {
+                    func_name: LOOP_RANGE.to_owned(),
+                    target: None,
+                    args: vec![range],
+                }),
+            };
+            guard_loops(&mut each.iter_range);
+            guard_loops(&mut each.accu_init);
+            guard_loops(&mut each.loop_cond);
+            guard_loops(&mut each.loop_step);
+            guard_loops(&mut each.result);
+        }
+        Expr::Call(call) => {
+            let target = call.target.as_deref_mut().into_iter();
+            target.chain(&mut call.args).for_each(guard_loops);
+        }
+        Expr::List(list) => list.elements.iter_mut().for_each(guard_loops),
+        Expr::Map(MapExpr { entries }) | Expr::Struct(StructExpr { entries, .. }) => {
+            for entry in entries {
+                match &mut entry.expr {
+                    EntryExpr::MapEntry(entry) => {
+                        guard_loops(&mut entry.key);
+                        guard_loops(&mut entry.value);
+                    }
+                    EntryExpr::StructField(field) => guard_loops(&mut field.value),
+                }
+            }
+        }
+        Expr::Select(select) => guard_loops(&mut select.operand),
+        Expr::Unspecified | Expr::Ident(_) | Expr::Literal(_) => {}
+    }
+}
+
+/// `error` as text, cut where the first map opens: cel prints the values an operation failed on,
+/// and a map's entries in an order that changes from one evaluation to the next.
+fn reason(error: &ExecutionError) -> String {
+    let mut text = error.to_string();
+    if let Some((before, _)) = text.split_once("Map(") {
+        text = format!("{before}Map(…");
+    }
+    text
+}
 
 /// The goals a total is worth: none under `threshold`, then one more every `step`.
 fn goals(total: i64, threshold: i64, step: i64) -> Result<i64, ExecutionError> {
@@ -165,7 +235,7 @@ fn root() -> Context<'static, 'static> {
 #[derive(Debug)]
 pub struct Formula {
     hook: Hook,
-    program: Program,
+    expression: Expression,
 }
 
 impl Formula {
@@ -188,10 +258,11 @@ impl Formula {
     }
 
     fn compile_here(hook: Hook, source: &str) -> Result<Self, FormulaError> {
-        let program = ENV
-            .compile(source)
+        let mut expression = ENV
+            .parser()
+            .parse(source)
             .map_err(|error| FormulaError::Syntax(error.to_string()))?;
-        if let Some(unknown) = program
+        if let Some(unknown) = expression
             .references()
             .variables()
             .into_iter()
@@ -199,7 +270,8 @@ impl Formula {
         {
             return Err(FormulaError::UnknownVariable(unknown.to_owned()));
         }
-        let formula = Self { hook, program };
+        guard_loops(&mut expression);
+        let formula = Self { hook, expression };
         formula.check()?;
         Ok(formula)
     }
@@ -251,9 +323,8 @@ impl Formula {
         ROOT.with(|root| {
             let mut scope = root.new_inner_scope();
             bind(&mut scope);
-            self.program
-                .execute(&scope)
-                .map_err(|error| FormulaError::Evaluation(error.to_string()))
+            Value::resolve(&self.expression, &scope)
+                .map_err(|error| FormulaError::Evaluation(reason(&error)))
         })
     }
 
@@ -343,6 +414,8 @@ impl Formula {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::Role;
 
@@ -522,5 +595,152 @@ mod tests {
             Formula::compile(Hook::TeamScore, &explosive),
             Err(FormulaError::Evaluation(_))
         ));
+    }
+
+    /// Compiles `source` and evaluates it on the values its hook is checked with.
+    fn evaluate(hook: Hook, source: &str) -> Result<i64, FormulaError> {
+        let formula = Formula::compile(hook, source)?;
+        match hook {
+            Hook::Fantavoto => formula.fantavoto(&Performance {
+                vote: 600,
+                role: Some(Role::Midfielder),
+                ..Performance::default()
+            }),
+            Hook::TeamScore => formula.team_score(&eleven(600), true),
+            Hook::MatchResult => formula.match_result(6600, 6600).map(|(home, _)| home),
+        }
+    }
+
+    #[test]
+    fn the_order_of_a_map_never_reaches_a_result() {
+        for (hook, source) in [
+            (
+                Hook::TeamScore,
+                "players.size() == 0 ? 0 : players[0].map(key, key == 'role' ? 1 : 2)[0]",
+            ),
+            (
+                Hook::Fantavoto,
+                "{'a': 1, 'b': 2}.filter(key, true)[0] == 'a' ? 1 : 2",
+            ),
+            (
+                Hook::MatchResult,
+                "{'home': {'a': 1, 'b': 2}.map(key, true, key == 'a' ? 1 : 2)[0], 'away': 0}",
+            ),
+            (Hook::Fantavoto, "vote + {'a': 1, 'b': 2}"),
+            (Hook::Fantavoto, "goals({'a': 1, 'b': 2}, 1, 1)"),
+        ] {
+            let outcomes: BTreeSet<String> = (0..64)
+                .map(|_| format!("{:?}", evaluate(hook, source)))
+                .collect();
+            assert_eq!(outcomes.len(), 1, "{source}: {outcomes:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_over_a_map_is_refused() {
+        let loops = [
+            "RANGE.all(key, true) ? 1 : 0",
+            "RANGE.exists(key, true) ? 1 : 0",
+            "RANGE.exists_one(key, true) ? 1 : 0",
+            "RANGE.existsOne(key, true) ? 1 : 0",
+            "RANGE.map(key, 1).size()",
+            "RANGE.map(key, true, 1).size()",
+            "RANGE.filter(key, true).size()",
+        ];
+        let anywhere = [
+            "LOOP",
+            "[LOOP].size()",
+            "[1].map(n, LOOP)[0]",
+            "[1].filter(n, LOOP == n).size()",
+            "[LOOP].map(n, n)[0]",
+            "{'a': LOOP}.a",
+            "{LOOP: 1}.size()",
+            "goals(LOOP, 1, 1)",
+            "(LOOP) > 0 ? 1 : 0",
+            "{'a': 1}[?string(LOOP)].hasValue() ? 1 : 0",
+            "{'m': 1}.?m.optMap(n, LOOP).value()",
+            "{'m': {'n': 1}}.?m.optFlatMap(n, {'a': LOOP}.?a).value()",
+        ];
+        let written = "{'a': 1, 'b': 2}";
+        let built = "[1].map(n, {'a': n, 'b': n})[0]";
+        for (hook, ranges) in [
+            (Hook::Fantavoto, &[written, built][..]),
+            (Hook::TeamScore, &["players[0]", written, built]),
+            (Hook::MatchResult, &[written, built]),
+        ] {
+            for range in ranges {
+                for place in anywhere {
+                    for each in loops {
+                        let mut source = place.replace("LOOP", &each.replace("RANGE", range));
+                        if hook == Hook::MatchResult {
+                            source = format!("{{'home': {source}, 'away': 0}}");
+                        }
+                        let error = Formula::compile(hook, &source)
+                            .expect_err(&source)
+                            .to_string();
+                        assert!(
+                            error.contains("cannot loop over a map"),
+                            "{source}: {error}"
+                        );
+                    }
+                }
+            }
+        }
+        for source in [
+            "{'a': 1}.all(key, value, true) ? 1 : 0",
+            "{'a': 1}.exists(key, value, true) ? 1 : 0",
+            "{'a': 1}.exists_one(key, value, true) ? 1 : 0",
+            "{'a': 1}.transformList(key, value, 1).size()",
+            "{'a': 1}.transformMap(key, value, 1).size()",
+        ] {
+            assert!(
+                Formula::compile(Hook::Fantavoto, source).is_err(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn maps_can_be_read_measured_and_compared() {
+        for (hook, source, expected) in [
+            (
+                Hook::TeamScore,
+                "players.map(p, p.fantavoto + p['fantavoto']).sum()",
+                13200,
+            ),
+            (
+                Hook::TeamScore,
+                "players.filter(p, 'role' in p && !('vote' in p)).size()",
+                11,
+            ),
+            (
+                Hook::TeamScore,
+                "players.filter(p, has(p.role) && !has(p.vote)).size()",
+                11,
+            ),
+            (
+                Hook::TeamScore,
+                "players.map(p, p.size() + size(p)).sum()",
+                44,
+            ),
+            (
+                Hook::TeamScore,
+                "players.filter(p, p == {'fantavoto': 600, 'role': 'defender'}).size()",
+                11,
+            ),
+            (
+                Hook::TeamScore,
+                "players.map(p, {'defender': 3}[?p.role].orValue(1)).sum()",
+                33,
+            ),
+            (Hook::Fantavoto, "{'midfielder': vote}[role]", 600),
+            (
+                Hook::MatchResult,
+                "{'home': {'a': 1, 'b': 2} == {'b': 2, 'a': 1} ? 1 : 0, 'away': 0}",
+                1,
+            ),
+        ] {
+            assert_eq!(evaluate(hook, source), Ok(expected), "{source}");
+        }
     }
 }
