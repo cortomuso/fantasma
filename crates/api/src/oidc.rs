@@ -7,7 +7,7 @@ use axum::extract::{Form, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::{Token, pkce, redirect};
-use fantasma_store::{Client, CodeGrant, Session};
+use fantasma_store::{Client, CodeGrant, Gone, Session};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use url::Url;
@@ -158,6 +158,10 @@ fn refuse(message: &str) -> Response {
     )
 }
 
+fn unregistered() -> Response {
+    refuse("The application is not registered.")
+}
+
 fn micros(at: OffsetDateTime) -> i64 {
     i64::try_from(at.unix_timestamp_nanos() / 1000).unwrap_or(i64::MAX)
 }
@@ -211,7 +215,7 @@ impl AuthorizeRequest {
             .as_deref()
             .and_then(|id| Uuid::parse_str(id).ok())
         else {
-            return Err(refuse("The application is not registered."));
+            return Err(unregistered());
         };
         let Some(client) = state
             .db
@@ -219,7 +223,7 @@ impl AuthorizeRequest {
             .await
             .map_err(|error| unavailable(&error).into_response())?
         else {
-            return Err(refuse("The application is not registered."));
+            return Err(unregistered());
         };
         let Some(redirect_uri) = params
             .redirect_uri
@@ -293,7 +297,27 @@ impl AuthorizeRequest {
                 .is_none_or(|after| micros(session.authenticated_at) > after)
     }
 
-    async fn issue_code(&self, state: &AppState, session: &Session) -> Result<Response, Problem> {
+    /// Asks for the sign-in the request `raw` needs, which `current`, the session open now, is not.
+    fn ask_to_sign_in(&self, raw: &str, current: Option<&Session>) -> Response {
+        if self.prompt("none") {
+            return self
+                .callback
+                .error("login_required", "the user is not signed in");
+        }
+        let return_to = resume_after_sign_in(raw, current);
+        if return_to.len() > MAX_RETURN_LEN {
+            return self
+                .callback
+                .error("invalid_request", "the authorization request is too long");
+        }
+        login_page(&self.client, &return_to)
+    }
+
+    async fn issue_code(
+        &self,
+        state: &AppState,
+        session: &Session,
+    ) -> Result<Result<Response, Gone>, Problem> {
         let code = Token::generate();
         let grant = CodeGrant {
             client_id: self.client.id,
@@ -305,12 +329,12 @@ impl AuthorizeRequest {
             nonce: self.params.nonce.clone(),
             auth_time: session.authenticated_at,
         };
-        state
+        let created = state
             .db
             .create_authorization_code(&code.hash(), &grant, CODE_TTL)
             .await
             .map_err(|error| unavailable(&error))?;
-        Ok(self.callback.send(&[("code", &code.encode())]))
+        Ok(created.map(|()| self.callback.send(&[("code", &code.encode())])))
     }
 }
 
@@ -374,18 +398,7 @@ pub async fn authorize(
     let current = session(&state, &headers).await?;
     let usable = current.as_ref().filter(|session| request.accepts(session));
     let Some(session) = usable else {
-        if request.prompt("none") {
-            return Ok(request
-                .callback
-                .error("login_required", "the user is not signed in"));
-        }
-        let return_to = resume_after_sign_in(&raw, current.as_ref());
-        if return_to.len() > MAX_RETURN_LEN {
-            return Ok(request
-                .callback
-                .error("invalid_request", "the authorization request is too long"));
-        }
-        return Ok(login_page(&request.client, &return_to));
+        return Ok(request.ask_to_sign_in(&raw, current.as_ref()));
     };
 
     let granted = state
@@ -409,7 +422,11 @@ pub async fn authorize(
             .unwrap_or_default();
         return Ok(consent_page(&request, &raw, &token));
     }
-    request.issue_code(&state, session).await
+    Ok(match request.issue_code(&state, session).await? {
+        Ok(response) => response,
+        Err(Gone::Client) => unregistered(),
+        Err(Gone::Account) => request.ask_to_sign_in(&raw, None),
+    })
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -469,12 +486,20 @@ pub async fn consent(
                 .iter()
                 .map(|scope| (*scope).to_owned())
                 .collect();
-            state
+            let saved = state
                 .db
                 .save_grant(session.account.id, request.client.id, &scopes)
                 .await
                 .map_err(|error| unavailable(&error))?;
-            request.issue_code(&state, &session).await
+            let issued = match saved {
+                Ok(()) => request.issue_code(&state, &session).await?,
+                Err(gone) => Err(gone),
+            };
+            match issued {
+                Ok(response) => Ok(response),
+                Err(Gone::Client) => Ok(unregistered()),
+                Err(Gone::Account) => Err(forbidden()),
+            }
         }
         "deny" => Ok(request
             .callback

@@ -45,9 +45,10 @@ async fn a_ceremony_is_taken_once_by_its_kind_and_account(pool: PgPool) {
     let state = r#"{"challenge": "abc"}"#;
 
     let register = db
-        .start_ceremony(Ceremony::Register, Some(mario), state, TTL)
+        .start_registration_ceremony(mario, state, TTL)
         .await
-        .expect("start");
+        .expect("start")
+        .expect("account exists");
     for (kind, account_id) in [
         (Ceremony::Authenticate, None),
         (Ceremony::Register, Some(luigi)),
@@ -73,10 +74,7 @@ async fn a_ceremony_is_taken_once_by_its_kind_and_account(pool: PgPool) {
         None
     );
 
-    let sign_in = db
-        .start_ceremony(Ceremony::Authenticate, None, state, TTL)
-        .await
-        .expect("start");
+    let sign_in = db.start_sign_in_ceremony(state, TTL).await.expect("start");
     assert_eq!(
         db.take_ceremony(sign_in, Ceremony::Authenticate, Some(mario))
             .await
@@ -94,13 +92,8 @@ async fn a_ceremony_is_taken_once_by_its_kind_and_account(pool: PgPool) {
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn expired_ceremonies_are_refused_and_swept(pool: PgPool) {
     let db = Db::from_pool(pool);
-    let id = db
-        .start_ceremony(Ceremony::Authenticate, None, "{}", TTL)
-        .await
-        .expect("start");
-    db.start_ceremony(Ceremony::Authenticate, None, "{}", TTL)
-        .await
-        .expect("start");
+    let id = db.start_sign_in_ceremony("{}", TTL).await.expect("start");
+    db.start_sign_in_ceremony("{}", TTL).await.expect("start");
     sqlx::query("UPDATE webauthn_ceremonies SET expires_at = now() WHERE id = $1")
         .bind(id)
         .execute(db.write())

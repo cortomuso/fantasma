@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO webauthn_ceremonies (kind, account_id, state, expires_at)\n             VALUES ($1, $2, $3::text::jsonb, now() + make_interval(secs => $4))\n             RETURNING id",
+  "query": "INSERT INTO webauthn_ceremonies (kind, account_id, state, expires_at)\n             SELECT $1, id, $3::text::jsonb, now() + make_interval(secs => $4)\n             FROM accounts WHERE id = $2 FOR KEY SHARE\n             RETURNING id",
   "describe": {
     "columns": [
       {
@@ -27,5 +27,5 @@
       false
     ]
   },
-  "hash": "324138fcc12b63c76af35cc31de7665c6def1ef5f91ba779f6ffa48e34b9ef3e"
+  "hash": "64bb22ff6dcbde073d7135e3b500b837288005e1594bbc944b77f5b84b267386"
 }

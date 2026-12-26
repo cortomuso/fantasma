@@ -50,7 +50,8 @@ async fn connect(app: &App, account_id: Uuid, name: &str) -> Uuid {
             &["openid".to_owned(), "leagues:read".to_owned()],
         )
         .await
-        .expect("grant");
+        .expect("grant")
+        .expect("account and client exist");
     client.id
 }
 

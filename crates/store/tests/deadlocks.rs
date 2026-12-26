@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use fantasma_store::{
-    Added, Ceremony, ClientMetadata, CodeGrant, Db, Error, Redemption, RefreshGrant,
-    RefreshLifetime, TokenHash,
+    Added, ClientMetadata, CodeGrant, Db, Error, Gone, Redemption, RefreshGrant, RefreshLifetime,
+    TokenHash,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -77,7 +77,8 @@ async fn code_given(db: &Db) -> CodeGrant {
     };
     db.create_authorization_code(&CODE, &code, MINUTE)
         .await
-        .expect("code");
+        .expect("code")
+        .expect("account and client exist");
     code
 }
 
@@ -86,7 +87,8 @@ async fn redeemed(db: &Db) -> RefreshGrant {
     let code = code_given(db).await;
     db.save_grant(code.account_id, code.client_id, &["openid".into()])
         .await
-        .expect("grant");
+        .expect("grant")
+        .expect("account and client exist");
     assert!(matches!(
         db.redeem_authorization_code(&CODE).await.expect("redeem"),
         Redemption::Redeemed(_)
@@ -406,64 +408,70 @@ async fn a_revoked_grant_leaves_no_family_to_a_code_being_exchanged(pool: PgPool
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_deleted_account_gives_no_code(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
-    as_it_goes(&db, Party::Account, |db, code| async move {
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
         db.create_authorization_code(&NEXT_CODE, &code, MINUTE)
             .await
     })
     .await;
+    assert_eq!(answer, Err(Gone::Account));
     assert_eq!(rows(&pool).await, ["client"]);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_deleted_client_is_given_no_code(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
-    as_it_goes(&db, Party::Client, |db, code| async move {
+    let answer = as_it_goes(&db, Party::Client, |db, code| async move {
         db.create_authorization_code(&NEXT_CODE, &code, MINUTE)
             .await
     })
     .await;
+    assert_eq!(answer, Err(Gone::Client));
     assert_eq!(rows(&pool).await, ["account"]);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_deleted_account_allows_no_client(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
-    as_it_goes(&db, Party::Account, |db, code| async move {
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
         db.save_grant(code.account_id, code.client_id, &["openid".into()])
             .await
     })
     .await;
+    assert_eq!(answer, Err(Gone::Account));
     assert_eq!(rows(&pool).await, ["client"]);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_deleted_client_is_allowed_nothing(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
-    as_it_goes(&db, Party::Client, |db, code| async move {
+    let answer = as_it_goes(&db, Party::Client, |db, code| async move {
         db.save_grant(code.account_id, code.client_id, &["openid".into()])
             .await
     })
     .await;
+    assert_eq!(answer, Err(Gone::Client));
     assert_eq!(rows(&pool).await, ["account"]);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_deleted_account_gets_no_passkey(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
-    as_it_goes(&db, Party::Account, |db, code| async move {
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
         db.add_passkey(code.account_id, b"phone", "Phone", "{}")
             .await
     })
     .await;
+    assert_eq!(answer, Added::NoSuchAccount);
     assert_eq!(rows(&pool).await, ["client"]);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_deleted_account_starts_no_registration(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
-    as_it_goes(&db, Party::Account, |db, code| async move {
-        db.start_ceremony(Ceremony::Register, Some(code.account_id), "{}", MINUTE)
+    let answer = as_it_goes(&db, Party::Account, |db, code| async move {
+        db.start_registration_ceremony(code.account_id, "{}", MINUTE)
             .await
     })
     .await;
+    assert_eq!(answer, None);
 }

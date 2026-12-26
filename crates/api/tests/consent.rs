@@ -376,7 +376,8 @@ async fn grants_page_by_client(pool: PgPool) {
         app.db
             .save_grant(account_id, client.id, &["openid".to_owned()])
             .await
-            .expect("grant");
+            .expect("grant")
+            .expect("account and client exist");
     }
     let first = json(app.account_grants(&cookie).await).await;
     assert_eq!(first["grants"].as_array().expect("grants").len(), 50);
