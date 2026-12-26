@@ -223,7 +223,7 @@ fn is_owner(role: Role) -> bool {
 
 impl Db {
     /// A league owned by `account_id`, known in it as `display_name`. `None` when the account
-    /// no longer exists.
+    /// no longer exists. The lock on the account keeps it until its membership is in.
     pub async fn create_league(
         &self,
         account_id: Uuid,
@@ -233,7 +233,8 @@ impl Db {
         Ok(sqlx::query_as!(
             MyLeague,
             r#"WITH league AS (
-                   INSERT INTO leagues (name) SELECT $2 FROM accounts WHERE id = $1
+                   INSERT INTO leagues (name)
+                   SELECT $2 FROM accounts WHERE id = $1 FOR KEY SHARE
                    RETURNING id, name, created_at
                ), owner AS (
                    INSERT INTO league_members (league_id, account_id, display_name, role)
@@ -579,9 +580,10 @@ impl Db {
         })
     }
 
-    /// Spends one use of the invite and makes `account_id` a member as `display_name`. Row locks
-    /// on the invite serialize concurrent accepts, so `max_uses` holds; the lock on its creator
-    /// keeps them owner or admin until the member is in.
+    /// Spends one use of the invite and makes `account_id` a member as `display_name`. The lock on
+    /// the account keeps it until its membership is in, and comes first, as in its deletion. Row
+    /// locks on the invite serialize concurrent accepts, so `max_uses` holds; the lock on its
+    /// creator keeps them owner or admin until the member is in.
     pub async fn accept_invite(
         &self,
         token_hash: &TokenHash,
@@ -589,6 +591,15 @@ impl Db {
         display_name: &str,
     ) -> Result<Joined, Error> {
         let mut tx = self.write().begin().await?;
+        let account = sqlx::query!(
+            "SELECT FROM accounts WHERE id = $1 FOR KEY SHARE",
+            account_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if account.is_none() {
+            return Ok(Joined::Invalid);
+        }
         let Some(invite) = sqlx::query!(
             "UPDATE league_invites SET uses = uses + 1
              WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
@@ -614,7 +625,7 @@ impl Db {
         }
         let Some(member_id) = sqlx::query_scalar!(
             "INSERT INTO league_members (league_id, account_id, display_name, role)
-             SELECT $1, id, $3, 'member' FROM accounts WHERE id = $2
+             VALUES ($1, $2, $3, 'member')
              ON CONFLICT (account_id, league_id) WHERE left_at IS NULL DO NOTHING
              RETURNING id",
             invite.league_id,

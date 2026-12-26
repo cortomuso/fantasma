@@ -247,7 +247,7 @@ impl Db {
 }
 
 /// Whether the account exists. Holds it until the transaction ends, so its publishers can be
-/// counted, or renamed before it goes, with none created meanwhile.
+/// counted, or renamed with its memberships before it goes, with none created meanwhile.
 pub(crate) async fn lock_account(conn: &mut PgConnection, account_id: Uuid) -> Result<bool, Error> {
     Ok(
         sqlx::query!("SELECT FROM accounts WHERE id = $1 FOR UPDATE", account_id)

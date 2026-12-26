@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use fantasma_store::{AddedSeason, Db, Invite, Joined, MyLeague, Refusal, Role, TokenHash};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 /// A well-formed id that names nothing.
@@ -644,6 +645,83 @@ async fn delete_account(db: &Db, account_id: Uuid) {
     );
 }
 
+/// How many connections to the test database are blocked on a lock.
+async fn lock_waiters(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("waiters")
+}
+
+/// Waits until a connection to the test database is blocked on a lock.
+async fn wait_for_a_lock_waiter(pool: &PgPool) {
+    while lock_waiters(pool).await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Waits until `task` blocks on a lock behind one other connection, or ends.
+async fn wait_until_blocked<T>(pool: &PgPool, task: &JoinHandle<T>) {
+    while !task.is_finished() && lock_waiters(pool).await < 2 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Starts deleting the account and stops the deletion once it has ended the memberships, as it
+/// deletes `alone`, a league with nobody else in it. Ending the transaction lets it go on.
+async fn deletion_underway(
+    db: &Db,
+    pool: &PgPool,
+    account_id: Uuid,
+    alone: Uuid,
+) -> (Transaction<'static, Postgres>, JoinHandle<()>) {
+    let mut pause = pool.begin().await.expect("begin");
+    sqlx::query("SELECT FROM leagues WHERE id = $1 FOR KEY SHARE")
+        .bind(alone)
+        .execute(&mut *pause)
+        .await
+        .expect("hold the league");
+    let db = db.clone();
+    let deleting = tokio::spawn(async move { delete_account(&db, account_id).await });
+    wait_for_a_lock_waiter(pool).await;
+    (pause, deleting)
+}
+
+/// Stops every new membership as it commits, with its locks held, until the transaction ends.
+async fn hold_new_memberships(pool: &PgPool) -> Transaction<'static, Postgres> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION wait_to_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM pg_advisory_xact_lock(1);
+             RETURN NULL;
+         END $$;
+         CREATE CONSTRAINT TRIGGER wait_to_commit AFTER INSERT ON league_members
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wait_to_commit()",
+    )
+    .execute(pool)
+    .await
+    .expect("trigger");
+    let mut pause = pool.begin().await.expect("begin");
+    sqlx::query("SELECT pg_advisory_xact_lock(1)")
+        .execute(&mut *pause)
+        .await
+        .expect("hold the commits");
+    pause
+}
+
+/// (display name, role, has an account) of every membership row in any league, oldest first.
+async fn memberships(pool: &PgPool) -> Vec<(String, Role, bool)> {
+    sqlx::query_as(
+        "SELECT display_name, role, account_id IS NOT NULL FROM league_members ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("memberships")
+}
+
 /// (display name, role, still a member) of every membership row in the league, oldest first.
 async fn roster(pool: &PgPool, league_id: Uuid) -> Vec<(String, Role, bool)> {
     sqlx::query_as(
@@ -842,6 +920,155 @@ async fn a_successor_leaving_mid_deletion_hands_the_league_to_the_next(pool: PgP
     assert!(deleted.expect("delete account"));
     assert_eq!(
         db.my_league(peach, owned.id)
+            .await
+            .expect("read")
+            .map(|league| league.role),
+        Some(Role::Owner)
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_being_deleted_creates_no_league(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let alone = league(&db, mario).await;
+
+    let (pause, deleting) = deletion_underway(&db, &pool, mario, alone.id).await;
+    let creating = {
+        let db = db.clone();
+        tokio::spawn(async move { db.create_league(mario, "Lega nuova", "Mario").await })
+    };
+    wait_until_blocked(&pool, &creating).await;
+    pause.commit().await.expect("commit");
+
+    deleting.await.expect("deletion");
+    let created = creating.await.expect("task");
+    assert_eq!(memberships(&pool).await, []);
+    assert_eq!(created.expect("create"), None);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deletion_takes_the_league_its_account_was_creating(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+
+    let pause = hold_new_memberships(&pool).await;
+    let creating = {
+        let db = db.clone();
+        tokio::spawn(async move { league(&db, mario).await })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let deleting = {
+        let db = db.clone();
+        tokio::spawn(async move { delete_account(&db, mario).await })
+    };
+    wait_until_blocked(&pool, &deleting).await;
+    pause.commit().await.expect("commit");
+
+    creating.await.expect("creation");
+    deleting.await.expect("deletion");
+    assert_eq!(memberships(&pool).await, []);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_being_deleted_joins_no_league(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let joined = league(&db, mario).await;
+    invite(&db, mario, joined.id, 1, WEEK, None).await;
+    let alone = league(&db, luigi).await;
+
+    let (pause, deleting) = deletion_underway(&db, &pool, luigi, alone.id).await;
+    let joining = {
+        let db = db.clone();
+        tokio::spawn(async move { db.accept_invite(&hash(1), luigi, "Luigi").await })
+    };
+    wait_until_blocked(&pool, &joining).await;
+    pause.commit().await.expect("commit");
+
+    deleting.await.expect("deletion");
+    let accepted = joining.await.expect("task");
+    assert_eq!(
+        memberships(&pool).await,
+        [("Mario".into(), Role::Owner, true)]
+    );
+    assert_eq!(accepted.expect("accept"), Joined::Invalid);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deletion_renames_the_membership_its_account_was_taking(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let joined = league(&db, mario).await;
+
+    let pause = hold_new_memberships(&pool).await;
+    let joining = {
+        let (db, joined) = (db.clone(), joined.clone());
+        tokio::spawn(async move { join(&db, mario, &joined, luigi, 1).await })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let deleting = {
+        let db = db.clone();
+        tokio::spawn(async move { delete_account(&db, luigi).await })
+    };
+    wait_until_blocked(&pool, &deleting).await;
+    pause.commit().await.expect("commit");
+
+    joining.await.expect("join");
+    deleting.await.expect("deletion");
+    assert_eq!(
+        roster(&pool, joined.id).await,
+        [
+            ("Mario".into(), Role::Owner, true),
+            ("Deleted user".into(), Role::Member, false),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deletion_and_a_write_on_its_league_never_deadlock(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    // Mario owns a league that would pass to Luigi, whose membership comes before his.
+    let owned = league(&db, luigi).await;
+    let owner = join(&db, luigi, &owned, mario, 1).await;
+    db.transfer_ownership(luigi, owned.id, owner.member_id)
+        .await
+        .expect("transfer")
+        .expect("allowed");
+    let other = league(&db, luigi).await;
+    let last = join(&db, luigi, &other, mario, 2).await;
+
+    // Holding Mario's last membership pauses the deletion partway; Luigi writes on both of theirs
+    // in the league meanwhile.
+    let mut pause = pool.begin().await.expect("begin");
+    sqlx::query("SELECT FROM league_members WHERE id = $1 FOR UPDATE")
+        .bind(last.member_id)
+        .execute(&mut *pause)
+        .await
+        .expect("hold the membership");
+    let deleting = {
+        let db = db.clone();
+        tokio::spawn(async move { delete_account(&db, mario).await })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let removing = {
+        let db = db.clone();
+        tokio::spawn(async move { db.remove_member(luigi, owned.id, owner.member_id).await })
+    };
+    wait_until_blocked(&pool, &removing).await;
+    pause.commit().await.expect("commit");
+
+    deleting.await.expect("deletion");
+    assert_eq!(
+        removing.await.expect("task").expect("remove"),
+        Err(Refusal::NotFound)
+    );
+    assert_eq!(
+        db.my_league(luigi, owned.id)
             .await
             .expect("read")
             .map(|league| league.role),

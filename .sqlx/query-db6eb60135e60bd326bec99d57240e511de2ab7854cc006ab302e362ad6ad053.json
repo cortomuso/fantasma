@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO league_members (league_id, account_id, display_name, role)\n             SELECT $1, id, $3, 'member' FROM accounts WHERE id = $2\n             ON CONFLICT (account_id, league_id) WHERE left_at IS NULL DO NOTHING\n             RETURNING id",
+  "query": "INSERT INTO league_members (league_id, account_id, display_name, role)\n             VALUES ($1, $2, $3, 'member')\n             ON CONFLICT (account_id, league_id) WHERE left_at IS NULL DO NOTHING\n             RETURNING id",
   "describe": {
     "columns": [
       {
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "8194887b8ea8437ca2eca23a7e9871e58fd0087258c7b8bbfd48a4dc2f65cb32"
+  "hash": "db6eb60135e60bd326bec99d57240e511de2ab7854cc006ab302e362ad6ad053"
 }

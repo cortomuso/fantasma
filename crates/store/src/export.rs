@@ -234,6 +234,9 @@ impl Db {
         session: &TokenHash,
     ) -> Result<bool, Error> {
         let mut tx = self.write().begin().await?;
+        if !lock_account(&mut tx, account_id).await? {
+            return Ok(false);
+        }
         let leagues = sqlx::query_scalar!(
             "SELECT league_id FROM league_members WHERE account_id = $1 AND left_at IS NULL",
             account_id,
@@ -280,9 +283,6 @@ impl Db {
                     .execute(&mut *tx)
                     .await?;
             }
-        }
-        if !lock_account(&mut tx, account_id).await? {
-            return Ok(false);
         }
         sqlx::query!(
             "UPDATE publishers SET name = $2 WHERE account_id = $1",
