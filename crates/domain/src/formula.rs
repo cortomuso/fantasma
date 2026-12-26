@@ -69,6 +69,8 @@ pub enum FormulaError {
     UnknownVariable(String),
     /// Evaluation failed, or returned something other than what the hook needs.
     Evaluation(String),
+    /// The machine could not compile now; the formula may be fine.
+    Unavailable(String),
 }
 
 impl fmt::Display for FormulaError {
@@ -80,6 +82,7 @@ impl fmt::Display for FormulaError {
                 write!(f, "uses `{name}`, which this formula cannot see")
             }
             Self::Evaluation(error) => write!(f, "{error}"),
+            Self::Unavailable(error) => write!(f, "cannot compile now: {error}"),
         }
     }
 }
@@ -178,7 +181,7 @@ impl Formula {
                 .name("formula".into())
                 .stack_size(COMPILE_STACK)
                 .spawn_scoped(scope, || Self::compile_here(hook, source))
-                .map_err(|error| FormulaError::Evaluation(format!("cannot compile now: {error}")))?
+                .map_err(|error| FormulaError::Unavailable(error.to_string()))?
                 .join()
                 .unwrap_or_else(|_| Err(FormulaError::Evaluation("the compiler failed".into())))
         })
