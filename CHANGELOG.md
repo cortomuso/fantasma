@@ -9,27 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0](https://github.com/cortomuso/fantasma/releases/tag/v0.1.0) - 2026-12-26
 
-### Added
+The first release. A fantacalcio league can play a whole Serie A season, and any app can be its client.
 
-- *(server)* a stopping server tells the load balancer before it closes its port ([#171](https://github.com/cortomuso/fantasma/pull/171)) ([#172](https://github.com/cortomuso/fantasma/pull/172))
-- *(server)* outbound TLS prefers a post-quantum key exchange ([#67](https://github.com/cortomuso/fantasma/pull/67)) ([#164](https://github.com/cortomuso/fantasma/pull/164))
-- leagues are scored when their publisher sends a final set, with results and standings ([#38](https://github.com/cortomuso/fantasma/pull/38)) ([#148](https://github.com/cortomuso/fantasma/pull/148))
-- *(registry)* import the Serie A calendar from Italian Wikipedia ([#25](https://github.com/cortomuso/fantasma/pull/25)) ([#117](https://github.com/cortomuso/fantasma/pull/117))
-- *(registry)* import Serie A squads from Italian Wikipedia ([#111](https://github.com/cortomuso/fantasma/pull/111)) ([#114](https://github.com/cortomuso/fantasma/pull/114))
-- *(registry)* import Serie A clubs and players from Wikidata ([#24](https://github.com/cortomuso/fantasma/pull/24)) ([#108](https://github.com/cortomuso/fantasma/pull/108))
-- *(api)* per-IP and per-client rate limits and a request body cap ([#19](https://github.com/cortomuso/fantasma/pull/19)) ([#77](https://github.com/cortomuso/fantasma/pull/77))
-- *(auth)* dynamic client registration with redirect URI validation ([#17](https://github.com/cortomuso/fantasma/pull/17)) ([#76](https://github.com/cortomuso/fantasma/pull/76))
-- *(auth)* OpenID Connect provider core with ES256 tokens and rotating keys ([#15](https://github.com/cortomuso/fantasma/pull/15)) ([#72](https://github.com/cortomuso/fantasma/pull/72))
-- *(auth)* accounts and email magic-link sign-in ([#13](https://github.com/cortomuso/fantasma/pull/13)) ([#71](https://github.com/cortomuso/fantasma/pull/71))
-- *(ops)* OTLP export over TLS with rustls, ring and the image's root certificates ([#63](https://github.com/cortomuso/fantasma/pull/63)) ([#68](https://github.com/cortomuso/fantasma/pull/68))
-- *(ops)* OpenTelemetry traces and request duration metrics over OTLP ([#54](https://github.com/cortomuso/fantasma/pull/54))
-- *(api)* RFC 9457 problem responses and a generated OpenAPI 3.1 spec checked against the code ([#52](https://github.com/cortomuso/fantasma/pull/52))
+### What a league can do
 
-### Fixed
+- **Leagues.** Invite members with a code, name admins, hand the league over. A league spans seasons.
+- **Rules.** Start from the Classic template and publish new versions. A new version applies from the next matchday that has not started. Formulas for the fantavoto and the goals are part of the rules.
+- **Teams.** Record auction purchases, release players and trade them, within credits and role quotas.
+- **Lineups.** Submit until the first kick-off. The rules decide who sees a lineup before then, and whether a missing one carries over.
+- **Scoring.** A league follows a publisher, and is scored when the publisher sends final fantavoti. An admin confirms corrections. Earlier results stay readable.
+- **Competitions.** Head-to-head championships, cups with groups and one or two legs, and Formula 1, all on the same lineups.
 
-- *(store)* keep a club Wikidata drops from a season while it has squad memberships ([#112](https://github.com/cortomuso/fantasma/pull/112)) ([#115](https://github.com/cortomuso/fantasma/pull/115))
-- *(ops)* refuse https OTLP endpoints at startup instead of dropping telemetry silently ([#64](https://github.com/cortomuso/fantasma/pull/64))
+### For people who play
 
-### Other
+- Sign in with an email link or a passkey, and use one account in every app.
+- See the connected apps and withdraw them.
+- Download or delete everything the account owns.
 
-- Rust workspace, Nix devshell, health endpoints and CI pipeline ([#1](https://github.com/cortomuso/fantasma/pull/1)) ([#51](https://github.com/cortomuso/fantasma/pull/51))
+### For app developers
+
+- An OpenAPI 3.1 description, in `api/openapi.json`.
+- OpenID Connect sign-in. Apps can register themselves.
+- One request tells an app what changed in a league.
+- An open registry of Serie A clubs, players, squads and matchdays, from Wikidata and Italian Wikipedia. Every row names its source and licence.
+- Fantasma holds no votes or statistics from data providers. Apps and publishers compute fantavoti under their own licences.
+
+### For people who host it
+
+- One image at `ghcr.io/cortomuso/fantasma` and one Postgres 18. The image is signed and has an SBOM.
+- Run `fantasma migrate`, then `fantasma import wikidata`, `import itwiki` and `import itwiki-calendar` for the season, then `fantasma serve`.
+- `.env.example` lists the main settings.
+
+### Not there yet
+
+- Mantra rules (#121).
+- Exporting a league and moving it to another server (#41).
+- Scheduled registry imports (#118). Until then, run them again to pick up new kick-off times and transfers.
+- Push notifications to apps (#168).
