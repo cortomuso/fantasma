@@ -5,7 +5,8 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
-use common::{App, access_token, assert_problem, claims, json};
+use common::{App, PATIENT, access_token, assert_problem, claims, json, take_the_turn};
+use fantasma_api::Limits;
 use fantasma_store::{AddedSeason, Joined, LeagueSeason, MyLeague};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -301,6 +302,38 @@ async fn other_requests_are_answered_while_slow_rules_are_checked(pool: PgPool) 
         .send_among_others(s.publication(&s.owner, &json!(2), &slow()))
         .await;
     assert_eq!(published.status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn rules_wait_for_the_check_before_them_until_their_request_times_out(pool: PgPool) {
+    let s = setup(pool).await;
+    let limits = Limits::default();
+    let end = take_the_turn(&limits).await;
+    let send = |timeout, publication| s.app.send_within(&limits, timeout, publication);
+    let publication = || s.publication(&s.owner, &json!(2), &classic());
+
+    assert_problem(
+        send(Duration::from_millis(100), publication()).await,
+        StatusCode::REQUEST_TIMEOUT,
+    )
+    .await;
+    // They are refused at once, whatever their rules.
+    for (token, status) in [
+        (&s.member, StatusCode::FORBIDDEN),
+        (&s.outsider, StatusCode::NOT_FOUND),
+    ] {
+        assert_problem(
+            send(PATIENT, s.publication(token, &json!(2), &classic())).await,
+            status,
+        )
+        .await;
+    }
+
+    drop(end);
+    assert_eq!(
+        send(PATIENT, publication()).await.status(),
+        StatusCode::CREATED
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

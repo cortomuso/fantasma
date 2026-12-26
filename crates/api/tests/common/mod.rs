@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use std::pin::pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -17,6 +17,7 @@ use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgPool};
+use tokio::sync::oneshot;
 use tower::ServiceExt;
 use url::Url;
 
@@ -284,6 +285,23 @@ impl App {
             .await
             .expect("client")
     }
+}
+
+/// Starts a check that goes on until the returned sender is dropped, so no other gets its turn.
+pub async fn take_the_turn(limits: &Limits) -> mpsc::Sender<()> {
+    let (end, ended) = mpsc::channel::<()>();
+    let (start, started) = oneshot::channel();
+    let limits = limits.clone();
+    tokio::spawn(async move {
+        limits
+            .check_in_turn(move || {
+                start.send(()).expect("a test waits for the start");
+                ended.recv()
+            })
+            .await
+    });
+    started.await.expect("started");
+    end
 }
 
 pub fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {

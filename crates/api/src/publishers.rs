@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fantasma_domain::formula::{Formula, Hook};
@@ -30,6 +30,10 @@ const MAX_PLAYERS: usize = 800;
 const MAX_FANTAVOTO: i32 = 10_000;
 
 type Reply = Result<Response, Response>;
+
+/// No publisher has used the formula, and it has yet to be checked.
+#[derive(Debug, Clone, Copy)]
+struct Unchecked;
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -334,43 +338,54 @@ pub async fn publish(
     if formula.contains('\0') {
         return Err(refuse("the formula must not contain NUL characters"));
     }
-    match state
-        .db
-        .publish_fantavoti(
-            account_id,
-            publisher_id,
-            Fantavoti {
-                season_id,
-                matchday,
-                formula,
-                r#final,
-                by_player,
-            },
-            |formula| Formula::compile(Hook::Fantavoto, formula).map(drop),
-        )
-        .await
-        .map_err(|error| database(&error))?
-    {
-        PublishedFantavoti::Published(set) => {
-            Ok(private(StatusCode::OK, FantavotiSetView::from(set)))
-        }
-        PublishedFantavoti::NoSuchPublisher | PublishedFantavoti::NoSuchMatchday => {
-            Err(not_found())
-        }
-        PublishedFantavoti::NotStarted => Err(problem(
-            StatusCode::CONFLICT,
-            "the matchday has not started",
-        )),
-        PublishedFantavoti::NotInSeason(players) => Err(refuse(&format!(
-            "in no squad of the season: {}",
-            players
-                .iter()
-                .map(Uuid::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
-        PublishedFantavoti::Refused(error) => {
-            Err(refuse(&format!("{}: {error}", Hook::Fantavoto.name())))
+    let fantavoti = Fantavoti {
+        season_id,
+        matchday,
+        formula,
+        r#final,
+        by_player,
+    };
+    let mut checked = Err(Unchecked);
+    loop {
+        match state
+            .db
+            .publish_fantavoti(account_id, publisher_id, fantavoti.clone(), |_| checked)
+            .await
+            .map_err(|error| database(&error))?
+        {
+            PublishedFantavoti::Published(set) => {
+                return Ok(private(StatusCode::OK, FantavotiSetView::from(set)));
+            }
+            PublishedFantavoti::NoSuchPublisher | PublishedFantavoti::NoSuchMatchday => {
+                return Err(not_found());
+            }
+            PublishedFantavoti::NotStarted => {
+                return Err(problem(
+                    StatusCode::CONFLICT,
+                    "the matchday has not started",
+                ));
+            }
+            PublishedFantavoti::NotInSeason(players) => {
+                return Err(refuse(&format!(
+                    "in no squad of the season: {}",
+                    players
+                        .iter()
+                        .map(Uuid::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            // Waiting for a turn here holds neither a database connection nor the publisher.
+            PublishedFantavoti::Refused(Unchecked) => {
+                let formula = fantavoti.formula.clone();
+                state
+                    .limits
+                    .check_in_turn(move || Formula::compile(Hook::Fantavoto, &formula).map(drop))
+                    .await
+                    .map_err(IntoResponse::into_response)?
+                    .map_err(|error| refuse(&format!("{}: {error}", Hook::Fantavoto.name())))?;
+                checked = Ok(());
+            }
         }
     }
 }
