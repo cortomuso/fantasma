@@ -2,6 +2,7 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::changes::{Change, record};
 use crate::leagues::{lock, permitted};
 use crate::scoring::requeue;
 use crate::{Db, Error, LeagueSeason, Refusal, Role};
@@ -113,6 +114,11 @@ impl Db {
         .await?;
         // A matchday put off after it was played may have a set for this formula.
         requeue(&mut tx, league_season_id, effective_from_matchday).await?;
+        let change = Change::RulesPublished {
+            league_season_id,
+            version: rules.version,
+        };
+        record(&mut tx, league_id, &change).await?;
         tx.commit().await?;
         Ok(Ok(Published::Published(rules)))
     }

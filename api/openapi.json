@@ -1727,6 +1727,7 @@
           "leagues"
         ],
         "summary": "The caller's leagues, ordered by id.",
+        "description": "Each has the number of its newest change, so this one request says which leagues changed:\nrevalidate it by `ETag`, then read `/v1/leagues/{league_id}/changes` where `last_change` is\nabove the number you have read to.",
         "operationId": "list_leagues",
         "parameters": [
           {
@@ -1750,6 +1751,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The cached copy is current"
           },
           "400": {
             "description": "`after` is not a league id",
@@ -2011,6 +2015,93 @@
           {
             "bearer": [
               "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/changes": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "What changed in the league since the client last looked, in pages of up to 50. A league keeps\nits last 500 changes; a client that missed more gets 410.",
+        "description": "To start, and again after a 410, ask without `after`, keep the `last_change` it answers, then\nload what you show of the league. From then on ask with the number you kept as `after`, read\nagain what the changes name, and keep the last `seq` you got. To know when to ask, compare that\nnumber with the league's `last_change` in `GET /v1/leagues`, which one request answers for\nevery league. That list may know of a change moments before this does: when no change comes yet,\nkeep your number and ask again.",
+        "operationId": "list_league_changes",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `seq` of the last change the client has read. Without it the answer has no changes,\nonly the `last_change` to start from.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of changes, empty when there are none after `after`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a change's number",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league, or the caller is not in it",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Some of the changes after `after` are no longer kept; start again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
             ]
           }
         ]
@@ -5636,6 +5727,345 @@
           }
         }
       },
+      "ChangeType": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The matchday has a new run, and so the standings changed.",
+            "required": [
+              "league_season_id",
+              "matchday",
+              "version",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "matchday": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "matchday.scored"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The run's."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The rules could not score the matchday. Its results say why.",
+            "required": [
+              "league_season_id",
+              "matchday",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "matchday": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "matchday.failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A team has a new lineup, which may still be hidden from the caller.",
+            "required": [
+              "league_season_id",
+              "team_id",
+              "matchday",
+              "version",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "matchday": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "team_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "lineup.submitted"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The lineup's."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "league_season_id",
+              "version",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "rules.published"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The rules'."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The league season follows another publisher, or nobody.",
+            "required": [
+              "league_season_id",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "publisher.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "league_season_id",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "season.added"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "league.renamed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "league_season_id",
+              "team_ids",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "team_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "team.created"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The teams bought, released or traded players.",
+            "required": [
+              "league_season_id",
+              "team_ids",
+              "type"
+            ],
+            "properties": {
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "team_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "roster.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "member_ids",
+              "type"
+            ],
+            "properties": {
+              "member_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "member.joined"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The members have another role.",
+            "required": [
+              "member_ids",
+              "type"
+            ],
+            "properties": {
+              "member_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "member.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The members are gone, and every player their teams held is back in the pool.",
+            "required": [
+              "member_ids",
+              "type"
+            ],
+            "properties": {
+              "member_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "member.left"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What changed, and the ids, matchdays and versions that say where to read it. New types may\ncome: ignore one you do not know."
+      },
+      "ChangeView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChangeType"
+          },
+          {
+            "type": "object",
+            "required": [
+              "seq",
+              "at"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Goes up by one with every change in the league."
+              }
+            }
+          }
+        ]
+      },
+      "ChangesPage": {
+        "type": "object",
+        "description": "A page of what changed in a league, oldest first.",
+        "required": [
+          "changes",
+          "last_change"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeView"
+            }
+          },
+          "last_change": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of the league's newest change. The page ends before it when there are more to\nask for."
+          }
+        }
+      },
       "ClubView": {
         "type": "object",
         "required": [
@@ -6177,7 +6607,8 @@
           "name",
           "created_at",
           "member_id",
-          "role"
+          "role",
+          "last_change"
         ],
         "properties": {
           "created_at": {
@@ -6187,6 +6618,11 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "last_change": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league, 0 before the first. A client that has read\nthe changes up to this number has nothing new to read."
           },
           "member_id": {
             "type": "string",

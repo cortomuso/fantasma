@@ -20,8 +20,8 @@ use crate::rules::VERSION_CACHE_CONTROL;
 use crate::scoring::score;
 use crate::{AppState, Problem, tagged};
 
-/// Another run may replace what was read at any time, so every use asks whether one has.
-const NEWEST_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("private, no-cache");
+/// Something newer may replace what was read at any time, so every use asks whether it has.
+pub(crate) const NEWEST_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("private, no-cache");
 
 type Reply = Result<Response, Response>;
 

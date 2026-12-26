@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE leagues SET name = $2 WHERE id = $1 RETURNING old.name <> new.name AS \"renamed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "renamed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4035cfab26b491a0bc2f1a4f00ad356b4919b641bc5bbf8605c9ca0c7abd1f67"
+}

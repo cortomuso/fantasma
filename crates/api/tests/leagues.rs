@@ -116,11 +116,7 @@ async fn a_user_creates_lists_and_renames_a_league(pool: PgPool) {
     assert_eq!(created["role"], "owner");
     let id = created["id"].as_str().expect("id");
 
-    let page = ok(
-        call(&app, Method::GET, "/v1/leagues", &mario, None).await,
-        StatusCode::OK,
-    )
-    .await;
+    let page = json(call(&app, Method::GET, "/v1/leagues", &mario, None).await).await;
     assert_eq!(page["leagues"], json!([created]));
     assert!(page.get("next").is_none());
 

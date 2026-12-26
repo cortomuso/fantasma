@@ -1,6 +1,7 @@
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::changes::{Change, record};
 use crate::leagues::{lock, permitted};
 use crate::scoring::requeue;
 use crate::{Db, Error, FantavotiSet, Refusal, Role};
@@ -86,7 +87,6 @@ impl Db {
         if !set_publisher(&mut tx, league_id, league_season_id, Some(publisher_id)).await? {
             return Ok(Err(Refusal::NotFound));
         }
-        requeue(&mut tx, league_season_id, 1).await?;
         tx.commit().await?;
         Ok(Ok(Followed::Following(publisher)))
     }
@@ -106,7 +106,6 @@ impl Db {
         if !set_publisher(&mut tx, league_id, league_season_id, None).await? {
             return Ok(Err(Refusal::NotFound));
         }
-        requeue(&mut tx, league_season_id, 1).await?;
         tx.commit().await?;
         Ok(Ok(()))
     }
@@ -230,21 +229,34 @@ impl Db {
     }
 }
 
-/// Returns whether the league has this season.
+/// Queues what the publisher can score and records the change, if it is one. Returns whether the
+/// league has this season.
 async fn set_publisher(
     conn: &mut PgConnection,
     league_id: Uuid,
     league_season_id: Uuid,
     publisher_id: Option<Uuid>,
 ) -> Result<bool, Error> {
-    Ok(sqlx::query!(
-        "UPDATE league_seasons SET publisher_id = $3 WHERE id = $1 AND league_id = $2",
+    let Some(changed) = sqlx::query_scalar!(
+        r#"UPDATE league_seasons SET publisher_id = $3 WHERE id = $1 AND league_id = $2
+           RETURNING old.publisher_id IS DISTINCT FROM new.publisher_id AS "changed!""#,
         league_season_id,
         league_id,
         publisher_id,
     )
-    .execute(conn)
+    .fetch_optional(&mut *conn)
     .await?
-    .rows_affected()
-        > 0)
+    else {
+        return Ok(false);
+    };
+    requeue(conn, league_season_id, 1).await?;
+    if changed {
+        record(
+            conn,
+            league_id,
+            &Change::PublisherChanged { league_season_id },
+        )
+        .await?;
+    }
+    Ok(true)
 }

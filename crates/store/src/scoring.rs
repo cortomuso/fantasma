@@ -4,6 +4,7 @@ use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::changes::{Change, record};
 use crate::fantavoti::fantavoti_set;
 use crate::leagues::{has_season, lock_all, permitted};
 use crate::{Db, Error, Position, Refusal, Role};
@@ -343,11 +344,19 @@ impl Db {
             }
             (Some(_), None) if attempts > MAX_ATTEMPTS => {
                 let reason = format!("scoring it did not finish in {MAX_ATTEMPTS} attempts");
-                fail(&mut tx, league_season_id, matchday, &reason).await?;
+                fail(
+                    &mut tx,
+                    league_id,
+                    (league_season_id, matchday),
+                    &current,
+                    &reason,
+                )
+                .await?;
                 Processed::Failed(reason)
             }
             (Some(set_id), None) => {
                 let new = NewRun {
+                    league_id,
                     league_season_id,
                     matchday,
                     set_id,
@@ -356,7 +365,14 @@ impl Db {
                 match add_run(&mut tx, &new, &current, score).await? {
                     Ok(run) => Processed::Scored(run),
                     Err(reason) => {
-                        fail(&mut tx, league_season_id, matchday, &reason).await?;
+                        fail(
+                            &mut tx,
+                            league_id,
+                            (league_season_id, matchday),
+                            &current,
+                            &reason,
+                        )
+                        .await?;
                         Processed::Failed(reason)
                     }
                 }
@@ -409,6 +425,7 @@ impl Db {
             return Ok(Ok(Requested::Scored(run)));
         }
         let new = NewRun {
+            league_id,
             league_season_id,
             matchday,
             set_id,
@@ -418,7 +435,14 @@ impl Db {
             Ok(run) => Requested::Scored(run),
             Err(reason) => {
                 if current.run.is_none() {
-                    fail(&mut tx, league_season_id, matchday, &reason).await?;
+                    fail(
+                        &mut tx,
+                        league_id,
+                        (league_season_id, matchday),
+                        &current,
+                        &reason,
+                    )
+                    .await?;
                 }
                 Requested::Failed(reason)
             }
@@ -718,10 +742,12 @@ async fn put_off(
     Ok(())
 }
 
+/// Gives the matchday up for `reason`, and records it unless that is what it showed already.
 async fn fail(
     conn: &mut PgConnection,
-    league_season_id: Uuid,
-    matchday: i16,
+    league_id: Uuid,
+    (league_season_id, matchday): (Uuid, i16),
+    current: &Current,
     reason: &str,
 ) -> Result<(), Error> {
     sqlx::query!(
@@ -731,12 +757,20 @@ async fn fail(
         matchday,
         reason,
     )
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
+    if current.failure.as_deref() != Some(reason) {
+        let change = Change::MatchdayFailed {
+            league_season_id,
+            matchday,
+        };
+        record(conn, league_id, &change).await?;
+    }
     Ok(())
 }
 
 struct NewRun {
+    league_id: Uuid,
     league_season_id: Uuid,
     matchday: i16,
     set_id: Uuid,
@@ -756,6 +790,7 @@ where
     F: Future<Output = Result<Scored, Error>>,
 {
     let &NewRun {
+        league_id,
         league_season_id,
         matchday,
         ..
@@ -820,7 +855,13 @@ where
     )
     .execute(&mut *conn)
     .await?;
-    dequeue(conn, league_season_id, matchday).await?;
+    dequeue(&mut *conn, league_season_id, matchday).await?;
+    let change = Change::MatchdayScored {
+        league_season_id,
+        matchday,
+        version: run.version,
+    };
+    record(conn, league_id, &change).await?;
     Ok(Ok(run))
 }
 

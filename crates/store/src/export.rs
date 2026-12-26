@@ -2,6 +2,7 @@ use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::changes::{Change, record};
 use crate::fantavoti::{lock_account, publishers};
 use crate::leagues::lock_to_delete;
 use crate::teams::release_departed;
@@ -244,9 +245,10 @@ impl Db {
         .fetch_all(&mut *tx)
         .await?;
         lock_to_delete(&mut tx, &leagues, Some(account_id)).await?;
-        let owned = sqlx::query_scalar!(
-            "SELECT league_id FROM league_members
-             WHERE account_id = $1 AND role = 'owner' AND left_at IS NULL",
+        let memberships = sqlx::query!(
+            r#"SELECT id, league_id, role = 'owner' AS "owner!" FROM league_members
+               WHERE account_id = $1 AND left_at IS NULL
+               ORDER BY league_id"#,
             account_id,
         )
         .fetch_all(&mut *tx)
@@ -262,7 +264,15 @@ impl Db {
         .fetch_all(&mut *tx)
         .await?;
         release_departed(&mut tx, &ended).await?;
-        for league_id in owned {
+        for membership in memberships {
+            let league_id = membership.league_id;
+            let left = Change::MemberLeft {
+                member_ids: vec![membership.id],
+            };
+            if !membership.owner {
+                record(&mut tx, league_id, &left).await?;
+                continue;
+            }
             let successor = sqlx::query_scalar!(
                 "SELECT id FROM league_members
                  WHERE league_id = $1 AND left_at IS NULL AND account_id IS NOT NULL
@@ -279,6 +289,9 @@ impl Db {
                 )
                 .execute(&mut *tx)
                 .await?;
+                record(&mut tx, league_id, &left).await?;
+                let member_ids = vec![successor];
+                record(&mut tx, league_id, &Change::MemberChanged { member_ids }).await?;
             } else {
                 sqlx::query!("DELETE FROM leagues WHERE id = $1", league_id)
                     .execute(&mut *tx)

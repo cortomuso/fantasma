@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use sqlx::PgConnection;
 
+use crate::changes::{Change, record};
 use crate::teams::release_departed;
 use crate::{Db, Error, TokenHash};
 
@@ -57,6 +58,8 @@ pub struct MyLeague {
     pub created_at: OffsetDateTime,
     pub member_id: Uuid,
     pub role: Role,
+    /// The number of the newest change in the league; 0 before the first.
+    pub last_change: i64,
 }
 
 /// A current member. `account_id` is `None` once the account behind it is deleted: the member
@@ -241,6 +244,26 @@ pub(crate) fn permitted(
     }
 }
 
+/// The league as the current member `member_id`, whose role is `role`, sees it.
+async fn league_as_seen(
+    conn: &mut PgConnection,
+    league_id: Uuid,
+    member_id: Uuid,
+    role: Role,
+) -> Result<MyLeague, Error> {
+    Ok(sqlx::query_as!(
+        MyLeague,
+        r#"SELECT id, name, created_at, $2::uuid AS "member_id!", $3::league_role AS "role!: Role",
+                  last_change
+           FROM leagues WHERE id = $1"#,
+        league_id,
+        member_id,
+        role as Role,
+    )
+    .fetch_one(conn)
+    .await?)
+}
+
 fn is_owner(role: Role) -> bool {
     role == Role::Owner
 }
@@ -259,7 +282,7 @@ impl Db {
             r#"WITH league AS (
                    INSERT INTO leagues (name)
                    SELECT $2 FROM accounts WHERE id = $1 FOR KEY SHARE
-                   RETURNING id, name, created_at
+                   RETURNING id, name, created_at, last_change
                ), owner AS (
                    INSERT INTO league_members (league_id, account_id, display_name, role)
                    SELECT id, $1, $3, 'owner' FROM league
@@ -267,7 +290,7 @@ impl Db {
                )
                SELECT league.id AS "id!", league.name AS "name!",
                       league.created_at AS "created_at!", owner.id AS "member_id!",
-                      'owner'::league_role AS "role!: Role"
+                      'owner'::league_role AS "role!: Role", league.last_change AS "last_change!"
                FROM league, owner"#,
             account_id,
             name,
@@ -286,7 +309,8 @@ impl Db {
         Ok(sqlx::query_as!(
             MyLeague,
             r#"SELECT leagues.id, leagues.name, leagues.created_at,
-                      league_members.id AS member_id, league_members.role AS "role: Role"
+                      league_members.id AS member_id, league_members.role AS "role: Role",
+                      leagues.last_change
                FROM league_members JOIN leagues ON leagues.id = league_members.league_id
                WHERE league_members.account_id = $1 AND league_members.league_id = $2
                  AND league_members.left_at IS NULL"#,
@@ -307,7 +331,8 @@ impl Db {
         Ok(sqlx::query_as!(
             MyLeague,
             r#"SELECT leagues.id, leagues.name, leagues.created_at,
-                      league_members.id AS member_id, league_members.role AS "role: Role"
+                      league_members.id AS member_id, league_members.role AS "role: Role",
+                      leagues.last_change
                FROM league_members JOIN leagues ON leagues.id = league_members.league_id
                WHERE league_members.account_id = $1 AND league_members.left_at IS NULL
                  AND ($2::uuid IS NULL OR league_members.league_id > $2)
@@ -334,17 +359,17 @@ impl Db {
             Ok(caller) => caller,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let league = sqlx::query_as!(
-            MyLeague,
-            r#"UPDATE leagues SET name = $2 WHERE id = $1
-               RETURNING id, name, created_at, $3::uuid AS "member_id!", $4::league_role AS "role!: Role""#,
+        let renamed = sqlx::query_scalar!(
+            r#"UPDATE leagues SET name = $2 WHERE id = $1 RETURNING old.name <> new.name AS "renamed!""#,
             league_id,
             name,
-            caller.id,
-            caller.role as Role,
         )
         .fetch_one(&mut *tx)
         .await?;
+        if renamed {
+            record(&mut tx, league_id, &Change::LeagueRenamed {}).await?;
+        }
+        let league = league_as_seen(&mut tx, league_id, caller.id, caller.role).await?;
         tx.commit().await?;
         Ok(Ok(league))
     }
@@ -434,6 +459,7 @@ impl Db {
         if role == Role::Owner || member.role == Role::Owner {
             return Ok(Err(Refusal::Owner));
         }
+        let changed = member.role != role;
         let member = sqlx::query_as!(
             LeagueMember,
             r#"UPDATE league_members SET role = $2 WHERE id = $1
@@ -443,6 +469,10 @@ impl Db {
         )
         .fetch_one(&mut *tx)
         .await?;
+        if changed {
+            let member_ids = vec![member.id];
+            record(&mut tx, league_id, &Change::MemberChanged { member_ids }).await?;
+        }
         tx.commit().await?;
         Ok(Ok(member))
     }
@@ -479,6 +509,8 @@ impl Db {
         .execute(&mut *tx)
         .await?;
         release_departed(&mut tx, &[member.id]).await?;
+        let member_ids = vec![member.id];
+        record(&mut tx, league_id, &Change::MemberLeft { member_ids }).await?;
         tx.commit().await?;
         Ok(Ok(()))
     }
@@ -516,6 +548,8 @@ impl Db {
         )
         .execute(&mut *tx)
         .await?;
+        let member_ids = vec![caller.id, member.id];
+        record(&mut tx, league_id, &Change::MemberChanged { member_ids }).await?;
         tx.commit().await?;
         Ok(Ok(()))
     }
@@ -682,16 +716,9 @@ impl Db {
                 Joined::Invalid
             });
         };
-        let league = sqlx::query_as!(
-            MyLeague,
-            r#"SELECT id, name, created_at, $2::uuid AS "member_id!",
-                      'member'::league_role AS "role!: Role"
-               FROM leagues WHERE id = $1"#,
-            league_id,
-            member_id,
-        )
-        .fetch_one(&mut *tx)
-        .await?;
+        let member_ids = vec![member_id];
+        record(&mut tx, league_id, &Change::MemberJoined { member_ids }).await?;
+        let league = league_as_seen(&mut tx, league_id, member_id, Role::Member).await?;
         tx.commit().await?;
         Ok(Joined::Joined(league))
     }
@@ -736,6 +763,13 @@ impl Db {
                 caller.id,
             )
             .execute(&mut *tx)
+            .await?;
+            let league_season_id = added.id;
+            record(
+                &mut tx,
+                league_id,
+                &Change::SeasonAdded { league_season_id },
+            )
             .await?;
             AddedSeason::Added(added)
         } else {
