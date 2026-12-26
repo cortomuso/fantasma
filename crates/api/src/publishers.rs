@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fantasma_domain::formula::{Formula, Hook};
@@ -316,7 +316,8 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Reply {
         (status = 403, description = "The token lacks `fantavoti:write`"),
         (status = 404, description = "No such season or matchday, or the caller has no such publisher", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The matchday has not started", body = Problem, content_type = "application/problem+json"),
-        (status = 413, description = "The body is over 64 KiB")
+        (status = 413, description = "The body is over 64 KiB"),
+        (status = 429, description = "The account asked for too many evaluations of rules; retry after `Retry-After`", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn publish(
@@ -380,9 +381,10 @@ pub async fn publish(
                 let formula = fantavoti.formula.clone();
                 state
                     .limits
-                    .check_in_turn(move || Formula::compile(Hook::Fantavoto, &formula).map(drop))
-                    .await
-                    .map_err(IntoResponse::into_response)?
+                    .check_in_turn(account_id, move || {
+                        Formula::compile(Hook::Fantavoto, &formula).map(drop)
+                    })
+                    .await?
                     .map_err(|error| refuse(&format!("{}: {error}", Hook::Fantavoto.name())))?;
                 checked = Ok(());
             }

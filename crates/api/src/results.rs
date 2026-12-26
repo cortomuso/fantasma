@@ -1,7 +1,7 @@
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use fantasma_store::{
     LeagueMatchday, MatchdayState, Outdated, Requested, Run, ScoredLineup, ScoredMatchday,
     Standing, TeamScore,
@@ -289,7 +289,8 @@ pub struct StandingsView {
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such league season or matchday, or the caller is not in the league", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The set is not the newest final one from the followed publisher for the formula in effect, the matchday has not started, or the rules cannot score it. An earlier run still counts", body = Problem, content_type = "application/problem+json")
+        (status = 409, description = "The set is not the newest final one from the followed publisher for the formula in effect, the matchday has not started, or the rules cannot score it. An earlier run still counts", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The account asked for too many evaluations of rules; retry after `Retry-After`", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn request(
@@ -303,6 +304,10 @@ pub async fn request(
     let league_season_id = id(&league_season_id)?;
     let matchday = matchday.parse().map_err(|_| not_found())?;
     let RunRequest { fantavoti_set_id } = body(request)?;
+    state
+        .limits
+        .check_account(account_id)
+        .map_err(IntoResponse::into_response)?;
     let refuse = |detail: &str| Err(problem(StatusCode::CONFLICT, detail));
     match state
         .db

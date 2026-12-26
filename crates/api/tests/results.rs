@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use common::{App, access_token, assert_problem, claims, json, text};
-use fantasma_api::start_scoring;
+use fantasma_api::{Limits, start_scoring};
 use fantasma_domain::{Fielded, Pick, Role, Rules, TeamScore, score_team};
 use fantasma_store::{AddedSeason, Joined, Position};
 use serde_json::{Value, json};
@@ -604,6 +604,40 @@ async fn a_request_that_cannot_be_met_says_why(pool: PgPool) {
         )
         .await;
     }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_can_ask_for_only_so_many_runs_and_checks_at_once(pool: PgPool) {
+    let s = setup(pool).await;
+    let limits = Limits::default();
+    let post = async |uri: &str, token: &str, body: &Value| {
+        let request = Request::post(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        s.app
+            .send_within(&limits, Duration::from_secs(5), request)
+            .await
+    };
+    let runs = s.runs(1);
+    let run = json!({"fantavoti_set_id": MISSING});
+    for _ in 0..10 {
+        let refused = post(&runs, &s.owner, &run).await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+    }
+    let rules = format!("{}/rules", s.season);
+    let publication = json!({"effective_from_matchday": 2, "rules": classic()});
+    for (uri, body) in [(&runs, &run), (&rules, &publication)] {
+        let limited = post(uri, &s.owner, body).await;
+        assert!(limited.headers().contains_key(header::RETRY_AFTER));
+        assert_problem(limited, StatusCode::TOO_MANY_REQUESTS).await;
+    }
+    assert_eq!(
+        post(&runs, &s.outsider, &run).await.status(),
+        StatusCode::NOT_FOUND,
+        "accounts are separate"
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

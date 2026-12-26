@@ -20,6 +20,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 use url::Url;
+use uuid::Uuid;
 
 pub const ORIGIN: &str = "http://localhost:8080";
 pub const REDIRECT_URI: &str = "https://app.example/callback";
@@ -294,7 +295,7 @@ pub async fn take_the_turn(limits: &Limits) -> mpsc::Sender<()> {
     let limits = limits.clone();
     tokio::spawn(async move {
         limits
-            .check_in_turn(move || {
+            .check_in_turn(Uuid::nil(), move || {
                 start.send(()).expect("a test waits for the start");
                 ended.recv()
             })
