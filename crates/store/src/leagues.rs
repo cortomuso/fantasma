@@ -355,6 +355,12 @@ impl Db {
         account_id: Uuid,
         league_id: Uuid,
     ) -> Result<Result<(), Refusal>, Error> {
+        // Only an owner gets to lock the league: others could keep its writes waiting.
+        match self.my_league(account_id, league_id).await? {
+            None => return Ok(Err(Refusal::NotMember)),
+            Some(league) if !is_owner(league.role) => return Ok(Err(Refusal::NotAllowed)),
+            Some(_) => {}
+        }
         let mut tx = self.write().begin().await?;
         let caller = lock_to_delete(&mut tx, &[league_id], None)
             .await?
