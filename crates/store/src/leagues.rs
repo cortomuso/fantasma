@@ -216,6 +216,22 @@ pub(crate) async fn lock_to_delete(
     .await?)
 }
 
+/// The registry season of the league's `league_season_id`, whose rules and competitions nobody
+/// else changes until the transaction ends.
+pub(crate) async fn lock_season(
+    conn: &mut PgConnection,
+    league_id: Uuid,
+    league_season_id: Uuid,
+) -> Result<Option<Uuid>, Error> {
+    Ok(sqlx::query_scalar!(
+        "SELECT season_id FROM league_seasons WHERE id = $1 AND league_id = $2 FOR NO KEY UPDATE",
+        league_season_id,
+        league_id,
+    )
+    .fetch_optional(conn)
+    .await?)
+}
+
 pub(crate) async fn has_season(
     conn: &mut PgConnection,
     league_id: Uuid,
@@ -264,7 +280,7 @@ async fn league_as_seen(
     .await?)
 }
 
-fn is_owner(role: Role) -> bool {
+pub(crate) fn is_owner(role: Role) -> bool {
     role == Role::Owner
 }
 

@@ -1,0 +1,116 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT entered.team_id, competitions.id AS competition_id,\n                  competitions.name AS competition_name, rounds.round, rounds.matchday,\n                  results.run_version, side.at_home AS \"at_home!\",\n                  side.goals_for AS \"goals_for!\", side.goals_against AS \"goals_against!\",\n                  side.points AS \"points!\"\n           FROM league_members\n                JOIN teams ON teams.member_id = league_members.id\n                JOIN league_competition_teams AS entered ON entered.team_id = teams.id\n                JOIN league_competitions AS competitions ON competitions.id = entered.competition_id\n                JOIN league_competition_rounds AS rounds ON rounds.competition_id = competitions.id\n                JOIN league_competition_matches AS matches\n                     ON matches.competition_id = rounds.competition_id\n                    AND matches.round = rounds.round\n                    AND entered.team_id IN (matches.home_team_id, matches.away_team_id)\n                JOIN league_competition_results AS results\n                     ON results.competition_id = matches.competition_id\n                    AND results.round = matches.round AND results.slot = matches.slot\n                JOIN LATERAL (VALUES\n                    (matches.home_team_id, true, home_goals, away_goals, home_points),\n                    (matches.away_team_id, false, away_goals, home_goals, away_points)\n                ) AS side (team_id, at_home, goals_for, goals_against, points)\n                     ON side.team_id = entered.team_id\n           WHERE league_members.account_id = $1\n           ORDER BY competitions.created_at, competitions.id, rounds.round, results.run_version,\n                    entered.team_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_competition_teams",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "competition_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_competitions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "competition_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "league_competitions",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "round",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_rounds",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_rounds",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "run_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "league_competition_results",
+            "name": "run_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "at_home!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "goals_for!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "goals_against!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "points!",
+        "type_info": "Int2",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a9e63d0090845aa4438ec1fddc57736c73dc092bf88a263f92e45b2340120c8b"
+}

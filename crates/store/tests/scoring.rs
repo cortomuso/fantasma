@@ -3,11 +3,12 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use fantasma_store::{
-    AddedSeason, CreatedPublisher, CreatedTeam, Db, Error, Fantavoti, FantavotiSet, Followed,
-    Joined, LeagueMatchday, LeagueSeason, MAX_ATTEMPTS, MAX_TOTAL, MatchdayState, MyLeague,
-    Outdated, Position, Processed, Published, PublishedFantavoti, Publisher, Purchase,
-    QueuedMatchday, Refusal, Requested, Role, Run, Scored, ScoringInputs, ScoringRunRecord,
-    Selection, Standing, Submitted, Team, TeamResult, TeamScoreRecord, Traded,
+    AddedSeason, ChangedRound, CreatedCompetition, CreatedPublisher, CreatedTeam, Db, Draw, Error,
+    Fantavoti, FantavotiSet, Followed, Joined, LeagueMatchday, LeagueSeason, MAX_ATTEMPTS,
+    MAX_TOTAL, MatchResult, MatchdayState, MyLeague, NewCompetition, NewRound, Outdated, Pairing,
+    Position, Processed, Published, PublishedFantavoti, Publisher, Purchase, QueuedMatchday,
+    Refusal, Requested, Results, Role, Run, Scored, ScoringInputs, ScoringRunRecord, Selection,
+    Standing, Submitted, Team, TeamResult, TeamScoreRecord, Traded, Unavailable,
 };
 use sqlx::PgPool;
 use tokio::sync::oneshot;
@@ -473,9 +474,9 @@ async fn wait_for_lock_waiters(pool: &PgPool, count: i64) {
     .expect("nobody waits for the lock");
 }
 
-/// Every starter the team held counts for their fantavoto.
+/// Every starter the team held counts for their fantavoto, and every match ends level.
 async fn sum(inputs: ScoringInputs) -> Result<Scored, Error> {
-    Ok(Ok(inputs
+    let teams = inputs
         .teams
         .iter()
         .map(|team| {
@@ -496,10 +497,19 @@ async fn sum(inputs: ScoringInputs) -> Result<Scored, Error> {
                     .flatten()
                     .map(|(_, points)| i64::from(*points))
                     .sum(),
+                home_total: inputs.matches.as_ref().map(|_| 1),
                 fielded,
             }
         })
-        .collect()))
+        .collect();
+    let draw = MatchResult {
+        home_goals: 0,
+        away_goals: 0,
+        home_points: 1,
+        away_points: 1,
+    };
+    let matches = inputs.matches.iter().flatten().map(|_| draw).collect();
+    Ok(Ok(Results { teams, matches }))
 }
 
 /// Everything due in the queue, scored by [`sum`].
@@ -716,12 +726,16 @@ async fn a_league_that_cannot_be_scored_says_why_and_holds_nobody_up(pool: PgPoo
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_total_out_of_bounds_is_a_failure(pool: PgPool) {
     let f = fixture(pool).await;
-    let all = async |inputs: ScoringInputs, total| {
+    let all = async |inputs: ScoringInputs, total: i64| {
         let result = TeamResult {
             total,
+            home_total: None,
             fielded: None,
         };
-        Ok(Ok(vec![result; inputs.teams.len()]))
+        Ok(Ok(Results {
+            teams: vec![result; inputs.teams.len()],
+            matches: Vec::new(),
+        }))
     };
     for (matchday, total) in [(1, MAX_TOTAL + 1), (2, -MAX_TOTAL - 1), (3, i64::MIN)] {
         f.starts_in(matchday, 0).await;
@@ -1607,6 +1621,7 @@ async fn an_account_exports_the_runs_it_asked_for_and_what_its_teams_got(pool: P
         fantavoti_set_id: set.id,
         lineup: Some((1, 1)),
         total,
+        home_total: None,
         scored_at: run.scored_at,
     };
     assert_eq!(
@@ -1691,4 +1706,156 @@ async fn a_run_the_replica_lacks_comes_from_the_primary(pool: PgPool) {
     assert_eq!(state, MatchdayState::Queued);
     let standings = db.standings(f.season.id, None, 50).await.expect("read");
     assert!(standings.iter().all(|standing| standing.matchdays == 0));
+}
+
+/// `by` creates a competition of the two teams, where Mario is at home on each of `matchdays`.
+async fn create(
+    f: &Fixture,
+    by: Uuid,
+    name: &str,
+    matchdays: &[i16],
+) -> CreatedCompetition<Infallible> {
+    let new = NewCompetition {
+        name,
+        format: "{}",
+        team_ids: None,
+    };
+    let draw = |team_ids| {
+        Ok(Draw {
+            team_ids,
+            rounds: matchdays.iter().map(|day| at_marios(f, *day)).collect(),
+        })
+    };
+    f.db.create_competition(by, f.league.id, f.season.id, new, draw)
+        .await
+        .expect("create")
+        .expect("allowed")
+}
+
+async fn compete(f: &Fixture, name: &str, matchdays: &[i16]) -> Uuid {
+    match create(f, f.mario, name, matchdays).await {
+        CreatedCompetition::Created(competition) => competition.id,
+        other => panic!("not created: {other:?}"),
+    }
+}
+
+fn at_marios(f: &Fixture, matchday: i16) -> NewRound {
+    NewRound {
+        matchday,
+        matches: vec![Pairing {
+            home_team_id: f.marios.id,
+            away_team_id: f.luigis.id,
+        }],
+    }
+}
+
+/// Moves the competition's first round to `matchday`.
+async fn move_round(f: &Fixture, competition_id: Uuid, matchday: i16) -> ChangedRound<Infallible> {
+    f.db.change_round(
+        f.peach,
+        f.league.id,
+        f.season.id,
+        competition_id,
+        1,
+        at_marios(f, matchday),
+        |_, _| Ok(()),
+    )
+    .await
+    .expect("change")
+    .expect("allowed")
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_round_moves_before_a_run_or_not_at_all(pool: PgPool) {
+    let f = fixture(pool).await;
+    for matchday in [1, 2, 3] {
+        f.starts_in(matchday, 3600).await;
+    }
+    let settled = |matchday| ChangedRound::Unavailable(Unavailable::Settled(matchday));
+    let first = compete(&f, "Campionato", &[1]).await;
+    f.starts_in(1, 0).await;
+    f.publish_final(1, 600).await;
+    let queued = f.take().await;
+    // The kick-off is put back while the matchday is being scored, so only the run settles it.
+    let (scored, moved) = f
+        .write_during_a_run(queued, async {
+            f.starts_in(1, 3600).await;
+            move_round(&f, first, 2).await
+        })
+        .await;
+    run(&scored);
+    assert_eq!(moved, settled(1));
+    assert_eq!(f.count("league_competition_results").await, 1);
+
+    let second = compete(&f, "Coppa", &[2]).await;
+    f.starts_in(2, 0).await;
+    f.publish_final(2, 600).await;
+    let queued = f.take().await;
+    f.starts_in(2, 3600).await;
+    let (moved, scored) = f
+        .run_during_a_write(
+            queued,
+            "league_competition_matches",
+            move_round(&f, second, 3),
+        )
+        .await;
+    assert!(matches!(moved, ChangedRound::Changed { .. }), "{moved:?}");
+    assert_eq!(scored, Processed::NotStarted);
+    f.starts_in(2, 0).await;
+    f.wait_out().await;
+    drain(&f.db).await;
+    assert_eq!(f.scored(2).await.0.version, 1);
+    assert_eq!(
+        f.count("league_competition_results").await,
+        1,
+        "the round is not on matchday 2 any more"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_home_total_out_of_bounds_is_a_failure(pool: PgPool) {
+    let f = fixture(pool).await;
+    f.starts_in(1, 3600).await;
+    compete(&f, "Campionato", &[1]).await;
+    f.starts_in(1, 0).await;
+    f.publish_final(1, 600).await;
+    let queued = f.take().await;
+    let first = f.marios.id.min(f.luigis.id);
+    let scored =
+        f.db.score_queued_matchday(&queued, async |inputs| {
+            let mut scored = sum(inputs).await?;
+            if let Ok(results) = &mut scored {
+                results.teams[0].home_total = Some(MAX_TOTAL + 1);
+            }
+            Ok(scored)
+        })
+        .await
+        .expect("score");
+    assert_eq!(
+        scored,
+        Processed::Failed(format!(
+            "team {first}: the total {} is beyond {MAX_TOTAL} hundredths",
+            MAX_TOTAL + 1
+        ))
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn two_admins_creating_a_competition_at_once_leave_one(pool: PgPool) {
+    let f = fixture(pool).await;
+    f.starts_in(1, 3600).await;
+    let gate = lock_table(&f.pool, "league_competitions").await;
+    let release = async {
+        wait_for_lock_waiters(&f.pool, 2).await;
+        gate.rollback().await.expect("release");
+    };
+    let (marios, peachs, ()) = tokio::join!(
+        create(&f, f.mario, "Campionato", &[1]),
+        create(&f, f.peach, "Campionato", &[1]),
+        release
+    );
+    let created = [marios, peachs];
+    let made = |one: &CreatedCompetition<_>| matches!(one, CreatedCompetition::Created(_));
+    assert_eq!(created.iter().filter(|one| made(one)).count(), 1);
+    assert!(created.contains(&CreatedCompetition::NameInUse));
 }

@@ -502,7 +502,7 @@ pub async fn standings(
 }
 
 /// The league season and the caller's membership of its league.
-async fn reader(
+pub(crate) async fn reader(
     state: &AppState,
     account_id: Uuid,
     league_id: &str,

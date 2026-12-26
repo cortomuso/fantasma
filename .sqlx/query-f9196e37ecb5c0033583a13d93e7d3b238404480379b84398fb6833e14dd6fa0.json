@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT scores.team_id, scores.matchday, scores.version, runs.set_id,\n                scores.lineup_matchday, scores.lineup_version, scores.total, runs.scored_at\n         FROM league_members\n              JOIN teams ON teams.member_id = league_members.id\n              JOIN team_scores AS scores USING (league_season_id)\n              JOIN scoring_runs AS runs USING (league_season_id, matchday, version)\n         WHERE league_members.account_id = $1 AND scores.team_id = teams.id\n         ORDER BY runs.scored_at, scores.team_id, scores.matchday, scores.version",
+  "query": "SELECT scores.team_id, scores.matchday, scores.version, runs.set_id,\n                scores.lineup_matchday, scores.lineup_version, scores.total, scores.home_total,\n                runs.scored_at\n         FROM league_members\n              JOIN teams ON teams.member_id = league_members.id\n              JOIN team_scores AS scores USING (league_season_id)\n              JOIN scoring_runs AS runs USING (league_season_id, matchday, version)\n         WHERE league_members.account_id = $1 AND scores.team_id = teams.id\n         ORDER BY runs.scored_at, scores.team_id, scores.matchday, scores.version",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "home_total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "home_total"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "scored_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -105,8 +116,9 @@
       true,
       true,
       false,
+      true,
       false
     ]
   },
-  "hash": "17fabaf4372b90025865cd1603b218c3d1c45ae1f5fe898c0ec4f251516761fa"
+  "hash": "f9196e37ecb5c0033583a13d93e7d3b238404480379b84398fb6833e14dd6fa0"
 }

@@ -13,6 +13,9 @@ use crate::{Db, Error, Position, Refusal, Role};
 /// matchday a season can number.
 pub const MAX_TOTAL: i64 = 1_000_000_000;
 
+/// The most goals the rules may give a side of a match.
+pub const MAX_GOALS: i64 = 1000;
+
 /// How many times a league matchday is tried before the queue gives it up. The waits between them
 /// add up to over three hours, and only errors of the server or the database lead to a retry.
 pub const MAX_ATTEMPTS: i32 = 20;
@@ -40,6 +43,17 @@ pub struct ScoringInputs {
     pub fantavoti: BTreeMap<Uuid, i32>,
     /// Every team of the league season, by id.
     pub teams: Vec<TeamToScore>,
+    /// The matches of every competition with a round on the matchday, `None` when none has one.
+    pub matches: Option<Vec<MatchToScore>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchToScore {
+    pub competition_id: Uuid,
+    pub round: i16,
+    pub slot: i16,
+    pub home_team_id: Uuid,
+    pub away_team_id: Uuid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,14 +87,32 @@ pub struct Candidate {
 pub struct TeamResult {
     /// In hundredths.
     pub total: i64,
+    /// What the team counts for in a match at home. `None` when no competition has a round on the
+    /// matchday.
+    pub home_total: Option<i64>,
     /// Who counted in the place of each starter, in lineup order, and for how much. `None` when no
     /// lineup counted.
     pub fielded: Option<Vec<Option<(Uuid, i32)>>>,
 }
 
-/// One result for each team of [`ScoringInputs`], in that order, or why the rules cannot score
-/// them.
-pub type Scored = Result<Vec<TeamResult>, String>;
+/// What the rules made of a match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchResult {
+    pub home_goals: i64,
+    pub away_goals: i64,
+    pub home_points: u8,
+    pub away_points: u8,
+}
+
+/// One result for each team and each match of [`ScoringInputs`], in that order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Results {
+    pub teams: Vec<TeamResult>,
+    pub matches: Vec<MatchResult>,
+}
+
+/// The results, or why the rules cannot score them.
+pub type Scored = Result<Results, String>;
 
 /// What came of a league matchday taken from the queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -808,19 +840,13 @@ where
             )
         })
         .collect();
+    let matches = inputs.matches.clone().unwrap_or_default();
     let results = match score(inputs).await? {
         Ok(results) => results,
         Err(reason) => return Ok(Err(reason)),
     };
-    if let Some(((team_id, _), result)) = lineups
-        .iter()
-        .zip(&results)
-        .find(|(_, result)| result.total.unsigned_abs() > MAX_TOTAL.unsigned_abs())
-    {
-        return Ok(Err(format!(
-            "team {team_id}: the total {} is beyond {MAX_TOTAL} hundredths",
-            result.total
-        )));
+    if let Some(reason) = beyond_limits(&lineups, &matches, &results) {
+        return Ok(Err(reason));
     }
     let run = sqlx::query_as!(
         Run,
@@ -838,7 +864,8 @@ where
     )
     .fetch_one(&mut *conn)
     .await?;
-    add_team_scores(&mut *conn, new, run.version, &lineups, &results).await?;
+    add_team_scores(&mut *conn, new, run.version, &lineups, &results.teams).await?;
+    add_match_results(&mut *conn, run.version, &matches, &results.matches).await?;
     sqlx::query!(
         "INSERT INTO standings (league_season_id, team_id, total, matchdays)
          SELECT $1, scores.team_id, sum(scores.total), count(*)
@@ -865,6 +892,78 @@ where
     Ok(Ok(run))
 }
 
+/// Why the results are not stored, when one is out of bounds.
+fn beyond_limits(
+    lineups: &[(Uuid, Option<(i16, i32)>)],
+    matches: &[MatchToScore],
+    results: &Results,
+) -> Option<String> {
+    let mut totals = lineups
+        .iter()
+        .zip(&results.teams)
+        .flat_map(|(team, result)| {
+            [Some(result.total), result.home_total]
+                .into_iter()
+                .flatten()
+                .map(|total| (team.0, total))
+        });
+    if let Some((team_id, total)) =
+        totals.find(|(_, total)| total.unsigned_abs() > MAX_TOTAL.unsigned_abs())
+    {
+        return Some(format!(
+            "team {team_id}: the total {total} is beyond {MAX_TOTAL} hundredths"
+        ));
+    }
+    let mut goals = matches
+        .iter()
+        .zip(&results.matches)
+        .flat_map(|(game, result)| {
+            [
+                (game.home_team_id, result.home_goals),
+                (game.away_team_id, result.away_goals),
+            ]
+        });
+    let (team_id, goals) = goals.find(|(_, goals)| !(0..=MAX_GOALS).contains(goals))?;
+    Some(format!(
+        "team {team_id}: {goals} goals in a match are beyond {MAX_GOALS}"
+    ))
+}
+
+async fn add_match_results(
+    conn: &mut PgConnection,
+    version: i32,
+    matches: &[MatchToScore],
+    results: &[MatchResult],
+) -> Result<(), Error> {
+    if matches.is_empty() {
+        return Ok(());
+    }
+    let column = |value: fn(&MatchResult) -> i64| results.iter().map(value).collect::<Vec<_>>();
+    sqlx::query!(
+        "INSERT INTO league_competition_results (competition_id, round, slot, run_version,
+                                                 home_goals, away_goals, home_points, away_points)
+         SELECT competition_id, round, slot, $1, home_goals, away_goals, home_points, away_points
+         FROM unnest($2::uuid[], $3::smallint[], $4::smallint[], $5::bigint[], $6::bigint[],
+                     $7::bigint[], $8::bigint[])
+              AS played (competition_id, round, slot, home_goals, away_goals, home_points,
+                         away_points)",
+        version,
+        &matches
+            .iter()
+            .map(|game| game.competition_id)
+            .collect::<Vec<_>>(),
+        &matches.iter().map(|game| game.round).collect::<Vec<_>>(),
+        &matches.iter().map(|game| game.slot).collect::<Vec<_>>(),
+        &column(|result| result.home_goals),
+        &column(|result| result.away_goals),
+        &column(|result| i64::from(result.home_points)),
+        &column(|result| i64::from(result.away_points)),
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 async fn add_team_scores(
     conn: &mut PgConnection,
     new: &NewRun,
@@ -874,6 +973,7 @@ async fn add_team_scores(
 ) -> Result<(), Error> {
     let mut team_ids = Vec::with_capacity(results.len());
     let mut totals = Vec::with_capacity(results.len());
+    let mut home_totals = Vec::with_capacity(results.len());
     let mut matchdays = Vec::with_capacity(results.len());
     let mut versions = Vec::with_capacity(results.len());
     let mut places = Vec::with_capacity(results.len());
@@ -883,6 +983,7 @@ async fn add_team_scores(
         let counted = lineup.zip(result.fielded.as_ref());
         team_ids.push(*team_id);
         totals.push(result.total);
+        home_totals.push(result.home_total);
         matchdays.push(counted.map(|((matchday, _), _)| matchday));
         versions.push(counted.map(|((_, version), _)| version));
         let own = counted.map_or(&[][..], |(_, fielded)| fielded);
@@ -897,17 +998,19 @@ async fn add_team_scores(
     // everyone's, which end where the running sum says.
     sqlx::query!(
         "INSERT INTO team_scores (league_season_id, matchday, version, team_id, lineup_matchday,
-                                  lineup_version, fielded, fantavoti, total)
+                                  lineup_version, fielded, fantavoti, total, home_total)
          SELECT $1, $2, $3, id, lineup_matchday, lineup_version,
                 CASE WHEN lineup_version IS NOT NULL
                      THEN ($9::uuid[])[upto - places + 1 : upto] END,
                 CASE WHEN lineup_version IS NOT NULL
                      THEN ($10::integer[])[upto - places + 1 : upto] END,
-                total
+                total, home_total
          FROM (SELECT *, sum(places) OVER (ORDER BY nth)::integer AS upto
-               FROM unnest($4::uuid[], $5::smallint[], $6::integer[], $7::integer[], $8::bigint[])
+               FROM unnest($4::uuid[], $5::smallint[], $6::integer[], $7::integer[], $8::bigint[],
+                           $11::bigint[])
                     WITH ORDINALITY
-                    AS team (id, lineup_matchday, lineup_version, places, total, nth)) AS team",
+                    AS team (id, lineup_matchday, lineup_version, places, total, home_total,
+                             nth)) AS team",
         new.league_season_id,
         new.matchday,
         version,
@@ -918,14 +1021,15 @@ async fn add_team_scores(
         &totals,
         &fielded as &[Option<Uuid>],
         &fantavoti as &[Option<i32>],
+        &home_totals as &[Option<i64>],
     )
     .execute(conn)
     .await?;
     Ok(())
 }
 
-/// The teams, lineups, rosters, rules and fantavoti of a run. The memberships are locked, so no
-/// lineup or roster changes between the statements.
+/// The teams, lineups, rosters, matches, rules and fantavoti of a run. The memberships are locked,
+/// so no lineup, roster or competition changes between the statements.
 async fn inputs(
     conn: &mut PgConnection,
     new: &NewRun,
@@ -1026,7 +1130,43 @@ async fn inputs(
         rules,
         fantavoti: set.fantavoti.by_player,
         teams,
+        matches: matches(conn, new.league_season_id, new.matchday).await?,
     })
+}
+
+async fn matches(
+    conn: &mut PgConnection,
+    league_season_id: Uuid,
+    matchday: i16,
+) -> Result<Option<Vec<MatchToScore>>, Error> {
+    let rows = sqlx::query!(
+        r#"SELECT rounds.competition_id, rounds.round, matches.slot AS "slot?",
+                  matches.home_team_id AS "home_team_id?", matches.away_team_id AS "away_team_id?"
+           FROM league_competitions AS competitions
+                JOIN league_competition_rounds AS rounds ON rounds.competition_id = competitions.id
+                LEFT JOIN league_competition_matches AS matches
+                     ON matches.competition_id = rounds.competition_id
+                    AND matches.round = rounds.round
+           WHERE competitions.league_season_id = $1 AND rounds.matchday = $2
+           ORDER BY rounds.competition_id, matches.slot"#,
+        league_season_id,
+        matchday,
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok((!rows.is_empty()).then(|| {
+        rows.into_iter()
+            .filter_map(|row| {
+                Some(MatchToScore {
+                    competition_id: row.competition_id,
+                    round: row.round,
+                    slot: row.slot?,
+                    home_team_id: row.home_team_id?,
+                    away_team_id: row.away_team_id?,
+                })
+            })
+            .collect()
+    }))
 }
 
 async fn reader(

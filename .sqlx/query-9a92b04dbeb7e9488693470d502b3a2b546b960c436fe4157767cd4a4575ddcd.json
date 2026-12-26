@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_competition_results (competition_id, round, slot, run_version,\n                                                 home_goals, away_goals, home_points, away_points)\n         SELECT competition_id, round, slot, $1, home_goals, away_goals, home_points, away_points\n         FROM unnest($2::uuid[], $3::smallint[], $4::smallint[], $5::bigint[], $6::bigint[],\n                     $7::bigint[], $8::bigint[])\n              AS played (competition_id, round, slot, home_goals, away_goals, home_points,\n                         away_points)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "UuidArray",
+        "Int2Array",
+        "Int2Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9a92b04dbeb7e9488693470d502b3a2b546b960c436fe4157767cd4a4575ddcd"
+}

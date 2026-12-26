@@ -7,7 +7,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use common::{App, access_token, assert_problem, claims, json, text};
 use fantasma_store::{
-    AddedSeason, Db, Error, Joined, MyLeague, Processed, Scored, ScoringInputs, TeamResult,
+    AddedSeason, Db, Error, Joined, MyLeague, Processed, Results, Scored, ScoringInputs, TeamResult,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -397,18 +397,23 @@ impl Setup {
 }
 
 /// Nobody plays and every team gets nothing.
-fn nothing(inputs: &ScoringInputs) -> Vec<TeamResult> {
-    inputs
+fn nothing(inputs: &ScoringInputs) -> Results {
+    let teams = inputs
         .teams
         .iter()
         .map(|team| TeamResult {
             total: 0,
+            home_total: None,
             fielded: team
                 .lineup
                 .as_ref()
                 .map(|lineup| vec![None; lineup.starters.len()]),
         })
-        .collect()
+        .collect();
+    Results {
+        teams,
+        matches: Vec::new(),
+    }
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
