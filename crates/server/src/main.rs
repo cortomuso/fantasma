@@ -168,8 +168,7 @@ enum ImportSource {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    #[expect(deprecated, reason = "ring has no post-quantum key exchange, #67")]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let cli = Cli::parse();
     match cli.command {
         Command::Openapi => println!("{}", fantasma_api::openapi().to_pretty_json()?),
@@ -421,4 +420,16 @@ async fn shutdown() {
         () = terminate => {},
     }
     tracing::info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::NamedGroup;
+    use rustls::crypto::aws_lc_rs;
+
+    #[test]
+    fn outbound_tls_offers_post_quantum_key_exchange_first() {
+        let groups = aws_lc_rs::default_provider().kx_groups;
+        assert_eq!(groups[0].name(), NamedGroup::X25519MLKEM768);
+    }
 }

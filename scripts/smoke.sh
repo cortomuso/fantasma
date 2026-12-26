@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 17 MiB since #29: the CEL formula engine and its ANTLR parser add 1.4 MB (16,179,200 bytes
-# measured 2026-12-21, with both built for size).
-IMAGE_BUDGET_BYTES="${IMAGE_BUDGET_BYTES:-17825792}"
+# 20 MiB since #67: aws-lc adds 2.1 MB (19,271,680 bytes measured 2026-12-26). Built for size it
+# fits in 17 MiB, but then checks a token 5 times slower.
+IMAGE_BUDGET_BYTES="${IMAGE_BUDGET_BYTES:-20971520}"
 P99_BUDGET_MS="${P99_BUDGET_MS:-25}"
 MIN_RPS="${MIN_RPS:-3000}"
 MEMORY_BUDGET_MIB="${MEMORY_BUDGET_MIB:-64}"
