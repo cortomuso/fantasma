@@ -3,8 +3,8 @@ mod common;
 use axum::http::{StatusCode, header};
 use axum::response::Response;
 use common::{
-    App, ORIGIN, REDIRECT_URI, VERIFIER, authorize_uri, decide, field, form, json, location, query,
-    text, token_request,
+    App, ORIGIN, REDIRECT_URI, VERIFIER, assert_problem, authorize_uri, decide, field, form, json,
+    location, query, text, token_request,
 };
 use fantasma_store::Client;
 use sqlx::PgPool;
@@ -27,6 +27,16 @@ fn consent_post(
             .insert(header::COOKIE, cookie.parse().expect("cookie"));
     }
     post
+}
+
+/// Allows what the consent page `html` asks.
+fn allow(html: &str, cookie: &str) -> axum::http::Request<axum::body::Body> {
+    consent_post(
+        &field(html, "request"),
+        &field(html, "token"),
+        "allow",
+        Some(cookie),
+    )
 }
 
 fn assert_code(response: &Response) -> String {
@@ -234,6 +244,34 @@ async fn refuses_forged_consent(pool: PgPool) {
         .send(consent_post(&request, &token, "allow", Some(&mario)))
         .await;
     assert_code(&genuine);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn allowing_a_client_as_it_is_deleted_does_not_redirect(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let html = text(consent_page(&app, &client, &cookie, LEAGUES).await).await;
+    let response = app.send_as_it_goes("clients", allow(&html, &cookie)).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!response.headers().contains_key(header::LOCATION));
+    assert_eq!(
+        text(response).await,
+        text(app.send(allow(&html, &cookie)).await).await
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_allows_nothing_as_it_is_deleted(pool: PgPool) {
+    let app = App::new(pool).await;
+    let client = app.public_client().await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let html = text(consent_page(&app, &client, &cookie, LEAGUES).await).await;
+    let response = app.send_as_it_goes("accounts", allow(&html, &cookie)).await;
+    assert_eq!(
+        assert_problem(response, StatusCode::FORBIDDEN).await,
+        json(app.send(allow(&html, &cookie)).await).await
+    );
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

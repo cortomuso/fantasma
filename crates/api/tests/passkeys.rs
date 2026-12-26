@@ -523,6 +523,46 @@ async fn passkey_endpoints_refuse_other_sites_and_strangers(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_starts_no_registration_as_it_is_deleted(pool: PgPool) {
+    let app = App::new(pool).await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let options = || {
+        post_json(
+            "/account/passkeys/options",
+            &json!({}),
+            Some(&cookie),
+            Some(ORIGIN),
+        )
+    };
+    let response = app.send_as_it_goes("accounts", options()).await;
+    assert_eq!(
+        assert_problem(response, StatusCode::UNAUTHORIZED).await,
+        json(app.send(options()).await).await
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_adds_no_passkey_as_it_is_deleted(pool: PgPool) {
+    let app = App::new(pool).await;
+    let cookie = app.signed_in("mario@example.it").await;
+    let (ceremony, options) = register_options(&app, &cookie).await;
+    let credential = Authenticator::new().create(&options);
+    let register = || {
+        post_json(
+            "/account/passkeys",
+            &json!({ "ceremony": ceremony, "name": "Phone", "credential": credential }),
+            Some(&cookie),
+            Some(ORIGIN),
+        )
+    };
+    let response = app.send_as_it_goes("accounts", register()).await;
+    assert_eq!(
+        assert_problem(response, StatusCode::UNAUTHORIZED).await,
+        json(app.send(register()).await).await
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn removing_a_passkey_stops_it_signing_in(pool: PgPool) {
     let app = App::new(pool).await;
     let cookie = app.signed_in("mario@example.it").await;

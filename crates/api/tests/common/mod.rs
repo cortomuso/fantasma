@@ -14,8 +14,8 @@ use fantasma_api::{Config, FRESH_COOKIE, Keys, Limits, SESSION_COOKIE, router};
 use fantasma_auth::{Kek, Mail, Mailer, Sending, Unconfigured};
 use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{AssertSqlSafe, PgPool};
 use tower::ServiceExt;
 use url::Url;
 
@@ -145,13 +145,46 @@ impl App {
         self.send_with(Arc::new(self.outbox.clone()), request).await
     }
 
-    pub async fn get(&self, uri: &str, cookie: Option<&str>) -> Response {
-        let mut request = Request::get(uri);
-        if let Some(cookie) = cookie {
-            request = request.header(header::COOKIE, cookie);
-        }
-        self.send(request.body(Body::empty()).expect("request"))
+    /// The answer to `request` when it has to wait for a row of `table` and every one of them is
+    /// deleted meanwhile.
+    pub async fn send_as_it_goes(&self, table: &str, request: Request<Body>) -> Response {
+        let mut deletion = self.db.write().begin().await.expect("begin");
+        sqlx::query(AssertSqlSafe(format!("SELECT FROM {table} FOR UPDATE")))
+            .execute(&mut *deletion)
             .await
+            .expect("lock");
+        let (response, ()) = tokio::join!(self.send(request), async {
+            self.wait_for_a_lock_waiter().await;
+            sqlx::query(AssertSqlSafe(format!("DELETE FROM {table}")))
+                .execute(&mut *deletion)
+                .await
+                .expect("delete");
+            deletion.commit().await.expect("commit");
+        });
+        response
+    }
+
+    async fn wait_for_a_lock_waiter(&self) {
+        let waits = async {
+            while sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(self.db.write())
+            .await
+            .expect("waiters")
+                == 0
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), waits)
+            .await
+            .expect("the request waits for the deletion");
+    }
+
+    pub async fn get(&self, uri: &str, cookie: Option<&str>) -> Response {
+        self.send(get(uri, cookie)).await
     }
 
     pub async fn request_link(&self, email: &str) -> Response {
@@ -197,6 +230,14 @@ impl App {
             .await
             .expect("client")
     }
+}
+
+pub fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
+    let mut request = Request::get(uri);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    request.body(Body::empty()).expect("request")
 }
 
 pub fn request_link(email: &str) -> Request<Body> {
