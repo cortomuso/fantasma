@@ -2,7 +2,7 @@ use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use std::sync::LazyLock;
 
 use fantasma_domain::{Rules, TEMPLATES as TEMPLATES_LIST};
@@ -191,16 +191,22 @@ pub async fn publish(
     request: Result<Json<Publication>, JsonRejection>,
 ) -> Result<Response, Response> {
     let account_id = bearer_account(&state, &headers, WRITE)?;
-    let league_id = id(&league_id)?;
     let league_season_id = id(&league_season_id)?;
     let request = body(request)?;
     let matchday = i16::try_from(request.effective_from_matchday)
         .ok()
         .filter(|matchday| *matchday > 0)
         .ok_or_else(|| problem(StatusCode::BAD_REQUEST, "no such matchday in the season"))?;
-    let checked = request
-        .rules
-        .check()
+    // Only those who may publish rules get a turn at the check. Publishing asks again, under a lock.
+    let league = membership(&state, account_id, &league_id).await?;
+    if !league.role.runs_the_league() {
+        return Err(refused(Refusal::NotAllowed, ""));
+    }
+    let checked = state
+        .limits
+        .check_in_turn(|| request.rules.check())
+        .await
+        .map_err(IntoResponse::into_response)?
         .map_err(|invalid| problem(StatusCode::BAD_REQUEST, &invalid.to_string()))?;
     let document = serde_json::to_string(&checked.rules).map_err(|error| {
         tracing::error!(%error, "rules do not serialize");
@@ -214,7 +220,7 @@ pub async fn publish(
         .db
         .publish_rules(
             account_id,
-            league_id,
+            league.id,
             league_season_id,
             matchday,
             schema_version,

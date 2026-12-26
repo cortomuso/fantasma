@@ -1,8 +1,9 @@
 //! The harness shared by the identity tests; each test binary uses a different part of it.
 #![allow(dead_code)]
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::pin::pin;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
@@ -16,6 +17,7 @@ use fantasma_store::{Client, Db};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgPool};
+use tokio::sync::oneshot;
 use tower::ServiceExt;
 use url::Url;
 
@@ -24,6 +26,9 @@ pub const REDIRECT_URI: &str = "https://app.example/callback";
 /// RFC 7636 appendix B.
 pub const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 pub const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+/// A request timeout longer than any request that is not stuck takes.
+pub const PATIENT: Duration = Duration::from_secs(30);
 
 pub fn kek() -> Kek {
     Kek::parse(&URL_SAFE_NO_PAD.encode([42; 32])).expect("kek")
@@ -129,16 +134,33 @@ impl App {
     }
 
     pub async fn send_with(&self, mailer: Arc<dyn Mailer>, request: Request<Body>) -> Response {
+        self.router(mailer, Limits::default(), Duration::from_secs(5))
+            .oneshot(request)
+            .await
+            .expect("response")
+    }
+
+    /// The answer to `request` from a server whose limits are `limits`.
+    pub async fn send_within(
+        &self,
+        limits: &Limits,
+        timeout: Duration,
+        request: Request<Body>,
+    ) -> Response {
+        self.router(Arc::new(self.outbox.clone()), limits.clone(), timeout)
+            .oneshot(request)
+            .await
+            .expect("response")
+    }
+
+    fn router(&self, mailer: Arc<dyn Mailer>, limits: Limits, timeout: Duration) -> Router {
         router(
             self.db.clone(),
             mailer,
             self.keys.clone(),
-            Limits::default(),
-            &config(Duration::from_secs(5)),
+            limits,
+            &config(timeout),
         )
-        .oneshot(request)
-        .await
-        .expect("response")
     }
 
     pub async fn send(&self, request: Request<Body>) -> Response {
@@ -162,6 +184,39 @@ impl App {
             deletion.commit().await.expect("commit");
         });
         response
+    }
+
+    /// The answer to `slow`. Asserts that another request is answered every little while until then.
+    pub async fn send_among_others(&self, slow: Request<Body>) -> Response {
+        let sent = Instant::now();
+        let limits = Limits::default();
+        let mut slow = pin!(self.send_within(&limits, PATIENT, slow));
+        let mut last = sent;
+        let mut longest = Duration::ZERO;
+        loop {
+            let other = async {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                self.get("/healthz", None).await
+            };
+            let response = tokio::select! {
+                biased;
+                response = &mut slow => Some(response),
+                other = other => {
+                    assert_eq!(other.status(), StatusCode::NO_CONTENT);
+                    None
+                }
+            };
+            longest = longest.max(last.elapsed());
+            last = Instant::now();
+            if let Some(response) = response {
+                let total = sent.elapsed();
+                assert!(
+                    longest < total / 2,
+                    "nothing was answered for {longest:?} of {total:?}"
+                );
+                return response;
+            }
+        }
     }
 
     async fn wait_for_a_lock_waiter(&self) {
@@ -230,6 +285,23 @@ impl App {
             .await
             .expect("client")
     }
+}
+
+/// Starts a check that goes on until the returned sender is dropped, so no other gets its turn.
+pub async fn take_the_turn(limits: &Limits) -> mpsc::Sender<()> {
+    let (end, ended) = mpsc::channel::<()>();
+    let (start, started) = oneshot::channel();
+    let limits = limits.clone();
+    tokio::spawn(async move {
+        limits
+            .check_in_turn(move || {
+                start.send(()).expect("a test waits for the start");
+                ended.recv()
+            })
+            .await
+    });
+    started.await.expect("started");
+    end
 }
 
 pub fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {

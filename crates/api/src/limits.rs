@@ -13,10 +13,12 @@ use futures_util::future::Either;
 use governor::clock::{Clock, DefaultClock};
 use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
 use http_body_util::Limited;
+use tokio::sync::Mutex;
 use tower::{Layer, Service};
 use uuid::Uuid;
 
 use crate::Problem;
+use crate::auth::unavailable;
 
 /// Every request this API takes is a small form or JSON document.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -106,6 +108,8 @@ pub struct Limits(Arc<Inner>);
 struct Inner {
     by_ip: Vec<DefaultKeyedRateLimiter<IpKey>>,
     by_client: DefaultKeyedRateLimiter<Uuid>,
+    /// Held by the check that is running.
+    checking: Arc<Mutex<()>>,
     trusted_proxy_hops: usize,
 }
 
@@ -149,6 +153,7 @@ impl Limits {
                 .map(|class| RateLimiter::keyed(class.quota()))
                 .collect(),
             by_client: RateLimiter::keyed(quota(CLIENT_BURST, CLIENT_PERIOD)),
+            checking: Arc::default(),
             trusted_proxy_hops,
         }))
     }
@@ -165,6 +170,22 @@ impl Limits {
         self.0.by_client.check_key(&client_id).map_err(|not_until| {
             RetryAfter(not_until.wait_time_from(DefaultClock::default().now()))
         })
+    }
+
+    /// Runs `check`, on rules or a formula a caller sent, away from the threads that answer
+    /// requests. One runs at a time: the slowest keep a processor busy for a quarter of a second.
+    pub async fn check_in_turn<T: Send + 'static>(
+        &self,
+        check: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Problem> {
+        let turn = Arc::clone(&self.0.checking).lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            // A request that times out does not stop its check, which keeps the turn until it ends.
+            let _turn = turn;
+            check()
+        })
+        .await
+        .map_err(|error| unavailable(&error))
     }
 
     /// Forgets callers whose budgets have refilled, bounding memory to recent traffic.
@@ -285,6 +306,10 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+
+    use tokio::sync::oneshot;
+
     use super::*;
 
     fn ip(text: &str) -> IpAddr {
@@ -403,6 +428,30 @@ mod tests {
         }
         assert!(limits.check_client(client).is_err());
         assert_eq!(limits.check_client(Uuid::max()), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn checks_run_one_at_a_time_off_the_thread_and_to_their_end() {
+        let limits = Limits::default();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let (start, started) = oneshot::channel();
+        let mut abandoned = Box::pin(limits.check_in_turn(move || {
+            start.send(()).expect("the test waits for the start");
+            ended.recv_timeout(Duration::from_secs(10))
+        }));
+        // This test has one thread, which a check on it would hold to its end.
+        tokio::select! {
+            biased;
+            _ = &mut abandoned => panic!("ended early"),
+            started = started => started.expect("started"),
+        }
+        drop(abandoned);
+
+        let mut next = pin!(limits.check_in_turn(|| 7));
+        let early = tokio::time::timeout(Duration::from_millis(50), &mut next).await;
+        assert!(early.is_err(), "the check nobody waits for still runs");
+        drop(end);
+        assert_eq!(next.await.expect("checked"), 7);
     }
 
     #[test]

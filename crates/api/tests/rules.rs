@@ -1,9 +1,12 @@
 mod common;
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
-use common::{App, access_token, assert_problem, claims, json};
+use common::{App, PATIENT, access_token, assert_problem, claims, json, take_the_turn};
+use fantasma_api::Limits;
 use fantasma_store::{AddedSeason, Joined, LeagueSeason, MyLeague};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -29,6 +32,15 @@ fn classic() -> Value {
         "match_result": "{'home': goals(home_total, 6600, 600), 'away': goals(away_total, 6600, 600)}",
         "points": {"win": 3, "draw": 1, "loss": 0}
     })
+}
+
+/// Valid rules that take over half as long to check as the slowest known.
+fn slow() -> Value {
+    let mut rules = classic();
+    let zeros = ["0"; 30].join(",");
+    let maps = ["{0:0}"; 660].join(",");
+    rules["team_score"] = json!(format!("[{zeros}].map(x, [{maps}]).size()"));
+    rules
 }
 
 struct Setup {
@@ -78,7 +90,7 @@ async fn setup(pool: PgPool) -> Setup {
             sub(&owner),
             league.id,
             &[1; 32],
-            std::time::Duration::from_hours(1),
+            Duration::from_hours(1),
             None,
         )
         .await
@@ -112,28 +124,37 @@ async fn setup(pool: PgPool) -> Setup {
 
 impl Setup {
     async fn call(&self, method: Method, uri: &str, token: &str, body: Option<Value>) -> Response {
-        let request = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"));
-        let request = match body {
-            Some(body) => request
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body.to_string())),
-            None => request.body(Body::empty()),
-        };
-        self.app.send(request.expect("request")).await
+        self.app.send(request(method, uri, token, body)).await
     }
 
     async fn publish(&self, token: &str, matchday: Value, rules: Value) -> Response {
-        self.call(
+        self.app
+            .send(self.publication(token, &matchday, &rules))
+            .await
+    }
+
+    fn publication(&self, token: &str, matchday: &Value, rules: &Value) -> Request<Body> {
+        request(
             Method::POST,
             &self.rules,
             token,
             Some(json!({"effective_from_matchday": matchday, "rules": rules})),
         )
-        .await
     }
+}
+
+fn request(method: Method, uri: &str, token: &str, body: Option<Value>) -> Request<Body> {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    match body {
+        Some(body) => request
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    }
+    .expect("request")
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -270,6 +291,48 @@ async fn invalid_rules_are_refused_with_the_reason(pool: PgPool) {
         page["versions"].as_array().expect("versions").len(),
         1,
         "only the initial version"
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn other_requests_are_answered_while_slow_rules_are_checked(pool: PgPool) {
+    let s = setup(pool).await;
+    let published = s
+        .app
+        .send_among_others(s.publication(&s.owner, &json!(2), &slow()))
+        .await;
+    assert_eq!(published.status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn rules_wait_for_the_check_before_them_until_their_request_times_out(pool: PgPool) {
+    let s = setup(pool).await;
+    let limits = Limits::default();
+    let end = take_the_turn(&limits).await;
+    let send = |timeout, publication| s.app.send_within(&limits, timeout, publication);
+    let publication = || s.publication(&s.owner, &json!(2), &classic());
+
+    assert_problem(
+        send(Duration::from_millis(100), publication()).await,
+        StatusCode::REQUEST_TIMEOUT,
+    )
+    .await;
+    // They are refused at once, whatever their rules.
+    for (token, status) in [
+        (&s.member, StatusCode::FORBIDDEN),
+        (&s.outsider, StatusCode::NOT_FOUND),
+    ] {
+        assert_problem(
+            send(PATIENT, s.publication(token, &json!(2), &classic())).await,
+            status,
+        )
+        .await;
+    }
+
+    drop(end);
+    assert_eq!(
+        send(PATIENT, publication()).await.status(),
+        StatusCode::CREATED
     );
 }
 

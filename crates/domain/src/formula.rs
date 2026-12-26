@@ -2,13 +2,18 @@
 //! hook's variables; Fantasma adds `sum()` on lists and `goals(total, threshold, step)`, and
 //! refuses loops over maps, whose order changes from one evaluation to the next.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use cel::common::ast::{CallExpr, EntryExpr, Expr, MapExpr, StructExpr};
-use cel::common::types::{DYN_TYPE, Kind};
-use cel::common::value::CowVal;
+use cel::common::ast::{
+    CallExpr, EntryExpr, Expr, ListExpr, LiteralValue, MapExpr, StructExpr, operators,
+};
+use cel::common::types::{
+    CelBytes, CelInt, CelList, CelMap, CelOptional, CelString, DYN_TYPE, INT_TYPE, Kind,
+};
+use cel::common::value::{CowVal, Val};
 use cel::objects::{Key, Map};
 use cel::parser::Expression;
 use cel::{Context, Env, ExecutionError, RuntimeOptions, Value};
@@ -20,8 +25,14 @@ const COMPILE_STACK: usize = 64 * 1024 * 1024;
 /// Comprehension iterations one evaluation may run, across every `map`, `filter` and `all`.
 /// Saving rules evaluates `team_score` two dozen times, so this bounds that too.
 pub const MAX_ITERATIONS: u64 = 1_000;
+/// Work one evaluation may do: every variable read and every `+` counts the size of its value,
+/// every loop the size of its body for each item. An iteration of a realistic formula takes about
+/// 25, and reading the whole team in it 56 more.
+pub const MAX_WORK: usize = 100_000;
 /// The function every loop passes its range through. No formula can spell the name.
 const LOOP_RANGE: &str = "@loop_range";
+/// The function every variable read and every `+` passes its value through.
+const COUNTED: &str = "@counted";
 
 /// Where a formula plugs into scoring, and so what it can see and must return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,11 +135,28 @@ pub struct Performance {
 static ENV: LazyLock<Arc<Env>> = LazyLock::new(|| {
     let mut env = Env::stdlib();
     env.set_options(RuntimeOptions::default().with_max_iterations(MAX_ITERATIONS));
-    env.add_overload(LOOP_RANGE, LOOP_RANGE, vec![DYN_TYPE], loop_range)
+    env.add_overload(LOOP_RANGE, LOOP_RANGE, vec![DYN_TYPE, INT_TYPE], loop_range)
+        .expect("the name is Fantasma's own");
+    env.add_overload(COUNTED, COUNTED, vec![DYN_TYPE], counted)
         .expect("the name is Fantasma's own");
     Arc::new(env)
 });
 
+thread_local! {
+    /// The work of the evaluation running on this thread.
+    static WORK: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Adds to the work of this evaluation. Once it is over [`MAX_WORK`] every later call fails too.
+fn spend(work: usize) -> Result<(), ExecutionError> {
+    WORK.set(WORK.get().saturating_add(work));
+    if WORK.get() > MAX_WORK {
+        return Err(ExecutionError::function_error("work", "too much"));
+    }
+    Ok(())
+}
+
+/// Refuses a map, and pays for running a body of `args[1]` operations on each item of the range.
 fn loop_range<'b, 'v>(mut args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
     let range = args.remove(0);
     if range.get_type().kind() == Kind::Map {
@@ -137,47 +165,102 @@ fn loop_range<'b, 'v>(mut args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, E
             "cannot loop over a map, only over a list",
         ));
     }
+    if let (Some(items), Some(body)) = (
+        range.downcast_ref::<CelList>(),
+        args[0].downcast_ref::<CelInt>(),
+    ) {
+        let body = usize::try_from(*body.inner()).unwrap_or(usize::MAX);
+        spend(items.inner().len().saturating_mul(body))?;
+    }
     Ok(range)
 }
 
-/// Passes the range of every loop in `expression` through [`loop_range`].
-fn guard_loops(expression: &mut Expression) {
-    match &mut expression.expr {
+fn counted<'b, 'v>(mut args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
+    let value = args.remove(0);
+    spend(size(value.as_ref()))?;
+    Ok(value)
+}
+
+/// What copying `value` takes: one for each value in it, and one more for every 16 bytes of text.
+fn size(value: &dyn Val) -> usize {
+    let inside = if let Some(list) = value.downcast_ref::<CelList>() {
+        list.inner().iter().map(|item| size(item.as_ref())).sum()
+    } else if let Some(map) = value.downcast_ref::<CelMap>() {
+        let entries = map.inner().iter();
+        entries
+            .map(|(key, value)| size(key.inner()) + size(value.as_ref()))
+            .sum()
+    } else if let Some(optional) = value.downcast_ref::<CelOptional>() {
+        optional.option().map_or(0, size)
+    } else if let Some(text) = value.downcast_ref::<CelString>() {
+        text.inner().len() / 16
+    } else if let Some(bytes) = value.downcast_ref::<CelBytes>() {
+        bytes.inner().len() / 16
+    } else {
+        0
+    };
+    1 + inside
+}
+
+/// Replaces `expression` with a call to `function` on it and `more`.
+fn pass_through(function: &str, expression: &mut Expression, more: Option<Expression>) {
+    let id = expression.id;
+    let mut args = vec![std::mem::take(expression)];
+    args.extend(more);
+    *expression = Expression {
+        id,
+        expr: Expr::Call(CallExpr {
+            func_name: function.to_owned(),
+            target: None,
+            args,
+        }),
+    };
+}
+
+/// Passes the range of every loop in `expression` through [`loop_range`], and every variable read
+/// and every `+` through [`counted`]. Returns how many operations `expression` holds, those of a
+/// loop's body once.
+fn guard(expression: &mut Expression) -> usize {
+    // Names with an `@` are what loops build up. cel appends to them in place, which costs nothing
+    // to count and only works while the `+` stays as `map` and `filter` write it.
+    let built = |part: &Expr| matches!(part, Expr::Ident(name) if name.starts_with('@'));
+    let copies = match &expression.expr {
+        Expr::Call(call) => call.func_name == operators::ADD && !built(&call.args[0].expr),
+        part @ Expr::Ident(_) => !built(part),
+        _ => false,
+    };
+    let inside = match &mut expression.expr {
         Expr::Comprehension(each) => {
-            let range = std::mem::take(&mut each.iter_range);
-            each.iter_range = Expression {
-                id: range.id,
-                expr: Expr::Call(CallExpr {
-                    func_name: LOOP_RANGE.to_owned(),
-                    target: None,
-                    args: vec![range],
-                }),
+            let body = guard(&mut each.loop_cond) + guard(&mut each.loop_step);
+            let around =
+                guard(&mut each.iter_range) + guard(&mut each.accu_init) + guard(&mut each.result);
+            let operations = i64::try_from(body).unwrap_or(i64::MAX);
+            let operations = Expression {
+                id: each.iter_range.id,
+                expr: Expr::Literal(LiteralValue::Int(operations.into())),
             };
-            guard_loops(&mut each.iter_range);
-            guard_loops(&mut each.accu_init);
-            guard_loops(&mut each.loop_cond);
-            guard_loops(&mut each.loop_step);
-            guard_loops(&mut each.result);
+            pass_through(LOOP_RANGE, &mut each.iter_range, Some(operations));
+            body + around
         }
         Expr::Call(call) => {
             let target = call.target.as_deref_mut().into_iter();
-            target.chain(&mut call.args).for_each(guard_loops);
+            target.chain(&mut call.args).map(guard).sum()
         }
-        Expr::List(list) => list.elements.iter_mut().for_each(guard_loops),
-        Expr::Map(MapExpr { entries }) | Expr::Struct(StructExpr { entries, .. }) => {
-            for entry in entries {
-                match &mut entry.expr {
-                    EntryExpr::MapEntry(entry) => {
-                        guard_loops(&mut entry.key);
-                        guard_loops(&mut entry.value);
-                    }
-                    EntryExpr::StructField(field) => guard_loops(&mut field.value),
-                }
-            }
-        }
-        Expr::Select(select) => guard_loops(&mut select.operand),
-        Expr::Unspecified | Expr::Ident(_) | Expr::Literal(_) => {}
+        Expr::List(ListExpr { elements, .. }) => elements.iter_mut().map(guard).sum(),
+        Expr::Map(MapExpr { entries }) | Expr::Struct(StructExpr { entries, .. }) => entries
+            .iter_mut()
+            .map(|entry| match &mut entry.expr {
+                EntryExpr::MapEntry(entry) => guard(&mut entry.key) + guard(&mut entry.value),
+                EntryExpr::StructField(field) => guard(&mut field.value),
+            })
+            .sum(),
+        Expr::Select(select) => guard(&mut select.operand),
+        Expr::Unspecified | Expr::Ident(_) | Expr::Literal(_) => 0,
+    };
+    if copies {
+        pass_through(COUNTED, expression, None);
     }
+    1 + inside
 }
 
 /// `error` as text, cut where the first map opens: cel prints the values an operation failed on,
@@ -270,7 +353,7 @@ impl Formula {
         {
             return Err(FormulaError::UnknownVariable(unknown.to_owned()));
         }
-        guard_loops(&mut expression);
+        guard(&mut expression);
         let formula = Self { hook, expression };
         formula.check()?;
         Ok(formula)
@@ -323,8 +406,15 @@ impl Formula {
         ROOT.with(|root| {
             let mut scope = root.new_inner_scope();
             bind(&mut scope);
-            Value::resolve(&self.expression, &scope)
-                .map_err(|error| FormulaError::Evaluation(reason(&error)))
+            WORK.set(0);
+            let result = Value::resolve(&self.expression, &scope);
+            // `||` and `&&` can drop the error that said so.
+            if WORK.get() > MAX_WORK {
+                return Err(FormulaError::Evaluation(format!(
+                    "takes more work than one evaluation may do ({MAX_WORK})"
+                )));
+            }
+            result.map_err(|error| FormulaError::Evaluation(reason(&error)))
         })
     }
 
@@ -595,6 +685,62 @@ mod tests {
             Formula::compile(Hook::TeamScore, &explosive),
             Err(FormulaError::Evaluation(_))
         ));
+    }
+
+    #[test]
+    fn a_formula_that_copies_too_much_is_refused() {
+        // Each step doubles the value before it, so 18 of them make 262,144 copies.
+        let doubled = |first: &str, twice: &str| {
+            let chain = format!(".map(v, {twice})").repeat(18);
+            format!("[{first}]{chain}.size()")
+        };
+        let nested = |twice: &str| {
+            let deep = format!("[{twice}].map(v, ").repeat(18);
+            format!("[1].map(v, {deep}v{}).size()", ")".repeat(18))
+        };
+        let zeros = |many| format!("[{}]", vec!["0"; many].join(","));
+        let loops = |body: &str| format!("{0}.map(x, {0}.map(y, {body})).size()", zeros(31));
+        let sources = [
+            doubled("[1]", "[v, v]"),
+            doubled("[1]", "v + v"),
+            doubled("'0123456789abcdef'", "v + v"),
+            doubled("b'0123456789abcdef'", "v + v"),
+            doubled("1", "{'a': v, 'b': v}"),
+            doubled(
+                "1",
+                "[v, v][?0].hasValue() ? {'a': [v, v]}[?'a'] : {'a': v}[?'a']",
+            ),
+            nested("[v, v]"),
+            loops(&zeros(1000)),
+            format!(
+                "{}.map(x, {}{}).size()",
+                zeros(50),
+                zeros(1000),
+                " + []".repeat(80)
+            ),
+            format!("{} > 0 || true ? 1 : 0", doubled("[1]", "[v, v]")),
+        ];
+        for source in sources {
+            let error = Formula::compile(Hook::Fantavoto, &source)
+                .expect_err(&source)
+                .to_string();
+            assert!(error.contains("more work"), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_formula_may_use_every_iteration_it_is_allowed() {
+        let zeros = |many| format!("[{}]", vec!["0"; many].join(","));
+        let team = "players.size()";
+        for (source, expected) in [
+            (
+                format!("{0}.map(x, {0}.map(y, {team}).sum()).sum()", zeros(31)),
+                31 * 31 * 11,
+            ),
+            (format!("{}.map(x, x).size()", zeros(990)), 990),
+        ] {
+            assert_eq!(evaluate(Hook::TeamScore, &source), Ok(expected));
+        }
     }
 
     /// Compiles `source` and evaluates it on the values its hook is checked with.

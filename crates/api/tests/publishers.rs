@@ -1,10 +1,15 @@
 mod common;
 
+use std::pin::pin;
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
-use common::{App, ORIGIN, access_token, assert_problem, json};
+use common::{App, ORIGIN, PATIENT, access_token, assert_problem, json, take_the_turn};
+use fantasma_api::Limits;
 use fantasma_store::Client;
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -81,21 +86,7 @@ async fn setup(pool: PgPool) -> Setup {
 
 impl Setup {
     async fn call(&self, method: Method, uri: &str, token: &str, body: Option<&Value>) -> Response {
-        let request = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"));
-        let request = match body {
-            Some(body) => {
-                let body = body.to_string();
-                request
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header(header::CONTENT_LENGTH, body.len())
-                    .body(Body::from(body))
-            }
-            None => request.body(Body::empty()),
-        };
-        self.app.send(request.expect("request")).await
+        self.app.send(request(method, uri, token, body)).await
     }
 
     /// Returns the publisher's path.
@@ -122,8 +113,11 @@ impl Setup {
 
     /// Publishes for matchday 1 as Mario.
     async fn publish(&self, body: &Value) -> Response {
-        self.call(Method::PUT, &self.matchday("1"), &self.mario, Some(body))
-            .await
+        self.app.send(self.publication(body)).await
+    }
+
+    fn publication(&self, body: &Value) -> Request<Body> {
+        request(Method::PUT, &self.matchday("1"), &self.mario, Some(body))
     }
 
     async fn published(&self, body: &Value) -> Value {
@@ -142,6 +136,24 @@ impl Setup {
             .collect();
         json!({"formula": formula, "final": true, "fantavoti": entries})
     }
+}
+
+fn request(method: Method, uri: &str, token: &str, body: Option<&Value>) -> Request<Body> {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    match body {
+        Some(body) => {
+            let body = body.to_string();
+            request
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_LENGTH, body.len())
+                .body(Body::from(body))
+        }
+        None => request.body(Body::empty()),
+    }
+    .expect("request")
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -336,6 +348,46 @@ async fn requests_at_once_make_one_version_each_unless_identical(pool: PgPool) {
     let mut versions = [one["version"].as_i64(), two["version"].as_i64()];
     versions.sort_unstable();
     assert_eq!(versions, [Some(2), Some(3)]);
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn only_new_formulas_wait_for_their_check_and_they_hold_up_nothing_else(pool: PgPool) {
+    let s = setup(pool.clone()).await;
+    s.published(&s.body(FORMULA, &[650])).await;
+    let limits = Limits::default();
+    let end = take_the_turn(&limits).await;
+    let send = |timeout, request| s.app.send_within(&limits, timeout, request);
+
+    assert_problem(
+        send(
+            Duration::from_millis(100),
+            s.publication(&s.body(OTHER_FORMULA, &[650])),
+        )
+        .await,
+        StatusCode::REQUEST_TIMEOUT,
+    )
+    .await;
+
+    // More than there are database connections, all from one publisher.
+    let new = (0..=pool.options().get_max_connections()).map(|n| {
+        let body = s.body(&format!("vote + {n}"), &[650]);
+        send(PATIENT, s.publication(&body))
+    });
+    let mut new = pin!(join_all(new));
+    let known = async {
+        // Time for the others to get as far as they can.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        send(PATIENT, s.publication(&s.body(FORMULA, &[700]))).await
+    };
+    tokio::select! {
+        _ = &mut new => panic!("published without a check"),
+        known = known => assert_eq!(known.status(), StatusCode::OK),
+    }
+
+    drop(end);
+    for published in new.await {
+        assert_eq!(published.status(), StatusCode::OK);
+    }
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
