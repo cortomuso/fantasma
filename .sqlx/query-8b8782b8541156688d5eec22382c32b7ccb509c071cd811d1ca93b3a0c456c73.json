@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO team_scores (league_season_id, matchday, version, team_id, lineup_matchday,\n                                  lineup_version, fielded, fantavoti, total, home_total)\n         SELECT league_season_id, matchday, version, team_id, lineup_matchday, lineup_version,\n                CASE WHEN lineup_version IS NOT NULL\n                     THEN ($10::uuid[])[upto - places + 1 : upto] END,\n                CASE WHEN lineup_version IS NOT NULL\n                     THEN ($11::integer[])[upto - places + 1 : upto] END,\n                total, home_total\n         FROM (SELECT *, sum(places) OVER (ORDER BY nth)::integer AS upto\n               FROM unnest($1::uuid[], $2::smallint[], $3::integer[], $4::uuid[], $5::smallint[],\n                           $6::integer[], $7::integer[], $8::bigint[], $9::bigint[])\n                    WITH ORDINALITY\n                    AS score (league_season_id, matchday, version, team_id, lineup_matchday,\n                              lineup_version, places, total, home_total, nth)) AS score",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int2Array",
+        "Int4Array",
+        "UuidArray",
+        "Int2Array",
+        "Int4Array",
+        "Int4Array",
+        "Int8Array",
+        "Int8Array",
+        "UuidArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8b8782b8541156688d5eec22382c32b7ccb509c071cd811d1ca93b3a0c456c73"
+}

@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -26,9 +28,13 @@ use crate::oidc::bearer_account;
 use crate::results::{NEWEST_CACHE_CONTROL, reader};
 use crate::{AppState, Problem, tagged};
 
-const MIN_TEAMS: usize = 2;
+pub(crate) const MIN_TEAMS: usize = 2;
 /// So that a table is one page.
-const MAX_TEAMS: usize = 50;
+pub(crate) const MAX_TEAMS: usize = 50;
+
+pub(crate) const NO_ROUNDS: &str = "a competition has at least one round";
+pub(crate) const NOT_POINTS: &str =
+    "a Formula 1 has 1 to 50 points, from 0 to 1000, never increasing";
 
 type Reply = Result<Response, Response>;
 
@@ -524,18 +530,22 @@ fn unplayable<'a>(
                 .collect(),
         })
         .collect();
-    check_rounds(teams, &rounds).map_err(|error| match error {
+    check_rounds(teams, &rounds).map_err(why_unplayable)
+}
+
+pub(crate) fn why_unplayable<T: Display>(reason: Unplayable<T>) -> String {
+    match reason {
         Unplayable::RepeatedMatchday(matchday) => format!("two rounds are on matchday {matchday}"),
         Unplayable::NotTakingPart(team) => format!("team {team} does not take part"),
         Unplayable::AgainstItself(team) => format!("team {team} plays against itself"),
         Unplayable::PlaysTwice { team, matchday } => {
             format!("team {team} has two matches on matchday {matchday}")
         }
-    })
+    }
 }
 
 /// A cup plays its rounds in order.
-fn increasing(matchdays: &[i16]) -> Result<(), String> {
+pub(crate) fn increasing(matchdays: &[i16]) -> Result<(), String> {
     match matchdays.array_windows().find(|[one, next]| one >= next) {
         Some([one, next]) => Err(format!(
             "a cup's matchdays increase, and {next} comes after {one}"
@@ -592,7 +602,7 @@ impl Calendar {
             },
             (Format::FormulaOne { points }, Some(matchdays), None) => {
                 if !formula_one::are_points(&points) {
-                    return Err("a Formula 1 has 1 to 50 points, from 0 to 1000, never increasing");
+                    return Err(NOT_POINTS);
                 }
                 Self::FormulaOne(matchdays)
             }
@@ -604,7 +614,7 @@ impl Calendar {
             }
         };
         if is_empty {
-            return Err("a competition has at least one round");
+            return Err(NO_ROUNDS);
         }
         Ok(calendar)
     }

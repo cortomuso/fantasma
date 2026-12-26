@@ -60,10 +60,12 @@ pub struct MyLeague {
     pub role: Role,
     /// The number of the newest change in the league; 0 before the first.
     pub last_change: i64,
+    /// When it came in as a file, if it did.
+    pub imported_at: Option<OffsetDateTime>,
 }
 
-/// A current member. `account_id` is `None` once the account behind it is deleted: the member
-/// stays, so the league's history does.
+/// A current member. `account_id` is `None` for one who came with an imported league: their place
+/// and their history are there, and nobody has taken them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeagueMember {
     pub id: Uuid,
@@ -270,8 +272,9 @@ pub(crate) async fn my_league(
         MyLeague,
         r#"SELECT leagues.id, leagues.name, leagues.created_at,
                       league_members.id AS member_id, league_members.role AS "role: Role",
-                      leagues.last_change
+                      leagues.last_change, imports.imported_at AS "imported_at?"
                FROM league_members JOIN leagues ON leagues.id = league_members.league_id
+                    LEFT JOIN league_imports AS imports ON imports.league_id = leagues.id
                WHERE league_members.account_id = $1 AND league_members.league_id = $2
                  AND league_members.left_at IS NULL"#,
         account_id,
@@ -291,7 +294,8 @@ async fn league_as_seen(
     Ok(sqlx::query_as!(
         MyLeague,
         r#"SELECT id, name, created_at, $2::uuid AS "member_id!", $3::league_role AS "role!: Role",
-                  last_change
+                  last_change,
+                  (SELECT imported_at FROM league_imports WHERE league_id = $1) AS imported_at
            FROM leagues WHERE id = $1"#,
         league_id,
         member_id,
@@ -327,7 +331,8 @@ impl Db {
                )
                SELECT league.id AS "id!", league.name AS "name!",
                       league.created_at AS "created_at!", owner.id AS "member_id!",
-                      'owner'::league_role AS "role!: Role", league.last_change AS "last_change!"
+                      'owner'::league_role AS "role!: Role", league.last_change AS "last_change!",
+                      NULL::timestamptz AS imported_at
                FROM league, owner"#,
             account_id,
             name,
@@ -357,8 +362,9 @@ impl Db {
             MyLeague,
             r#"SELECT leagues.id, leagues.name, leagues.created_at,
                       league_members.id AS member_id, league_members.role AS "role: Role",
-                      leagues.last_change
+                      leagues.last_change, imports.imported_at AS "imported_at?"
                FROM league_members JOIN leagues ON leagues.id = league_members.league_id
+                    LEFT JOIN league_imports AS imports ON imports.league_id = leagues.id
                WHERE league_members.account_id = $1 AND league_members.left_at IS NULL
                  AND ($2::uuid IS NULL OR league_members.league_id > $2)
                ORDER BY league_members.league_id

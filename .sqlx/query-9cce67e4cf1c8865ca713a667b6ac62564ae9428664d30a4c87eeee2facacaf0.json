@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT seasons.id AS \"id?\",\n                      ARRAY(SELECT number FROM matchdays WHERE season_id = seasons.id\n                            ORDER BY number) AS \"matchdays!\",\n                      ARRAY(SELECT number FROM matchday_starts AS starts\n                            WHERE starts.season_id = seasons.id AND starts.starts_at <= now()\n                            ORDER BY number) AS \"started!\"\n               FROM unnest($1::registry_source[], $2::text[]) WITH ORDINALITY\n                    AS entry (source, source_id, nth)\n                    LEFT JOIN seasons ON seasons.source = entry.source\n                                     AND seasons.source_id = entry.source_id\n               ORDER BY entry.nth",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "matchdays!",
+        "type_info": "Int2Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "started!",
+        "type_info": "Int2Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "registry_source[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "registry_source",
+                  "kind": {
+                    "Enum": [
+                      "wikidata",
+                      "openfootball",
+                      "itwiki"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "9cce67e4cf1c8865ca713a667b6ac62564ae9428664d30a4c87eeee2facacaf0"
+}

@@ -13,15 +13,25 @@ use futures_util::future::Either;
 use governor::clock::{Clock, DefaultClock};
 use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
 use http_body_util::Limited;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tower::{Layer, Service};
 use uuid::Uuid;
 
 use crate::auth::unavailable;
-use crate::{LEAGUE_SCHEMA, Problem};
+use crate::{LEAGUE_IMPORT, LEAGUE_SCHEMA, Problem};
 
-/// Every request this API takes is a small form or JSON document.
+/// Every request this API takes is a small form or JSON document, but for a league file.
 const MAX_BODY_BYTES: usize = 64 * 1024;
+/// A league of 50 teams after five seasons is 11 MB.
+pub(crate) const MAX_LEAGUE_FILE_BYTES: usize = 16 * 1024 * 1024;
+
+fn max_body_bytes(method: &Method, path: &str) -> usize {
+    if method == Method::POST && path == LEAGUE_IMPORT {
+        MAX_LEAGUE_FILE_BYTES
+    } else {
+        MAX_BODY_BYTES
+    }
+}
 
 /// Who is asking: an IPv4 address, or an IPv6 /64, which one subscriber can rotate through freely.
 type IpKey = IpAddr;
@@ -107,6 +117,15 @@ const CLIENT_PERIOD: Duration = Duration::from_millis(10);
 const EVALUATION_BURST: u32 = 10;
 const EVALUATION_PERIOD: Duration = Duration::from_secs(3);
 
+/// League files one account may import.
+const IMPORT_BURST: u32 = 3;
+const IMPORT_PERIOD: Duration = Duration::from_mins(10);
+
+/// League files held in memory at a time, whoever sends them.
+const IMPORTS_AT_ONCE: usize = 4;
+/// What an import may take, so by then a place is free.
+const IMPORT_WAIT: Duration = Duration::from_secs(10);
+
 /// Per-instance request budgets. Each instance counts on its own, so behind a load balancer a
 /// caller can get up to as many budgets as there are instances; the limits are sized for that.
 #[derive(Debug, Clone)]
@@ -119,6 +138,10 @@ struct Inner {
     evaluations_by_account: DefaultKeyedRateLimiter<Uuid>,
     /// Held by the check that is running.
     checking: Arc<Mutex<()>>,
+    imports_by_account: DefaultKeyedRateLimiter<Uuid>,
+    importing: Arc<Semaphore>,
+    /// Held while a league file is parsed and checked.
+    reading: Arc<Mutex<()>>,
     trusted_proxy_hops: usize,
 }
 
@@ -164,6 +187,9 @@ impl Limits {
             by_client: RateLimiter::keyed(quota(CLIENT_BURST, CLIENT_PERIOD)),
             evaluations_by_account: RateLimiter::keyed(quota(EVALUATION_BURST, EVALUATION_PERIOD)),
             checking: Arc::default(),
+            imports_by_account: RateLimiter::keyed(quota(IMPORT_BURST, IMPORT_PERIOD)),
+            importing: Arc::new(Semaphore::new(IMPORTS_AT_ONCE)),
+            reading: Arc::default(),
             trusted_proxy_hops,
         }))
     }
@@ -202,6 +228,14 @@ impl Limits {
     ) -> Result<T, Response> {
         self.check_account(account_id)
             .map_err(IntoResponse::into_response)?;
+        self.in_turn(check).await
+    }
+
+    /// As `check_in_turn`, for a request that has paid from another budget.
+    pub async fn in_turn<T: Send + 'static>(
+        &self,
+        check: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Response> {
         let turn = Arc::clone(&self.0.checking).lock_owned().await;
         tokio::task::spawn_blocking(move || {
             // A request that times out does not stop its check, which keeps the turn until it ends.
@@ -210,6 +244,27 @@ impl Limits {
         })
         .await
         .map_err(|error| unavailable(&error).into_response())
+    }
+
+    /// Takes a place among the files in memory, which the account has until it drops the permit, and
+    /// spends one of its imports. A server without a free place spends none.
+    pub fn admit_import(&self, account_id: Uuid) -> Result<OwnedSemaphorePermit, RetryAfter> {
+        let place = Arc::clone(&self.0.importing)
+            .try_acquire_owned()
+            .map_err(|_| RetryAfter(IMPORT_WAIT))?;
+        self.0
+            .imports_by_account
+            .check_key(&account_id)
+            .map_err(|not_until| {
+                RetryAfter(not_until.wait_time_from(DefaultClock::default().now()))
+            })?;
+        Ok(place)
+    }
+
+    /// Waits until no other league file is being parsed and checked, which takes several times
+    /// the memory of its bytes.
+    pub async fn turn_to_read(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.0.reading).lock_owned().await
     }
 
     /// Forgets callers whose budgets have refilled, bounding memory to recent traffic.
@@ -222,6 +277,8 @@ impl Limits {
         self.0.by_client.shrink_to_fit();
         self.0.evaluations_by_account.retain_recent();
         self.0.evaluations_by_account.shrink_to_fit();
+        self.0.imports_by_account.retain_recent();
+        self.0.imports_by_account.shrink_to_fit();
     }
 
     /// The caller's address: the peer, or with trusted proxies the entry the outermost one
@@ -276,8 +333,8 @@ impl Limits {
     }
 }
 
-/// Answers 429 to callers over their budget and 413 to bodies over `MAX_BODY_BYTES`. A plain
-/// service rather than `middleware::from_fn` and `RequestBodyLimitLayer`, which box futures,
+/// Answers 429 to callers over their budget and 413 to bodies over `max_body_bytes`. A
+/// plain service rather than `middleware::from_fn` and `RequestBodyLimitLayer`, which box futures,
 /// clone the inner service and wrap both bodies on every request, bodiless probes included.
 impl<S> Layer<S> for Limits {
     type Service = Limit<S>;
@@ -312,11 +369,12 @@ where
         if let Err(retry) = self.limits.admit(&request) {
             return Either::Left(ready(Ok(retry.into_response())));
         }
+        let max = max_body_bytes(request.method(), request.uri().path());
         let declared = request
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
-        if declared.is_some_and(|length| length > MAX_BODY_BYTES) {
+        if declared.is_some_and(|length| length > max) {
             let too_large = Problem::new(StatusCode::PAYLOAD_TOO_LARGE).into_response();
             return Either::Left(ready(Ok(too_large)));
         }
@@ -324,7 +382,7 @@ where
         let request = if request.body().size_hint().exact() == Some(0) {
             request
         } else {
-            request.map(|body| Body::new(Limited::new(body, MAX_BODY_BYTES)))
+            request.map(|body| Body::new(Limited::new(body, max)))
         };
         Either::Right(self.inner.call(request))
     }

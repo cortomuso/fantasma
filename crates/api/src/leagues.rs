@@ -22,7 +22,7 @@ pub(crate) const PAGE: i64 = 50;
 pub(crate) const READ: &str = "leagues:read";
 pub(crate) const WRITE: &str = "leagues:write";
 pub(crate) const MAX_NAME: usize = 80;
-const MAX_DISPLAY_NAME: usize = 40;
+pub(crate) const MAX_DISPLAY_NAME: usize = 40;
 const DEFAULT_INVITE_HOURS: u16 = 24 * 7;
 const MAX_INVITE_HOURS: u16 = 24 * 30;
 
@@ -62,6 +62,13 @@ pub struct LeagueView {
     /// Goes up by one with every change in the league, 0 before the first. A client that has read
     /// the changes up to this number has nothing new to read.
     last_change: i64,
+    /// When the league came in as a file from another server; absent for one that started here.
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    imported_at: Option<OffsetDateTime>,
 }
 
 impl From<MyLeague> for LeagueView {
@@ -73,6 +80,7 @@ impl From<MyLeague> for LeagueView {
             member_id: league.member_id,
             role: league.role.into(),
             last_change: league.last_change,
+            imported_at: league.imported_at,
         }
     }
 }
@@ -290,18 +298,18 @@ pub(crate) fn next<T, K>(items: &[T], key: impl Fn(&T) -> K) -> Option<K> {
 /// `text` trimmed, when it has 1 to `max` characters and none is NUL, which Postgres text cannot
 /// hold.
 pub(crate) fn bounded<'a>(text: &'a str, field: &str, max: usize) -> Result<&'a str, Response> {
+    trimmed(text, max)
+        .map_err(|error| problem(StatusCode::BAD_REQUEST, &format!("{field} {error}")))
+}
+
+/// As `bounded`, with what is wrong as the end of a sentence about the text.
+pub(crate) fn trimmed(text: &str, max: usize) -> Result<&str, String> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > max {
-        return Err(problem(
-            StatusCode::BAD_REQUEST,
-            &format!("{field} must have 1 to {max} characters"),
-        ));
+        return Err(format!("must have 1 to {max} characters"));
     }
     if text.contains('\0') {
-        return Err(problem(
-            StatusCode::BAD_REQUEST,
-            &format!("{field} must not contain NUL characters"),
-        ));
+        return Err("must not contain NUL characters".to_owned());
     }
     Ok(text)
 }

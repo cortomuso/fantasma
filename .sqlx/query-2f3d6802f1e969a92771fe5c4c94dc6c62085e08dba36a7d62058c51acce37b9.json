@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scoring_runs (league_season_id, matchday, version, set_id, rules_version,\n                                   deadline, requested_by, scored_at)\n         SELECT * FROM unnest($1::uuid[], $2::smallint[], $3::integer[], $4::uuid[], $5::integer[],\n                              $6::timestamptz[], $7::uuid[], $8::timestamptz[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int2Array",
+        "Int4Array",
+        "UuidArray",
+        "Int4Array",
+        "TimestamptzArray",
+        "UuidArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f3d6802f1e969a92771fe5c4c94dc6c62085e08dba36a7d62058c51acce37b9"
+}

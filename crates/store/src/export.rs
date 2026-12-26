@@ -53,6 +53,8 @@ pub struct MembershipRecord {
     pub role: Role,
     pub joined_at: OffsetDateTime,
     pub left_at: Option<OffsetDateTime>,
+    /// When the account brought the league from another server, if it did.
+    pub imported_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,8 +220,10 @@ impl Db {
             r#"SELECT leagues.id AS league_id, leagues.name AS league_name,
                       league_members.id AS member_id, league_members.display_name,
                       league_members.role AS "role: Role", league_members.joined_at,
-                      league_members.left_at
+                      league_members.left_at, imports.imported_at AS "imported_at?"
                FROM league_members JOIN leagues ON leagues.id = league_members.league_id
+                    LEFT JOIN league_imports AS imports
+                        ON imports.league_id = leagues.id AND imports.account_id = $1
                WHERE league_members.account_id = $1
                ORDER BY league_members.joined_at, league_members.id"#,
             account_id,

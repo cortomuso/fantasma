@@ -1853,6 +1853,132 @@
         ]
       }
     },
+    "/v1/leagues/import": {
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Makes a new league of a file from `/v1/leagues/{league_id}/export`, of this server or another.\nThe caller owns it. They take the place of the member `seat` names, with their team and\nresults; everyone else in the file is a member without an account, whatever their role was.\nThe whole file is imported or nothing is. Sending the same file again returns the league it\nmade, while the caller is in it.",
+        "description": "Anyone can edit a file, so this server vouches for none of it: the league has `imported_at`\nand its scoring runs say `imported`. Every season and player must be in the football registry\nof this server, and a matchday scored in the file must have started here. An account imports 3\nfiles, then one every 10 minutes.",
+        "operationId": "import_league",
+        "parameters": [
+          {
+            "name": "seat",
+            "in": "query",
+            "description": "The id in the file of the member you are, or `none` when you are not one of them. They\nmust still be in the league. You own the new league either way.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "m1"
+          },
+          {
+            "name": "display_name",
+            "in": "query",
+            "description": "What the league calls you, with `seat=none` only. 1 to 40 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "A league file in the format of `/schemas/league/v1.json`, up to 16 MiB",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller imported this file before; the league it made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body did not arrive whole",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`"
+          },
+          "413": {
+            "description": "The file is larger than 16 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`seat` is missing or names nobody in the league, the file is of another version or breaks a rule of the format, with the place in the file, or this server's football registry lacks some of its seasons or players, all listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The account imported too many files, or the server is reading as many as it can",
+            "headers": {
+              "retry-after": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "Seconds to wait"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/leagues/{league_id}": {
       "get": {
         "tags": [
@@ -7524,6 +7650,39 @@
         },
         "additionalProperties": false
       },
+      "ImportProblem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Problem"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "missing_players": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/MissingEntry"
+                },
+                "description": "Every player missing from the registry."
+              },
+              "missing_seasons": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/MissingEntry"
+                },
+                "description": "Every season missing from the registry. Comes with `missing_players`, when either has any."
+              }
+            }
+          }
+        ],
+        "description": "RFC 9457 problem details of a refused file."
+      },
       "Introspection": {
         "type": "object",
         "required": [
@@ -7769,6 +7928,14 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "imported_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the league came in as a file from another server; absent for one that started here."
           },
           "last_change": {
             "type": "integer",
@@ -8527,6 +8694,14 @@
             "type": "string",
             "description": "What the other members see."
           },
+          "imported_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the account brought the league from another server, if it did."
+          },
           "joined_at": {
             "type": "string",
             "format": "date-time"
@@ -8552,6 +8727,28 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
+          }
+        }
+      },
+      "MissingEntry": {
+        "type": "object",
+        "description": "An entry of the file this server's football registry does not have.",
+        "required": [
+          "source",
+          "source_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "As the file has it."
+          },
+          "source": {
+            "type": "string",
+            "example": "wikidata"
+          },
+          "source_id": {
+            "type": "string"
           }
         }
       },

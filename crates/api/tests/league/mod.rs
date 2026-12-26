@@ -1,6 +1,9 @@
 //! A league whose matchdays are scored; each test binary uses a different part of it.
 #![allow(dead_code)]
 
+pub mod many;
+pub mod played;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 

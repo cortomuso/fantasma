@@ -7,6 +7,7 @@ mod fantavoti;
 mod following;
 mod grants;
 mod league_data;
+mod league_import;
 mod leagues;
 mod lineups;
 mod oidc;
@@ -47,6 +48,7 @@ pub use league_data::{
     RosterRecord, RoundRecord, RulesRecord, SeasonCompetition, SeasonLineup, SeasonRun, SeasonTeam,
     TeamRunScore,
 };
+pub use league_import::{Imported, KnownSeason, LeagueToImport, SeasonToImport};
 pub use leagues::{
     AddedSeason, Invite, Joined, LeagueMember, LeagueSeason, MyLeague, Refusal, Role,
 };

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_members (id, league_id, account_id, display_name, role, joined_at,\n                                     left_at)\n         SELECT id, $1, CASE WHEN id = $3 THEN $2::uuid END, name,\n                CASE WHEN id = $3 THEN 'owner'::league_role ELSE 'member' END, joined_at, left_at\n         FROM unnest($4::uuid[], $5::text[], $6::timestamptz[], $7::timestamptz[])\n              AS member (id, name, joined_at, left_at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "TimestamptzArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "911493ba4eb5db59708b6725957d5f206269d24233881e9cdd8f734a0d1112fd"
+}
