@@ -22,7 +22,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 use uuid::Uuid;
 
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
-pub use changes::{Change, LeagueChanges, NumberedChange};
+pub use changes::{Change, LeagueChanges, NumberedChange, StoredChange};
 pub use clients::{Client, ClientMetadata};
 pub use export::{
     AccountData, DELETED_MEMBER, DELETED_PUBLISHER, FantavotiSetRecord, LineupRecord,

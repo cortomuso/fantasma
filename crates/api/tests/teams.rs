@@ -746,10 +746,9 @@ async fn refunds_follow_the_newest_rules(pool: PgPool) {
     };
     let mut version_1 = classic();
     version_1["schema_version"] = json!(1);
-    version_1
-        .as_object_mut()
-        .expect("object")
-        .remove("releases");
+    let document = version_1.as_object_mut().expect("object");
+    document.remove("releases");
+    document.remove("tie_breakers");
     let lineup = version_1["lineup"].as_object_mut().expect("object");
     lineup.remove("visibility");
     lineup.remove("missing");

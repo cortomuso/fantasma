@@ -2,8 +2,9 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use fantasma_store::{Change, LeagueChanges, NumberedChange};
+use fantasma_store::{Change, LeagueChanges, NumberedChange, StoredChange};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -31,7 +32,21 @@ pub struct ChangeView {
     #[schema(value_type = String, format = DateTime)]
     at: OffsetDateTime,
     #[serde(flatten)]
-    change: ChangeType,
+    #[schema(value_type = ChangeType)]
+    change: SentChange,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum SentChange {
+    Known(ChangeType),
+    /// One a newer server recorded, sent as it is stored.
+    Unknown {
+        #[serde(rename = "type")]
+        kind: String,
+        #[serde(flatten)]
+        subject: Map<String, Value>,
+    },
 }
 
 /// What changed, and the ids, matchdays and versions that say where to read it. New types may
@@ -125,7 +140,10 @@ impl From<NumberedChange> for ChangeView {
         Self {
             seq,
             at,
-            change: change.into(),
+            change: match change {
+                StoredChange::Known(change) => SentChange::Known(change.into()),
+                StoredChange::Unknown { kind, subject } => SentChange::Unknown { kind, subject },
+            },
         }
     }
 }

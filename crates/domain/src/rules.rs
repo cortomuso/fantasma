@@ -11,9 +11,10 @@ use utoipa::ToSchema;
 use crate::Role;
 use crate::formula::{Formula, FormulaError, Hook};
 
-/// The document version this build writes. It still reads version 1, which has no `releases`, and
-/// version 2, whose `lineup` has no `visibility` or `missing`.
-pub const SCHEMA_VERSION: u16 = 3;
+/// The document version this build writes. It still reads version 1, which has no `releases`,
+/// version 2, whose `lineup` has no `visibility` or `missing`, and version 3, which has no
+/// `tie_breakers`.
+pub const SCHEMA_VERSION: u16 = 4;
 /// Outfield players in a lineup; the goalkeeper makes eleven.
 pub const OUTFIELD: u8 = 10;
 pub const LINEUP: u8 = OUTFIELD + 1;
@@ -21,7 +22,8 @@ pub const LINEUP: u8 = OUTFIELD + 1;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
-    /// 1 to 3. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`.
+    /// 1 to 4. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`,
+    /// version 4 `tie_breakers`.
     pub schema_version: u16,
     pub roster: Roster,
     /// What a team gets back for a player it releases. Required from version 2; version 1 has
@@ -43,6 +45,11 @@ pub struct Rules {
     /// CEL over `home_total` and `away_total`. Returns `{'home': goals, 'away': goals}`.
     pub match_result: String,
     pub points: Points,
+    /// What orders the teams level on points in a head-to-head table: each of the four once, the
+    /// first to apply first. Required from version 4; earlier versions have none and use `total`,
+    /// `head_to_head`, `goal_difference`, `goals_scored`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie_breakers: Option<[TieBreaker; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -248,6 +255,28 @@ pub struct Points {
     pub loss: u8,
 }
 
+/// What sets apart teams level on points in a head-to-head table, the higher first: `total`, the
+/// fantavoti of their matches; `head_to_head`, the points in the matches among the teams still
+/// level when it applies; `goal_difference`; or `goals_scored`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TieBreaker {
+    Total,
+    HeadToHead,
+    GoalDifference,
+    GoalsScored,
+}
+
+impl TieBreaker {
+    /// The order of rules that do not say theirs.
+    pub const DEFAULT: [Self; 4] = [
+        Self::Total,
+        Self::HeadToHead,
+        Self::GoalDifference,
+        Self::GoalsScored,
+    ];
+}
+
 /// Why a rules document was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invalid {
@@ -259,6 +288,7 @@ pub enum Invalid {
     Lineup(String),
     Substitutions(&'static str),
     Points(&'static str),
+    TieBreakers(&'static str),
     Formula {
         hook: Hook,
         error: FormulaError,
@@ -278,6 +308,7 @@ impl fmt::Display for Invalid {
             Self::Lineup(error) => write!(f, "lineup: {error}"),
             Self::Substitutions(error) => write!(f, "substitutions: {error}"),
             Self::Points(error) => write!(f, "points: {error}"),
+            Self::TieBreakers(error) => write!(f, "tie_breakers: {error}"),
             Self::Formula { hook, error } => write!(f, "{}: {error}", hook.name()),
         }
     }
@@ -332,6 +363,7 @@ impl Rules {
                 "a win must be worth at least a draw, and a draw a loss",
             ));
         }
+        self.check_tie_breakers()?;
         let compile = |hook, source: &str| {
             Formula::compile(hook, source).map_err(|error| Invalid::Formula { hook, error })
         };
@@ -353,6 +385,25 @@ impl Rules {
             let refund = u64::from(price) * u64::from(releases.refund_percent) / 100;
             u32::try_from(refund).unwrap_or(u32::MAX)
         })
+    }
+
+    #[must_use]
+    pub fn tie_breakers(&self) -> [TieBreaker; 4] {
+        self.tie_breakers.unwrap_or(TieBreaker::DEFAULT)
+    }
+
+    fn check_tie_breakers(&self) -> Result<(), Invalid> {
+        match (self.schema_version, self.tie_breakers) {
+            (..4, None) => Ok(()),
+            (..4, Some(_)) => Err(Invalid::TieBreakers("not part of schema_version 1, 2 or 3")),
+            (4.., None) => Err(Invalid::TieBreakers("required from schema_version 4")),
+            (4.., Some(order)) => {
+                if (1..order.len()).any(|n| order[..n].contains(&order[n])) {
+                    return Err(Invalid::TieBreakers("one is listed twice"));
+                }
+                Ok(())
+            }
+        }
     }
 
     fn check_roster(&self) -> Result<(), Invalid> {
@@ -489,7 +540,7 @@ mod tests {
             check(&with(&["substitutions", "strategy"], json!("coin_toss"))),
             Err(Invalid::Shape(_))
         ));
-        for version in [0, 4] {
+        for version in [0, 5] {
             assert_eq!(
                 check(&with(&["schema_version"], json!(version))).err(),
                 Some(Invalid::SchemaVersion(version))
@@ -600,6 +651,72 @@ mod tests {
             assert!(
                 matches!(check(&document), Err(Invalid::Shape(_))),
                 "{document}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_4_requires_tie_breakers_and_earlier_versions_use_the_default_order() {
+        let version = |version: u16, tie_breakers: Value| {
+            let mut document = with(&["schema_version"], json!(version));
+            if version > 1 {
+                document["releases"] = json!({"refund_percent": 50});
+            }
+            if version > 2 {
+                document["lineup"]["visibility"] = json!("after_deadline");
+                document["lineup"]["missing"] = json!("reuse_last");
+            }
+            if !tie_breakers.is_null() {
+                document["tie_breakers"] = tie_breakers;
+            }
+            document
+        };
+        let default = json!(["total", "head_to_head", "goal_difference", "goals_scored"]);
+        let another = json!(["goals_scored", "total", "goal_difference", "head_to_head"]);
+        for (document, order) in [
+            (version(1, Value::Null), &default),
+            (version(2, Value::Null), &default),
+            (version(3, Value::Null), &default),
+            (version(4, default.clone()), &default),
+            (version(4, another.clone()), &another),
+        ] {
+            let rules = check(&document).expect("valid").rules;
+            assert_eq!(json!(rules.tie_breakers()), *order, "{document}");
+            assert_eq!(serde_json::to_value(&rules).expect("json"), document);
+        }
+        assert_eq!(json!(crate::classic().tie_breakers), default);
+        for document in [
+            version(4, Value::Null),
+            version(3, default.clone()),
+            version(1, default),
+            version(
+                4,
+                json!(["total", "head_to_head", "goal_difference", "total"]),
+            ),
+        ] {
+            assert!(
+                matches!(check(&document), Err(Invalid::TieBreakers(_))),
+                "{document}"
+            );
+        }
+        for tie_breakers in [
+            json!([]),
+            json!(["total", "head_to_head", "goal_difference"]),
+            json!([
+                "total",
+                "head_to_head",
+                "goal_difference",
+                "goals_scored",
+                "total"
+            ]),
+            json!(["total", "head_to_head", "goal_difference", "coin_toss"]),
+        ] {
+            assert!(
+                matches!(
+                    check(&version(4, tie_breakers.clone())),
+                    Err(Invalid::Shape(_))
+                ),
+                "{tie_breakers}"
             );
         }
     }

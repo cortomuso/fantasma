@@ -8271,7 +8271,7 @@
           "schema_version": {
             "type": "integer",
             "format": "int32",
-            "description": "1 to 3. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`.",
+            "description": "1 to 4. Version 2 adds `releases`, version 3 `lineup.visibility` and `lineup.missing`,\nversion 4 `tie_breakers`.",
             "minimum": 0
           },
           "substitutions": {
@@ -8280,6 +8280,16 @@
           "team_score": {
             "type": "string",
             "description": "CEL over `players` and `home`. `players` are those who count after substitutions, eleven\nor fewer, each `{role, fantavoto}`, from the goalkeeper to the forwards and the best first\nwithin a role. Returns the team's total in hundredths."
+          },
+          "tie_breakers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TieBreaker"
+            },
+            "description": "What orders the teams level on points in a head-to-head table: each of the four once, the\nfirst to apply first. Required from version 4; earlier versions have none and use `total`,\n`head_to_head`, `goal_difference`, `goals_scored`."
           }
         },
         "additionalProperties": false
@@ -8941,6 +8951,16 @@
             "description": "The default, which new league seasons start with, comes first."
           }
         }
+      },
+      "TieBreaker": {
+        "type": "string",
+        "description": "What sets apart teams level on points in a head-to-head table, the higher first: `total`, the\nfantavoti of their matches; `head_to_head`, the points in the matches among the teams still\nlevel when it applies; `goal_difference`; or `goals_scored`.",
+        "enum": [
+          "total",
+          "head_to_head",
+          "goal_difference",
+          "goals_scored"
+        ]
       },
       "TokenQuery": {
         "type": "object",

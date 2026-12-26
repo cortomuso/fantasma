@@ -2,7 +2,7 @@
 
 use crate::rules::{
     Formation, Lineup, LineupVisibility, MissingLineup, Points, Quota, Quotas, Releases, Roster,
-    Rules, SCHEMA_VERSION, Substitutions,
+    Rules, SCHEMA_VERSION, Substitutions, TieBreaker,
 };
 
 /// A named starting point for a league's rules.
@@ -28,7 +28,7 @@ pub fn default_rules() -> Rules {
 /// 6 forwards), half the price back for a released player, the seven usual formations, seven on
 /// the bench coming on in order for a starter of their role, up to three. Lineups stay hidden
 /// until the matchday starts, and a missing one carries over from the last. Goals by the 66-point
-/// threshold in steps of 6, and 3, 1 and 0 table points.
+/// threshold in steps of 6, and 3, 1 and 0 table points, with ties broken in the default order.
 #[must_use]
 pub fn classic() -> Rules {
     let formation = |defenders, midfielders, forwards| Formation {
@@ -88,6 +88,7 @@ pub fn classic() -> Rules {
             draw: 1,
             loss: 0,
         },
+        tie_breakers: Some(TieBreaker::DEFAULT),
     }
 }
 

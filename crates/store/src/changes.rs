@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -61,12 +62,24 @@ pub enum Change {
     MemberLeft { member_ids: Vec<Uuid> },
 }
 
+/// A change as the league keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum StoredChange {
+    Known(Change),
+    /// One this build cannot read, which a newer build recorded.
+    Unknown {
+        kind: String,
+        subject: Map<String, Value>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumberedChange {
     /// 1 for the league's first change, then one more for each.
     pub seq: i64,
     pub at: OffsetDateTime,
-    pub change: Change,
+    pub change: StoredChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
