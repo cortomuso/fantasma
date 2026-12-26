@@ -45,7 +45,8 @@ pub struct ActiveRefresh {
 impl Db {
     /// Starts the family that redeeming `code_hash` grants and records it on the code, so presenting
     /// the code again revokes the family. Returns false, creating nothing, when a second presentation
-    /// already deleted the code.
+    /// already deleted the code, or it went with its account or client, which are locked before it
+    /// as in their deletion.
     pub async fn create_refresh_family(
         &self,
         code_hash: &TokenHash,
@@ -55,8 +56,11 @@ impl Db {
         lifetime: &RefreshLifetime,
     ) -> Result<bool, Error> {
         let created = sqlx::query!(
-            "WITH code AS (
-                 UPDATE authorization_codes SET refresh_family_id = $1 WHERE code_hash = $2 RETURNING 1
+            "WITH parties AS (
+                 SELECT FROM accounts, clients WHERE accounts.id = $5 AND clients.id = $4 FOR KEY SHARE
+             ), code AS (
+                 UPDATE authorization_codes SET refresh_family_id = $1
+                 FROM parties WHERE code_hash = $2 RETURNING 1
              )
              INSERT INTO refresh_tokens
                  (family_id, token_hash, client_id, account_id, scope, auth_time, expires_at, absolute_expires_at)

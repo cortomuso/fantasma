@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::fantavoti::{lock_account, publishers};
-use crate::leagues::lock_all;
+use crate::leagues::lock_to_delete;
 use crate::teams::release_departed;
 use crate::{Account, Db, Error, Grant, LineupVersion, Passkey, Publisher, Role, Run, TokenHash};
 
@@ -243,7 +243,7 @@ impl Db {
         )
         .fetch_all(&mut *tx)
         .await?;
-        lock_all(&mut tx, &leagues).await?;
+        lock_to_delete(&mut tx, &leagues, Some(account_id)).await?;
         let owned = sqlx::query_scalar!(
             "SELECT league_id FROM league_members
              WHERE account_id = $1 AND role = 'owner' AND left_at IS NULL",

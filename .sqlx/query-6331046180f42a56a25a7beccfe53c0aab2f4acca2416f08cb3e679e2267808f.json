@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, email, created_at FROM accounts WHERE email = $1",
+  "query": "SELECT id, email, created_at FROM accounts WHERE email = $1 FOR KEY SHARE",
   "describe": {
     "columns": [
       {
@@ -48,5 +48,5 @@
       false
     ]
   },
-  "hash": "f0c5257dfd6e966d361d53497dc321406df40b59b8cb40370ad3fb3bf752bcdc"
+  "hash": "6331046180f42a56a25a7beccfe53c0aab2f4acca2416f08cb3e679e2267808f"
 }

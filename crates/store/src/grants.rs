@@ -75,9 +75,20 @@ impl Db {
 
     /// Withdraws everything `account_id` allowed `client_id`: the grant, its refresh token families
     /// and any code not yet redeemed. Access tokens already issued lapse within their lifetime.
-    /// Returns whether there was a grant.
+    /// Returns whether there was a grant. The account and the client are locked first, as in their
+    /// deletion, and codes go before tokens, so a code being exchanged leaves no family behind.
     pub async fn revoke_grant(&self, account_id: Uuid, client_id: Uuid) -> Result<bool, Error> {
         let mut tx = self.write().begin().await?;
+        let parties = sqlx::query!(
+            "SELECT FROM accounts, clients WHERE accounts.id = $1 AND clients.id = $2 FOR KEY SHARE",
+            account_id,
+            client_id,
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if parties.is_none() {
+            return Ok(false);
+        }
         let revoked = sqlx::query!(
             "DELETE FROM grants WHERE account_id = $1 AND client_id = $2",
             account_id,
@@ -87,14 +98,14 @@ impl Db {
         .await?
         .rows_affected();
         sqlx::query!(
-            "DELETE FROM refresh_tokens WHERE account_id = $1 AND client_id = $2",
+            "DELETE FROM authorization_codes WHERE account_id = $1 AND client_id = $2",
             account_id,
             client_id,
         )
         .execute(&mut *tx)
         .await?;
         sqlx::query!(
-            "DELETE FROM authorization_codes WHERE account_id = $1 AND client_id = $2",
+            "DELETE FROM refresh_tokens WHERE account_id = $1 AND client_id = $2",
             account_id,
             client_id,
         )
