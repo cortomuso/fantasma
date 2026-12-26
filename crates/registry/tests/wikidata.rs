@@ -138,8 +138,7 @@ struct Wikidata {
 
 impl Wikidata {
     async fn start() -> Self {
-        #[expect(deprecated, reason = "ring has no post-quantum key exchange, #67")]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let stub = Stub::default();
         stub.route(LABELS_QUERY, vec![Reply::Json(LABELS.to_owned())]);
         stub.route(SEASON_QUERY, vec![Reply::Json(SEASON.to_owned())]);
