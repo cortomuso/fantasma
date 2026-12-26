@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_competition_matches (competition_id, round, slot, home_team_id,\n                                                 away_team_id)\n         SELECT $1, round, row_number() OVER (PARTITION BY round ORDER BY nth), home, away\n         FROM unnest($2::smallint[], $3::uuid[], $4::uuid[]) WITH ORDINALITY\n              AS match (round, home, away, nth)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2Array",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4ba8549dde053763336541ecd7df4f2c75c51ab6aef51e32895dde23aa89540"
+}

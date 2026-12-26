@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT wanted.number AS \"number!\", starts.number IS NOT NULL AS \"exists!\"\n           FROM unnest($3::smallint[]) WITH ORDINALITY AS wanted (number, nth)\n                LEFT JOIN matchday_starts AS starts ON starts.season_id = $2\n                                                   AND starts.number = wanted.number\n           WHERE starts.number IS NULL OR starts.starts_at <= statement_timestamp()\n              OR EXISTS (SELECT FROM scoring_runs\n                         WHERE league_season_id = $1 AND matchday = wanted.number)\n           ORDER BY wanted.nth\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number!",
+        "type_info": "Int2",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int2Array"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "558ba54ad8ef0383169358c6b16b8c8887cb0cee2f86320d90a59e078478a96b"
+}

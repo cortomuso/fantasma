@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_competition_rounds (competition_id, round, matchday)\n             SELECT $1, nth, matchday\n             FROM unnest($2::smallint[]) WITH ORDINALITY AS round (matchday, nth)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f3e06ebe3eac6544bcaa8d46065dd387070e3629b46168d90429d70e929a68f1"
+}

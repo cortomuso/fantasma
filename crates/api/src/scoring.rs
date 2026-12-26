@@ -1,13 +1,16 @@
 //! Scores league matchdays: the engine in `fantasma_domain` on what `fantasma_store` keeps.
 
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use fantasma_domain::{
-    Checked, Fielded, FormulaError, Hook, Invalid, MissingLineup, Pick, Rules, TeamScore,
+    Checked, Fielded, FormulaError, Hook, Invalid, MissingLineup, Pick, Points, Rules, TeamScore,
     score_team,
 };
 use fantasma_store::{
-    Candidate, Db, Error, LineupToScore, Processed, Scored, ScoringInputs, TeamResult, TeamToScore,
+    Candidate, Db, Error, LineupToScore, MatchResult, MatchToScore, Processed, Results, Scored,
+    ScoringInputs, TeamResult, TeamToScore,
 };
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -99,16 +102,71 @@ fn score_teams(inputs: &ScoringInputs) -> Result<Scored, Error> {
         }) => return Err(Error::Interrupted(error)),
         Err(invalid) => return Ok(Err(format!("the rules: {invalid}"))),
     };
-    Ok(inputs
+    Ok(results(&rules, inputs))
+}
+
+fn results(rules: &Checked, inputs: &ScoringInputs) -> Scored {
+    let teams = inputs
         .teams
         .iter()
         .map(|team| {
-            score_one(&rules, inputs, team).map_err(|error| {
+            score_one(rules, inputs, team).map_err(|error| {
                 let hook = Hook::TeamScore.name();
                 format!("team {}: {hook}: {error}", team.team_id)
             })
         })
-        .collect())
+        .collect::<Result<Vec<_>, _>>()?;
+    let by_team: HashMap<Uuid, &TeamResult> = inputs
+        .teams
+        .iter()
+        .map(|team| team.team_id)
+        .zip(&teams)
+        .collect();
+    let matches = inputs
+        .matches
+        .iter()
+        .flatten()
+        .map(|game| play(rules, &by_team, game))
+        .collect::<Result<_, _>>()?;
+    Ok(Results { teams, matches })
+}
+
+fn play(
+    rules: &Checked,
+    teams: &HashMap<Uuid, &TeamResult>,
+    game: &MatchToScore,
+) -> Result<MatchResult, String> {
+    let &MatchToScore {
+        home_team_id,
+        away_team_id,
+        ..
+    } = game;
+    let missing = || format!("match {home_team_id} against {away_team_id}: a team has no total");
+    let home = teams
+        .get(&home_team_id)
+        .and_then(|team| team.home_total)
+        .ok_or_else(missing)?;
+    let away = teams.get(&away_team_id).ok_or_else(missing)?.total;
+    let (home_goals, away_goals) =
+        rules
+            .match_result
+            .match_result(home, away)
+            .map_err(|error| {
+                let hook = Hook::MatchResult.name();
+                format!("match {home_team_id} against {away_team_id}: {hook}: {error}")
+            })?;
+    let Points { win, draw, loss } = rules.rules.points;
+    let (home_points, away_points) = match home_goals.cmp(&away_goals) {
+        Ordering::Greater => (win, loss),
+        Ordering::Equal => (draw, draw),
+        Ordering::Less => (loss, win),
+    };
+    Ok(MatchResult {
+        home_goals,
+        away_goals,
+        home_points,
+        away_points,
+    })
 }
 
 fn score_one(
@@ -123,6 +181,12 @@ fn score_one(
         .filter(|lineup| lineup.matchday == inputs.matchday || carries_over)
         .map(fielded);
     let score = score_team(rules, lineup.as_ref(), &inputs.fantavoti, false)?;
+    let home_total = inputs
+        .matches
+        .as_ref()
+        .map(|_| score_team(rules, lineup.as_ref(), &inputs.fantavoti, true))
+        .transpose()?
+        .map(|score| score.total());
     let total = score.total();
     let fielded = match score {
         TeamScore::NoLineup => None,
@@ -136,7 +200,11 @@ fn score_one(
                 .collect(),
         ),
     };
-    Ok(TeamResult { total, fielded })
+    Ok(TeamResult {
+        total,
+        home_total,
+        fielded,
+    })
 }
 
 fn fielded(lineup: &LineupToScore) -> Fielded<Uuid> {

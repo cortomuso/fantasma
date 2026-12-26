@@ -41,6 +41,22 @@ pub enum Change {
     PublisherChanged { league_season_id: Uuid },
     #[serde(rename = "season.added")]
     SeasonAdded { league_season_id: Uuid },
+    #[serde(rename = "competition.created")]
+    CompetitionCreated {
+        league_season_id: Uuid,
+        competition_id: Uuid,
+    },
+    /// One of its rounds has another matchday or other matches.
+    #[serde(rename = "competition.changed")]
+    CompetitionChanged {
+        league_season_id: Uuid,
+        competition_id: Uuid,
+    },
+    #[serde(rename = "competition.deleted")]
+    CompetitionDeleted {
+        league_season_id: Uuid,
+        competition_id: Uuid,
+    },
     #[serde(rename = "league.renamed")]
     LeagueRenamed {},
     #[serde(rename = "team.created")]

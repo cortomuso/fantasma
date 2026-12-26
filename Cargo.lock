@@ -1208,6 +1208,7 @@ dependencies = [
  "fantasma-domain",
  "fantasma-store",
  "futures-util",
+ "getrandom 0.4.4",
  "governor",
  "http-body-util",
  "mimalloc",

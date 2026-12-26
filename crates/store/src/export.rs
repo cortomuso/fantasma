@@ -33,6 +33,8 @@ pub struct AccountData {
     pub scoring_runs: Vec<ScoringRunRecord>,
     /// What every run gave those teams, oldest first.
     pub team_scores: Vec<TeamScoreRecord>,
+    /// What every run gave those teams in their matches, by competition, round and run.
+    pub match_results: Vec<MatchResultRecord>,
     /// Oldest first.
     pub publishers: Vec<Publisher>,
     /// Every set of fantavoti those publishers sent, oldest first.
@@ -86,7 +88,26 @@ pub struct TeamScoreRecord {
     pub lineup: Option<(i16, i32)>,
     /// In hundredths.
     pub total: i64,
+    /// What the team counted for in a match at home, in hundredths. `None` when no competition had a
+    /// round on the matchday.
+    pub home_total: Option<i64>,
     pub scored_at: OffsetDateTime,
+}
+
+/// What a run gave a team in one of its matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchResultRecord {
+    pub team_id: Uuid,
+    pub competition_id: Uuid,
+    pub competition_name: String,
+    pub round: i16,
+    pub matchday: i16,
+    pub run_version: i32,
+    pub at_home: bool,
+    pub goals_for: i32,
+    pub goals_against: i32,
+    /// Table points.
+    pub points: i16,
 }
 
 /// A [`FantavotiSet`](crate::FantavotiSet) without the fantavoti, which run to hundreds a set.
@@ -200,6 +221,7 @@ impl Db {
         let lineups = submitted_lineups(&mut tx, account_id).await?;
         let scoring_runs = requested_runs(&mut tx, account_id).await?;
         let team_scores = team_scores(&mut tx, account_id).await?;
+        let match_results = match_results(&mut tx, account_id).await?;
         let publishers = publishers(&mut tx, account_id).await?;
         let fantavoti_sets = published_sets(&mut tx, account_id).await?;
         tx.commit().await?;
@@ -214,6 +236,7 @@ impl Db {
             lineups,
             scoring_runs,
             team_scores,
+            match_results,
             publishers,
             fantavoti_sets,
         }))
@@ -393,7 +416,8 @@ async fn team_scores(
 ) -> Result<Vec<TeamScoreRecord>, Error> {
     Ok(sqlx::query!(
         "SELECT scores.team_id, scores.matchday, scores.version, runs.set_id,
-                scores.lineup_matchday, scores.lineup_version, scores.total, runs.scored_at
+                scores.lineup_matchday, scores.lineup_version, scores.total, scores.home_total,
+                runs.scored_at
          FROM league_members
               JOIN teams ON teams.member_id = league_members.id
               JOIN team_scores AS scores USING (league_season_id)
@@ -409,8 +433,47 @@ async fn team_scores(
         fantavoti_set_id: row.set_id,
         lineup: row.lineup_matchday.zip(row.lineup_version),
         total: row.total,
+        home_total: row.home_total,
         scored_at: row.scored_at,
     })
+    .fetch_all(conn)
+    .await?)
+}
+
+/// What every run gave the account's teams in their matches, by competition, round and run.
+async fn match_results(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<MatchResultRecord>, Error> {
+    Ok(sqlx::query_as!(
+        MatchResultRecord,
+        r#"SELECT entered.team_id, competitions.id AS competition_id,
+                  competitions.name AS competition_name, rounds.round, rounds.matchday,
+                  results.run_version, side.at_home AS "at_home!",
+                  side.goals_for AS "goals_for!", side.goals_against AS "goals_against!",
+                  side.points AS "points!"
+           FROM league_members
+                JOIN teams ON teams.member_id = league_members.id
+                JOIN league_competition_teams AS entered ON entered.team_id = teams.id
+                JOIN league_competitions AS competitions ON competitions.id = entered.competition_id
+                JOIN league_competition_rounds AS rounds ON rounds.competition_id = competitions.id
+                JOIN league_competition_matches AS matches
+                     ON matches.competition_id = rounds.competition_id
+                    AND matches.round = rounds.round
+                    AND entered.team_id IN (matches.home_team_id, matches.away_team_id)
+                JOIN league_competition_results AS results
+                     ON results.competition_id = matches.competition_id
+                    AND results.round = matches.round AND results.slot = matches.slot
+                JOIN LATERAL (VALUES
+                    (matches.home_team_id, true, home_goals, away_goals, home_points),
+                    (matches.away_team_id, false, away_goals, home_goals, away_points)
+                ) AS side (team_id, at_home, goals_for, goals_against, points)
+                     ON side.team_id = entered.team_id
+           WHERE league_members.account_id = $1
+           ORDER BY competitions.created_at, competitions.id, rounds.round, results.run_version,
+                    entered.team_id"#,
+        account_id,
+    )
     .fetch_all(conn)
     .await?)
 }

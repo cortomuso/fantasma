@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_competition_teams (competition_id, team_id, position)\n             SELECT $1, id, nth FROM unnest($2::uuid[]) WITH ORDINALITY AS team (id, nth)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7d6cb06224db02291dbb82c15788fc1303be00fb43a5efb034c7d81284df7708"
+}

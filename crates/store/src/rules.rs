@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::changes::{Change, record};
-use crate::leagues::{lock, permitted};
+use crate::leagues::{lock, lock_season, permitted};
 use crate::scoring::requeue;
 use crate::{Db, Error, LeagueSeason, Refusal, Role};
 
@@ -66,16 +66,7 @@ impl Db {
             Err(refusal) => return Ok(Err(refusal)),
         };
         // Locking the league season numbers its versions one publication at a time.
-        let Some(season_id) = sqlx::query_scalar!(
-            "SELECT season_id FROM league_seasons
-             WHERE id = $1 AND league_id = $2
-             FOR NO KEY UPDATE",
-            league_season_id,
-            league_id,
-        )
-        .fetch_optional(&mut *tx)
-        .await?
-        else {
+        let Some(season_id) = lock_season(&mut tx, league_id, league_season_id).await? else {
             return Ok(Err(Refusal::NotFound));
         };
         // A version governs its matchday and every later one until a newer version, so none of

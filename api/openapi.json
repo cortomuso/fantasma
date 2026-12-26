@@ -2811,6 +2811,651 @@
         ]
       }
     },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/competitions": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The league season's competitions, by id. Revalidate them by `ETag`.",
+        "operationId": "list_league_competitions",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 50 competitions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueCompetitionsPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "Invalid `after`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such league season, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Creates a competition for a league season and draws its calendar, or takes the league's own.\nOwner and admins. It plays on the lineups the teams submit anyway: every scoring run of a\nmatchday also writes the results of its matches. A league season has up to 10 competitions. A\nname in use is refused, so a retry does not create a second one.",
+        "operationId": "create_league_competition",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLeagueCompetition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueCompetitionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league season, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is in use, a matchday has started or been scored, or the league season has 10 competitions",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "These teams cannot play these rounds: a team repeats, meets itself, plays twice in a round or does not take part, a matchday repeats or does not exist, or there are too few or too many teams",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/competitions/{competition_id}": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "A competition and the teams that take part. Revalidate it by `ETag`.",
+        "operationId": "read_league_competition",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "competition_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The competition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeagueCompetitionView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such competition, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Deletes a competition with its calendar and its results. The scoring runs, the team scores and\nthe standings stay. The owner and admins can until a match has a result, and then only the\nowner.",
+        "operationId": "delete_league_competition",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "competition_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, the caller is a plain member, or a match has a result and the caller is not the owner",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such competition, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/competitions/{competition_id}/rounds": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The competition's calendar with the results so far, by round. Revalidate it by `ETag`.",
+        "operationId": "list_league_competition_rounds",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "competition_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` value from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 50 rounds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundsPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "Invalid `after`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such competition, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/competitions/{competition_id}/rounds/{round}": {
+      "put": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Gives a round another matchday and other matches. Owner and admins, while neither the\nmatchday it has nor the one it gets has started or been scored. Send it whole: it replaces the\nround there is.",
+        "operationId": "replace_league_competition_round",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "competition_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "round",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The round as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such round, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "One of the two matchdays has started or been scored",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The teams cannot play it: one meets itself, plays twice or does not take part, or the matchday has another round or does not exist",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/seasons/{league_season_id}/competitions/{competition_id}/table": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "The competition's table: every team, over the matches that have a result. Revalidate it by\n`ETag`.",
+        "operationId": "read_league_competition_table",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "league_season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "competition_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:read`"
+          },
+          "404": {
+            "description": "No such competition, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:read"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/leagues/{league_id}/seasons/{league_season_id}/matchdays/{matchday}/fantavoti": {
       "get": {
         "tags": [
@@ -5564,6 +6209,7 @@
           "lineups",
           "scoring_runs",
           "team_scores",
+          "match_results",
           "publishers",
           "fantavoti_sets"
         ],
@@ -5599,6 +6245,13 @@
               "$ref": "#/components/schemas/LineupExport"
             },
             "description": "Every lineup the account submitted, for its own teams or, running a league, for other\nmembers', oldest first."
+          },
+          "match_results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchResultExport"
+            },
+            "description": "What every scoring run gave the account's teams in the matches of their competitions, by\ncompetition, round and run. The newest run of a matchday counts."
           },
           "memberships": {
             "type": "array",
@@ -5731,7 +6384,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The matchday has a new run, and so the standings changed.",
+            "description": "The matchday has a new run, and so the standings changed. So did the results and the table\nof every competition with a round on the matchday.",
             "required": [
               "league_season_id",
               "matchday",
@@ -5881,6 +6534,79 @@
                 "type": "string",
                 "enum": [
                   "season.added"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "league_season_id",
+              "competition_id",
+              "type"
+            ],
+            "properties": {
+              "competition_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "competition.created"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "One of the competition's rounds has another matchday or other matches.",
+            "required": [
+              "league_season_id",
+              "competition_id",
+              "type"
+            ],
+            "properties": {
+              "competition_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "competition.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "league_season_id",
+              "competition_id",
+              "type"
+            ],
+            "properties": {
+              "competition_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "league_season_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "competition.deleted"
                 ]
               }
             }
@@ -6374,6 +7100,26 @@
           }
         }
       },
+      "Format": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Every team meets the others in turn, and points make the table.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "championship"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "How a competition is played."
+      },
       "GrantView": {
         "type": "object",
         "required": [
@@ -6573,6 +7319,62 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "LeagueCompetitionView": {
+        "type": "object",
+        "description": "A competition played on the lineups of a league season.",
+        "required": [
+          "id",
+          "name",
+          "format",
+          "team_ids",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "format": {
+            "$ref": "#/components/schemas/Format"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The teams that take part, in draw order."
+          }
+        }
+      },
+      "LeagueCompetitionsPage": {
+        "type": "object",
+        "required": [
+          "competitions"
+        ],
+        "properties": {
+          "competitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeagueCompetitionView"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after` for the next page; absent on the last one."
           }
         }
       },
@@ -6900,6 +7702,139 @@
           "token": {
             "type": "string",
             "description": "The single-use token from the emailed link."
+          }
+        }
+      },
+      "MatchResultExport": {
+        "type": "object",
+        "description": "What a scoring run gave a team in one of its matches.",
+        "required": [
+          "team_id",
+          "competition_id",
+          "competition_name",
+          "round",
+          "matchday",
+          "run_version",
+          "at_home",
+          "goals_for",
+          "goals_against",
+          "points"
+        ],
+        "properties": {
+          "at_home": {
+            "type": "boolean",
+            "description": "Whether the team was at home."
+          },
+          "competition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "competition_name": {
+            "type": "string"
+          },
+          "goals_against": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "goals_for": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Table points."
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "run_version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "MatchResultView": {
+        "type": "object",
+        "description": "What a match gave its teams. Totals are in hundredths.",
+        "required": [
+          "run_version",
+          "home_total",
+          "away_total",
+          "home_goals",
+          "away_goals",
+          "home_points",
+          "away_points"
+        ],
+        "properties": {
+          "away_goals": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "away_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "away_total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "home_goals": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "home_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Table points."
+          },
+          "home_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With what the rules add for playing at home."
+          },
+          "run_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matchday's newest scoring run.",
+            "minimum": 1
+          }
+        }
+      },
+      "MatchView": {
+        "type": "object",
+        "required": [
+          "home_team_id",
+          "away_team_id"
+        ],
+        "properties": {
+          "away_team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "home_team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MatchResultView",
+                "description": "Absent until the matchday is scored."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -7377,6 +8312,59 @@
           }
         }
       },
+      "NewLeagueCompetition": {
+        "type": "object",
+        "description": "A competition to create, with either `matchdays` or `rounds`.",
+        "required": [
+          "name",
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/Format"
+          },
+          "matchdays": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "The matchday of each round of a calendar drawn at random, in which the teams all meet each\nother as evenly as the rounds allow, home and away.",
+            "minItems": 1
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters."
+          },
+          "rounds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RoundBody"
+            },
+            "description": "The league's own calendar.",
+            "minItems": 1
+          },
+          "team_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "2 to 50 teams of the league season, each once. All of them when absent.",
+            "maxItems": 50,
+            "minItems": 2
+          }
+        },
+        "additionalProperties": false
+      },
       "NewLeagueSeason": {
         "type": "object",
         "required": [
@@ -7556,6 +8544,25 @@
           "lineups",
           "rules"
         ]
+      },
+      "PairingBody": {
+        "type": "object",
+        "description": "Two teams that meet.",
+        "required": [
+          "home_team_id",
+          "away_team_id"
+        ],
+        "properties": {
+          "away_team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "home_team_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "PasskeySignIn": {
         "type": "object",
@@ -8227,6 +9234,86 @@
           }
         }
       },
+      "RoundBody": {
+        "type": "object",
+        "description": "The matches a competition plays on a matchday.",
+        "required": [
+          "matchday",
+          "matches"
+        ],
+        "properties": {
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "It must not have started.",
+            "minimum": 1
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PairingBody"
+            },
+            "description": "A team of the competition without a match rests."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoundView": {
+        "type": "object",
+        "required": [
+          "round",
+          "matchday",
+          "resting_team_ids",
+          "matches"
+        ],
+        "properties": {
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchView"
+            }
+          },
+          "resting_team_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The teams of the competition without a match, in draw order."
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        }
+      },
+      "RoundsPage": {
+        "type": "object",
+        "required": [
+          "rounds"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Pass as `after` for the next page; absent on the last one."
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundView"
+            }
+          }
+        }
+      },
       "Rules": {
         "type": "object",
         "required": [
@@ -8699,6 +9786,93 @@
         ],
         "description": "How the bench covers starters who did not play."
       },
+      "TableRowView": {
+        "type": "object",
+        "description": "A team's place in the table, over the matches that have a result.",
+        "required": [
+          "rank",
+          "team_id",
+          "played",
+          "won",
+          "drawn",
+          "lost",
+          "points",
+          "goals_for",
+          "goals_against",
+          "total"
+        ],
+        "properties": {
+          "drawn": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "goals_against": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "goals_for": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lost": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "played": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "points": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rank": {
+            "type": "integer",
+            "description": "Teams level on everything share it.",
+            "minimum": 1
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the team counted for in those matches, in hundredths."
+          },
+          "won": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "TableView": {
+        "type": "object",
+        "required": [
+          "tie_breakers",
+          "teams"
+        ],
+        "properties": {
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableRowView"
+            },
+            "description": "Every team of the competition, by rank and then in draw order."
+          },
+          "tie_breakers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TieBreaker"
+            },
+            "description": "What orders teams level on points, the first that tells them apart. The rules of the last\nround with a result say so."
+          }
+        }
+      },
       "TeamExport": {
         "type": "object",
         "required": [
@@ -8810,6 +9984,14 @@
           "fantavoti_set_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "home_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the team counted for in a match at home, in hundredths; absent when no competition had\na round on the matchday."
           },
           "lineup_matchday": {
             "type": [

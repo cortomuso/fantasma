@@ -54,7 +54,8 @@ enum SentChange {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(tag = "type")]
 pub enum ChangeType {
-    /// The matchday has a new run, and so the standings changed.
+    /// The matchday has a new run, and so the standings changed. So did the results and the table
+    /// of every competition with a round on the matchday.
     #[serde(rename = "matchday.scored")]
     MatchdayScored {
         #[schema(value_type = String, format = "uuid")]
@@ -98,6 +99,28 @@ pub enum ChangeType {
     SeasonAdded {
         #[schema(value_type = String, format = "uuid")]
         league_season_id: Uuid,
+    },
+    #[serde(rename = "competition.created")]
+    CompetitionCreated {
+        #[schema(value_type = String, format = "uuid")]
+        league_season_id: Uuid,
+        #[schema(value_type = String, format = "uuid")]
+        competition_id: Uuid,
+    },
+    /// One of the competition's rounds has another matchday or other matches.
+    #[serde(rename = "competition.changed")]
+    CompetitionChanged {
+        #[schema(value_type = String, format = "uuid")]
+        league_season_id: Uuid,
+        #[schema(value_type = String, format = "uuid")]
+        competition_id: Uuid,
+    },
+    #[serde(rename = "competition.deleted")]
+    CompetitionDeleted {
+        #[schema(value_type = String, format = "uuid")]
+        league_season_id: Uuid,
+        #[schema(value_type = String, format = "uuid")]
+        competition_id: Uuid,
     },
     #[serde(rename = "league.renamed")]
     LeagueRenamed {},
@@ -189,6 +212,27 @@ impl From<Change> for ChangeType {
                 Self::PublisherChanged { league_season_id }
             }
             Change::SeasonAdded { league_season_id } => Self::SeasonAdded { league_season_id },
+            Change::CompetitionCreated {
+                league_season_id,
+                competition_id,
+            } => Self::CompetitionCreated {
+                league_season_id,
+                competition_id,
+            },
+            Change::CompetitionChanged {
+                league_season_id,
+                competition_id,
+            } => Self::CompetitionChanged {
+                league_season_id,
+                competition_id,
+            },
+            Change::CompetitionDeleted {
+                league_season_id,
+                competition_id,
+            } => Self::CompetitionDeleted {
+                league_season_id,
+                competition_id,
+            },
             Change::LeagueRenamed {} => Self::LeagueRenamed {},
             Change::TeamCreated {
                 league_season_id,

@@ -46,6 +46,7 @@ async fn every_league_is_scored_in_time_and_readers_do_not_wait(
 ) {
     let leagues = setting("DRAIN_LEAGUES", 1000);
     let scored = i16::try_from(setting("DRAIN_SCORED", 19)).expect("a matchday");
+    let competitions = setting("DRAIN_COMPETITIONS", 1);
     let workers = usize::try_from(setting("DRAIN_WORKERS", 4)).expect("workers");
     // As the server runs, where a test has one thread.
     let instance = std::thread::spawn(move || {
@@ -57,23 +58,25 @@ async fn every_league_is_scored_in_time_and_readers_do_not_wait(
                     .connect_with(database)
                     .await
                     .expect("pool");
-                drain(&pool, leagues, scored, workers).await;
+                drain(&pool, leagues, competitions, scored, workers).await;
                 pool.close().await;
             });
     });
     instance.join().expect("drain");
 }
 
-async fn fill(pool: &PgPool, leagues: i32, scored: i16) {
+async fn fill(pool: &PgPool, leagues: i32, competitions: i32, scored: i16) {
     let rules = serde_json::to_string(&fantasma_domain::classic()).expect("rules");
     let mut connection = pool.acquire().await.expect("connection");
     sqlx::query(
         "SELECT set_config('drain.leagues', $1, false), set_config('drain.scored', $2, false),
-                set_config('drain.rules', $3, false)",
+                set_config('drain.rules', $3, false),
+                set_config('drain.competitions', $4, false)",
     )
     .bind(leagues.to_string())
     .bind(scored.to_string())
     .bind(rules)
+    .bind(competitions.to_string())
     .execute(&mut *connection)
     .await
     .expect("settings");
@@ -189,9 +192,9 @@ async fn publish(app: &App, pool: &PgPool, token: &str, matchday: i16) -> Durati
     took
 }
 
-async fn drain(pool: &PgPool, leagues: i32, scored: i16, workers: usize) {
+async fn drain(pool: &PgPool, leagues: i32, competitions: i32, scored: i16, workers: usize) {
     let started = Instant::now();
-    fill(pool, leagues, scored).await;
+    fill(pool, leagues, competitions, scored).await;
     println!("filled in {:.0?}", started.elapsed());
     let matchday = scored + 1;
     let app = App::new(pool.clone()).await;
@@ -275,6 +278,7 @@ async fn drain(pool: &PgPool, leagues: i32, scored: i16, workers: usize) {
         100_000.0 / rate
     );
     check(pool, leagues, matchday).await;
+    check_matches(pool, leagues * competitions, matchday).await;
     assert!(rate > TARGET, "{rate:.0} a second");
 }
 
@@ -313,4 +317,38 @@ async fn check(pool: &PgPool, leagues: i32, matchday: i16) {
     .await
     .expect("standings");
     assert_eq!(standings, (10 * leagues, 0));
+}
+
+/// Every championship has the matchday's five results, with a goal at 66 points and one for each
+/// six more.
+async fn check_matches(pool: &PgPool, competitions: i32, matchday: i16) {
+    sqlx::raw_sql("ANALYZE team_scores, league_competition_results")
+        .execute(pool)
+        .await
+        .expect("analyze");
+    let results: (i64, i64) = sqlx::query_as(
+        "SELECT count(*),
+                count(*) FILTER (
+                    WHERE home_goals = greatest(0, (host.home_total - 6000) / 600)
+                      AND away_goals = greatest(0, (guest.total - 6000) / 600)
+                      AND home_points = CASE sign(home_goals - away_goals)
+                                        WHEN 1 THEN 3 WHEN 0 THEN 1 ELSE 0 END
+                      AND away_points = CASE sign(away_goals - home_goals)
+                                        WHEN 1 THEN 3 WHEN 0 THEN 1 ELSE 0 END)
+         FROM league_competition_results
+              JOIN league_competition_matches USING (competition_id, round, slot)
+              JOIN team_scores host
+                  ON host.team_id = home_team_id AND host.matchday = round
+                 AND host.version = run_version
+              JOIN team_scores guest
+                  ON guest.team_id = away_team_id AND guest.matchday = round
+                 AND guest.version = run_version
+         WHERE round = $1",
+    )
+    .bind(matchday)
+    .fetch_one(pool)
+    .await
+    .expect("results");
+    let expected = 5 * i64::from(competitions);
+    assert_eq!(results, (expected, expected));
 }

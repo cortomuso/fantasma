@@ -21,7 +21,7 @@ use crate::{AppState, Problem, tagged};
 pub(crate) const PAGE: i64 = 50;
 pub(crate) const READ: &str = "leagues:read";
 pub(crate) const WRITE: &str = "leagues:write";
-const MAX_NAME: usize = 80;
+pub(crate) const MAX_NAME: usize = 80;
 const MAX_DISPLAY_NAME: usize = 40;
 const DEFAULT_INVITE_HOURS: u16 = 24 * 7;
 const MAX_INVITE_HOURS: u16 = 24 * 30;

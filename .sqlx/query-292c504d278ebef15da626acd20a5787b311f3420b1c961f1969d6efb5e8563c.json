@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_competition_rounds SET matchday = $3\n             WHERE competition_id = $1 AND round = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "292c504d278ebef15da626acd20a5787b311f3420b1c961f1969d6efb5e8563c"
+}

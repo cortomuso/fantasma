@@ -1,6 +1,7 @@
 mod account;
 mod auth;
 mod changes;
+mod competitions;
 mod following;
 mod grants;
 mod keys;
@@ -186,6 +187,11 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(results::run))
         .routes(routes!(results::matchday))
         .routes(routes!(results::standings))
+        .routes(routes!(competitions::create, competitions::list))
+        .routes(routes!(competitions::read, competitions::delete))
+        .routes(routes!(competitions::rounds))
+        .routes(routes!(competitions::replace_round))
+        .routes(routes!(competitions::standings))
         .routes(routes!(auth::send_magic_link))
         .routes(routes!(auth::confirm_magic_link, auth::sign_in))
         .routes(routes!(auth::sign_out))

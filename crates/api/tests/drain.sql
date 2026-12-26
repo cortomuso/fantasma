@@ -1,6 +1,7 @@
 -- `drain.leagues` leagues of ten teams that all follow one publisher, in a season of which
 -- `drain.scored` matchdays are scored and the next has started. They play with 700 players, of
--- whom each team holds 25, and 100 have no fantavoto: each team misses one or two starters.
+-- whom each team holds 25, and 100 have no fantavoto: each team misses one or two starters. Each
+-- league plays `drain.competitions` championships.
 BEGIN;
 SET LOCAL session_replication_role = replica;
 SET LOCAL work_mem = '256MB';
@@ -106,11 +107,43 @@ INSERT INTO scoring_runs (league_season_id, matchday, version, set_id, rules_ver
 SELECT league_seasons.id, matchday, 1, fantavoti_sets.id, 1, starts_at, now()
 FROM league_seasons, fantavoti_sets JOIN matchdays ON number = matchday;
 INSERT INTO team_scores (league_season_id, matchday, version, team_id, lineup_matchday,
-                         lineup_version, fielded, fantavoti, total)
+                         lineup_version, fielded, fantavoti, total, home_total)
 SELECT league_season_id, matchday, 1, team_id, matchday, 2, starters, array_fill(600, ARRAY[11]),
-       6600 + (league * side * matchday) % 1000
-FROM sides JOIN lineups USING (team_id)
+       points, CASE WHEN current_setting('drain.competitions')::int > 0 THEN points END
+FROM sides JOIN lineups USING (team_id),
+     LATERAL (SELECT 6600 + (league * side * matchday) % 1000 AS points)
 WHERE version = 2 AND matchday <= current_setting('drain.scored')::int;
 INSERT INTO standings (league_season_id, team_id, total, matchdays)
 SELECT league_season_id, team_id, sum(total), count(*) FROM team_scores GROUP BY 1, 2;
+
+INSERT INTO league_competitions (league_season_id, name, format)
+SELECT id, 'Campionato ' || n, '{"kind": "championship"}'
+FROM league_seasons, generate_series(1, current_setting('drain.competitions')::int) n;
+INSERT INTO league_competition_teams (competition_id, team_id, position)
+SELECT league_competitions.id, team_id, side + 1
+FROM league_competitions JOIN sides USING (league_season_id);
+INSERT INTO league_competition_rounds (competition_id, round, matchday)
+SELECT id, n, n FROM league_competitions, generate_series(1, 38) n;
+-- Side 9 stays and the others go round it.
+CREATE TEMP TABLE pairs ON COMMIT DROP AS
+SELECT round, slot, CASE round % 2 WHEN 0 THEN one ELSE other END AS home,
+       CASE round % 2 WHEN 0 THEN other ELSE one END AS away
+FROM generate_series(1, 38) round, generate_series(1, 5) slot,
+     LATERAL (SELECT (round + slot) % 9 AS one,
+                     CASE slot WHEN 5 THEN 9 ELSE (round + 10 - slot) % 9 END AS other);
+INSERT INTO league_competition_matches (competition_id, round, slot, home_team_id, away_team_id)
+SELECT league_competitions.id, round, slot, host.team_id, guest.team_id
+FROM pairs JOIN sides host ON host.side = home JOIN sides guest USING (league_season_id)
+     JOIN league_competitions USING (league_season_id)
+WHERE guest.side = away;
+INSERT INTO league_competition_results (competition_id, round, slot, run_version, home_goals,
+                                        away_goals, home_points, away_points)
+SELECT competition_id, round, slot, 1, home_goals, away_goals,
+       CASE sign(home_goals - away_goals) WHEN 1 THEN 3 WHEN 0 THEN 1 ELSE 0 END,
+       CASE sign(away_goals - home_goals) WHEN 1 THEN 3 WHEN 0 THEN 1 ELSE 0 END
+FROM league_competition_matches
+     JOIN team_scores host ON host.team_id = home_team_id AND host.matchday = round
+     JOIN team_scores guest ON guest.team_id = away_team_id AND guest.matchday = round,
+     LATERAL (SELECT (host.home_total - 6000) / 600 AS home_goals,
+                     (guest.total - 6000) / 600 AS away_goals);
 COMMIT;

@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT scores.matchday, scores.team_id, scores.total, scores.home_total\n         FROM unnest($2::smallint[], $3::integer[]) AS run (matchday, version)\n              JOIN team_scores AS scores ON scores.league_season_id = $1\n                                        AND scores.matchday = run.matchday\n                                        AND scores.version = run.version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "total"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "home_total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "team_scores",
+            "name": "home_total"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "a9eb6da02548cf217ccebc8f1a19c64316618162a2f01fbd08777bba302a1cad"
+}

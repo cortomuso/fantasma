@@ -9,7 +9,7 @@ pub mod scoring;
 pub mod table;
 pub mod templates;
 
-pub use calendar::{Match, Round, Unplayable, check_rounds, round_robin};
+pub use calendar::{Format, Match, Round, Unplayable, check_rounds, round_robin};
 pub use formula::{Counted, Formula, FormulaError, Hook, Performance};
 pub use lineup::{Unfielded, check_lineup};
 pub use roster::{Entry, Held, MIN_PRICE, Refused, RoleCounts, Unfit, admit, fits};

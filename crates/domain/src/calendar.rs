@@ -3,6 +3,17 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// How a competition is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Format {
+    /// Every team meets the others in turn, and points make the table.
+    Championship {},
+}
+
 /// `T` identifies a team.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Match<T> {

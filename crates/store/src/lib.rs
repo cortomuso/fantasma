@@ -1,6 +1,7 @@
 mod accounts;
 mod changes;
 mod clients;
+mod competitions;
 mod export;
 mod fantavoti;
 mod following;
@@ -24,9 +25,15 @@ use uuid::Uuid;
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
 pub use changes::{Change, LeagueChanges, NumberedChange, StoredChange};
 pub use clients::{Client, ClientMetadata};
+pub use competitions::{
+    ChangedRound, CompetitionMatch, CompetitionResults, CompetitionRound, CompetitionRounds,
+    CreatedCompetition, Draw, LeagueCompetition, MAX_COMPETITIONS, NewCompetition, NewRound,
+    Pairing, ScoredMatch, ScoredSide, Unavailable,
+};
 pub use export::{
     AccountData, DELETED_MEMBER, DELETED_PUBLISHER, FantavotiSetRecord, LineupRecord,
-    MembershipRecord, RefreshRecord, ScoringRunRecord, SessionRecord, TeamRecord, TeamScoreRecord,
+    MatchResultRecord, MembershipRecord, RefreshRecord, ScoringRunRecord, SessionRecord,
+    TeamRecord, TeamScoreRecord,
 };
 pub use fantavoti::{
     CreatedPublisher, Fantavoti, FantavotiSet, MAX_PUBLISHERS, PublishedFantavoti, Publisher,
@@ -50,9 +57,10 @@ pub use registry::{
 
 pub use rules::{Published, RulesVersion};
 pub use scoring::{
-    Candidate, LeagueMatchday, LineupToScore, MAX_ATTEMPTS, MAX_TOTAL, MatchdayState, Outdated,
-    Processed, QueuedMatchday, Requested, Run, Scored, ScoredLineup, ScoredMatchday, ScoringInputs,
-    Standing, TeamResult, TeamScore, TeamToScore,
+    Candidate, LeagueMatchday, LineupToScore, MAX_ATTEMPTS, MAX_GOALS, MAX_TOTAL, MatchResult,
+    MatchToScore, MatchdayState, Outdated, Processed, QueuedMatchday, Requested, Results, Run,
+    Scored, ScoredLineup, ScoredMatchday, ScoringInputs, Standing, TeamResult, TeamScore,
+    TeamToScore,
 };
 pub use teams::{Bought, CreatedTeam, Moved, Purchase, Released, RosterEntry, Team, Traded};
 

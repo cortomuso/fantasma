@@ -5,7 +5,9 @@ use axum::extract::{Form, Json, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::Token;
-use fantasma_store::{Account, AccountData, Grant, Passkey, Session, TeamScoreRecord};
+use fantasma_store::{
+    Account, AccountData, Grant, MatchResultRecord, Passkey, Session, TeamScoreRecord,
+};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
@@ -380,9 +382,32 @@ pub struct TeamScoreExport {
     lineup_version: Option<i32>,
     /// In hundredths.
     total: i64,
+    /// What the team counted for in a match at home, in hundredths; absent when no competition had
+    /// a round on the matchday.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    home_total: Option<i64>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     scored_at: OffsetDateTime,
+}
+
+/// What a scoring run gave a team in one of its matches.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MatchResultExport {
+    #[schema(value_type = String, format = "uuid")]
+    team_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    competition_id: Uuid,
+    competition_name: String,
+    round: i16,
+    matchday: i16,
+    run_version: i32,
+    /// Whether the team was at home.
+    at_home: bool,
+    goals_for: i32,
+    goals_against: i32,
+    /// Table points.
+    points: i16,
 }
 
 /// A set without its fantavoti: `GET /v1/publishers/{publisher_id}/fantavoti/{id}` has them.
@@ -433,6 +458,9 @@ pub struct AccountExport {
     /// What every scoring run gave the account's teams, oldest first. The newest run of a matchday
     /// counts.
     team_scores: Vec<TeamScoreExport>,
+    /// What every scoring run gave the account's teams in the matches of their competitions, by
+    /// competition, round and run. The newest run of a matchday counts.
+    match_results: Vec<MatchResultExport>,
     /// The publishers the account sends fantavoti as, oldest first.
     publishers: Vec<PublisherView>,
     /// Every version of the fantavoti those publishers sent, oldest first.
@@ -449,7 +477,25 @@ impl From<TeamScoreRecord> for TeamScoreExport {
             lineup_matchday: record.lineup.map(|(matchday, _)| matchday),
             lineup_version: record.lineup.map(|(_, version)| version),
             total: record.total,
+            home_total: record.home_total,
             scored_at: record.scored_at,
+        }
+    }
+}
+
+impl From<MatchResultRecord> for MatchResultExport {
+    fn from(record: MatchResultRecord) -> Self {
+        Self {
+            team_id: record.team_id,
+            competition_id: record.competition_id,
+            competition_name: record.competition_name,
+            round: record.round,
+            matchday: record.matchday,
+            run_version: record.run_version,
+            at_home: record.at_home,
+            goals_for: record.goals_for,
+            goals_against: record.goals_against,
+            points: record.points,
         }
     }
 }
@@ -527,6 +573,7 @@ impl From<AccountData> for AccountExport {
                 })
                 .collect(),
             team_scores: data.team_scores.into_iter().map(Into::into).collect(),
+            match_results: data.match_results.into_iter().map(Into::into).collect(),
             publishers: data
                 .publishers
                 .into_iter()
