@@ -83,6 +83,8 @@ impl Hook {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormulaError {
     TooLong,
+    /// Postgres text cannot hold one.
+    Nul,
     Syntax(String),
     UnknownVariable(String),
     /// Evaluation failed, or returned something other than what the hook needs.
@@ -95,6 +97,7 @@ impl fmt::Display for FormulaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLong => write!(f, "longer than {MAX_SOURCE} bytes"),
+            Self::Nul => write!(f, "must not contain NUL characters"),
             Self::Syntax(error) => write!(f, "does not parse: {error}"),
             Self::UnknownVariable(name) => {
                 write!(f, "uses `{name}`, which this formula cannot see")
@@ -328,6 +331,9 @@ impl Formula {
     pub fn compile(hook: Hook, source: &str) -> Result<Self, FormulaError> {
         if source.len() > MAX_SOURCE {
             return Err(FormulaError::TooLong);
+        }
+        if source.contains('\0') {
+            return Err(FormulaError::Nul);
         }
         std::thread::scope(|scope| {
             std::thread::Builder::new()

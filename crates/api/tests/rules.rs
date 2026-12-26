@@ -251,6 +251,21 @@ async fn invalid_rules_are_refused_with_the_reason(pool: PgPool) {
         detail.starts_with("team_score: with 0 players and `home` = true: Division by zero"),
         "{detail}"
     );
+    for hook in ["fantavoto", "team_score", "match_result"] {
+        let mut nul = classic();
+        let formula = nul[hook].as_str().expect("formula");
+        nul[hook] = json!(format!("{formula} // \0"));
+        let refused = assert_problem(
+            s.publish(&s.owner, json!(2), nul).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_eq!(
+            refused["detail"],
+            format!("{hook}: must not contain NUL characters")
+        );
+    }
+
     let mut over_refunding = classic();
     over_refunding["schema_version"] = json!(2);
     over_refunding["releases"] = json!({"refund_percent": 101});
