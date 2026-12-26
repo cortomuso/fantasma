@@ -2,6 +2,7 @@ use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::changes::{Change, record};
 use crate::leagues::{has_season, lock, lock_with_teams, permitted};
 use crate::{Db, Error, Position, Refusal, Role};
 
@@ -125,6 +126,11 @@ impl Db {
         .fetch_optional(&mut *tx)
         .await?;
         let created = if let Some(team) = team {
+            let change = Change::TeamCreated {
+                league_season_id,
+                team_ids: vec![team.id],
+            };
+            record(&mut tx, league_id, &change).await?;
             CreatedTeam::Created(team)
         } else {
             if !has_season(&mut tx, league_id, league_season_id).await? {
@@ -218,6 +224,11 @@ impl Db {
             }
             Err(error) => return Err(error.into()),
         };
+        let change = Change::RosterChanged {
+            league_season_id,
+            team_ids: vec![team_id],
+        };
+        record(&mut tx, league_id, &change).await?;
         tx.commit().await?;
         Ok(Ok(Bought::Bought(entry)))
     }
@@ -270,6 +281,11 @@ impl Db {
         )
         .fetch_one(&mut *tx)
         .await?;
+        let change = Change::RosterChanged {
+            league_season_id,
+            team_ids: vec![team_id],
+        };
+        record(&mut tx, league_id, &change).await?;
         tx.commit().await?;
         Ok(Ok(Released::Released(entry)))
     }
@@ -343,6 +359,11 @@ impl Db {
                 return Ok(Ok(Traded::Refused(refused)));
             }
         }
+        let change = Change::RosterChanged {
+            league_season_id,
+            team_ids: vec![a, b],
+        };
+        record(&mut tx, league_id, &change).await?;
         tx.commit().await?;
         Ok(Ok(Traded::Traded(moved)))
     }

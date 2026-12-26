@@ -4,6 +4,7 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::changes::{Change, record};
 use crate::leagues::{Locked, lock_with_teams};
 use crate::{Db, Error, Position, Refusal};
 
@@ -173,6 +174,13 @@ impl Db {
         )
         .fetch_one(&mut *tx)
         .await?;
+        let change = Change::LineupSubmitted {
+            league_season_id,
+            team_id,
+            matchday,
+            version,
+        };
+        record(&mut tx, league_id, &change).await?;
         tx.commit().await?;
         Ok(Ok(Submitted::Submitted(lineup)))
     }

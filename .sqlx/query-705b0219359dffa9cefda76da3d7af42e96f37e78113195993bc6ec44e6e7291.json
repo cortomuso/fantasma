@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, created_at, $2::uuid AS \"member_id!\",\n                      'member'::league_role AS \"role!: Role\"\n               FROM leagues WHERE id = $1",
+  "query": "SELECT id, name, created_at, $2::uuid AS \"member_id!\", $3::league_role AS \"role!: Role\",\n                  last_change\n           FROM leagues WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -58,12 +58,35 @@
           }
         },
         "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "last_change",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "leagues",
+            "name": "last_change"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Uuid",
+        {
+          "Custom": {
+            "name": "league_role",
+            "kind": {
+              "Enum": [
+                "owner",
+                "admin",
+                "member"
+              ]
+            }
+          }
+        }
       ]
     },
     "nullable": [
@@ -71,8 +94,9 @@
       false,
       false,
       null,
-      null
+      null,
+      false
     ]
   },
-  "hash": "b908454542c3cf19dac18e52a570896ae2738f649f404cb5a2c75f3e295a118a"
+  "hash": "705b0219359dffa9cefda76da3d7af42e96f37e78113195993bc6ec44e6e7291"
 }

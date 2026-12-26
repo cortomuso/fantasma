@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use fantasma_store::{
-    Added, ClientMetadata, CodeGrant, Db, Error, Gone, Redemption, RefreshGrant, RefreshLifetime,
-    TokenHash,
+    Added, Change, ClientMetadata, CodeGrant, Db, Error, Gone, Joined, LeagueChanges, Redemption,
+    RefreshGrant, RefreshLifetime, TokenHash,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -474,4 +474,80 @@ async fn a_deleted_account_starts_no_registration(pool: PgPool) {
     })
     .await;
     assert_eq!(answer, None);
+}
+
+/// Mario and Luigi own every other of three leagues they are both in.
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn two_members_of_the_same_leagues_are_deleted_at_once(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mut accounts = Vec::new();
+    for email in [EMAIL, "luigi@example.it", "peach@example.it"] {
+        let account: Uuid =
+            sqlx::query_scalar("INSERT INTO accounts (email) VALUES ($1) RETURNING id")
+                .bind(email)
+                .fetch_one(&pool)
+                .await
+                .expect("account");
+        accounts.push(account);
+    }
+    let [mario, luigi, peach] = accounts[..] else {
+        unreachable!("three accounts")
+    };
+    let mut leagues = Vec::new();
+    for (code, owner, other) in [(1, mario, luigi), (2, luigi, mario), (3, mario, luigi)] {
+        let league = db
+            .create_league(owner, "Fantacalcio del bar", "Owner")
+            .await
+            .expect("create")
+            .expect("account exists");
+        db.create_invite(owner, league.id, &[code; 32], MINUTE, None)
+            .await
+            .expect("invite")
+            .expect("allowed");
+        for account in [other, peach] {
+            assert!(matches!(
+                db.accept_invite(&[code; 32], account, "Member")
+                    .await
+                    .expect("join"),
+                Joined::Joined(_)
+            ));
+        }
+        leagues.push(league.id);
+    }
+
+    // Mario's deletion has recorded what it did to the first league when it stops at the second.
+    let pause = hold(
+        &pool,
+        "SELECT FROM leagues WHERE id = $1 FOR UPDATE",
+        leagues[1],
+    )
+    .await;
+    let marios = {
+        let db = db.clone();
+        tokio::spawn(async move { delete_account(&db, mario).await })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let luigis = {
+        let db = db.clone();
+        tokio::spawn(async move { delete_account(&db, luigi).await })
+    };
+    wait_until_blocked(&pool, &luigis).await;
+    pause.commit().await.expect("commit");
+    marios.await.expect("Mario's deletion");
+    luigis.await.expect("Luigi's deletion");
+
+    for (league_id, promotions) in leagues.into_iter().zip([2, 1, 2]) {
+        let LeagueChanges::Page { changes, .. } = db
+            .league_changes(league_id, Some(2), 50)
+            .await
+            .expect("changes")
+        else {
+            panic!("changes gone");
+        };
+        let left = changes
+            .iter()
+            .filter(|change| matches!(change.change, Change::MemberLeft { .. }))
+            .count();
+        assert_eq!((left, changes.len() - left), (2, promotions));
+    }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT leagues.id, leagues.name, leagues.created_at,\n                      league_members.id AS member_id, league_members.role AS \"role: Role\"\n               FROM league_members JOIN leagues ON leagues.id = league_members.league_id\n               WHERE league_members.account_id = $1 AND league_members.league_id = $2\n                 AND league_members.left_at IS NULL",
+  "query": "SELECT leagues.id, leagues.name, leagues.created_at,\n                      league_members.id AS member_id, league_members.role AS \"role: Role\",\n                      leagues.last_change\n               FROM league_members JOIN leagues ON leagues.id = league_members.league_id\n               WHERE league_members.account_id = $1 AND league_members.left_at IS NULL\n                 AND ($2::uuid IS NULL OR league_members.league_id > $2)\n               ORDER BY league_members.league_id\n               LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -68,12 +68,24 @@
             "name": "role"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_change",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "leagues",
+            "name": "last_change"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Uuid",
+        "Int8"
       ]
     },
     "nullable": [
@@ -81,8 +93,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "f062a5c2c11d17cbe5744317ba05ca8983093870b996cb77e57a6cdad8aa0ad2"
+  "hash": "bbf10d8f716960773a52d6ebfcd1c7ce6cece0908492b8681a55702199b719a4"
 }

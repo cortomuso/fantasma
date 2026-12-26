@@ -1,4 +1,5 @@
 mod accounts;
+mod changes;
 mod clients;
 mod export;
 mod fantavoti;
@@ -21,6 +22,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 use uuid::Uuid;
 
 pub use accounts::{Account, REPLICA_WAIT, SWEEP_BATCH, Session, SignIn, TokenHash};
+pub use changes::{Change, LeagueChanges, NumberedChange};
 pub use clients::{Client, ClientMetadata};
 pub use export::{
     AccountData, DELETED_MEMBER, DELETED_PUBLISHER, FantavotiSetRecord, LineupRecord,
@@ -82,7 +84,8 @@ pub struct Config {
 }
 
 /// Every transaction takes its locks in one order, so that no two deadlock: the account and the
-/// client, league memberships in id order, then everything else, codes before refresh tokens.
+/// client, league memberships in id order, then everything else, codes before refresh tokens, and
+/// last the leagues whose changes it records, in id order.
 #[derive(Debug, Clone)]
 pub struct Db {
     write: PgPool,

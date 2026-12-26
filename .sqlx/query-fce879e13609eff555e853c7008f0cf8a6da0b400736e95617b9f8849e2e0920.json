@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH league AS (\n             UPDATE leagues SET last_change = last_change + 1 WHERE id = $1\n             RETURNING id, last_change\n         ), forgotten AS (\n             DELETE FROM league_changes USING league\n             WHERE league_changes.league_id = $1 AND league_changes.seq <= league.last_change - $3\n         )\n         INSERT INTO league_changes (league_id, seq, kind, subject)\n         SELECT league.id, league.last_change, change ->> 'kind', change -> 'subject'\n         FROM league CROSS JOIN (SELECT $2::text::jsonb AS change) AS given",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fce879e13609eff555e853c7008f0cf8a6da0b400736e95617b9f8849e2e0920"
+}

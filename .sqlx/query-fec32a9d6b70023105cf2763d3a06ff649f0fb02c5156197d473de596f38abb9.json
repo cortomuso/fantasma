@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_seasons SET publisher_id = $3 WHERE id = $1 AND league_id = $2\n           RETURNING old.publisher_id IS DISTINCT FROM new.publisher_id AS \"changed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fec32a9d6b70023105cf2763d3a06ff649f0fb02c5156197d473de596f38abb9"
+}

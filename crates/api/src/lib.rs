@@ -1,5 +1,6 @@
 mod account;
 mod auth;
+mod changes;
 mod following;
 mod grants;
 mod keys;
@@ -147,6 +148,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(registry::player))
         .routes(routes!(leagues::create, leagues::list))
         .routes(routes!(leagues::read, leagues::update, leagues::delete))
+        .routes(routes!(changes::list))
         .routes(routes!(leagues::members))
         .routes(routes!(leagues::change_role, leagues::remove_member))
         .routes(routes!(leagues::transfer))

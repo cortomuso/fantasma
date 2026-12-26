@@ -15,7 +15,8 @@ use uuid::Uuid;
 
 use crate::auth::{NO_STORE, unavailable};
 use crate::oidc::bearer_account;
-use crate::{AppState, Problem};
+use crate::results::NEWEST_CACHE_CONTROL;
+use crate::{AppState, Problem, tagged};
 
 pub(crate) const PAGE: i64 = 50;
 pub(crate) const READ: &str = "leagues:read";
@@ -58,6 +59,9 @@ pub struct LeagueView {
     #[schema(value_type = String, format = "uuid")]
     member_id: Uuid,
     role: Role,
+    /// Goes up by one with every change in the league, 0 before the first. A client that has read
+    /// the changes up to this number has nothing new to read.
+    last_change: i64,
 }
 
 impl From<MyLeague> for LeagueView {
@@ -68,6 +72,7 @@ impl From<MyLeague> for LeagueView {
             created_at: league.created_at,
             member_id: league.member_id,
             role: league.role.into(),
+            last_change: league.last_change,
         }
     }
 }
@@ -371,6 +376,10 @@ pub async fn create(
 }
 
 /// The caller's leagues, ordered by id.
+///
+/// Each has the number of its newest change, so this one request says which leagues changed:
+/// revalidate it by `ETag`, then read `/v1/leagues/{league_id}/changes` where `last_change` is
+/// above the number you have read to.
 #[utoipa::path(
     get,
     path = "/v1/leagues",
@@ -380,6 +389,7 @@ pub async fn create(
     security(("bearer" = ["leagues:read"])),
     responses(
         (status = 200, description = "A page of leagues", body = LeaguesPage),
+        (status = 304, description = "The cached copy is current"),
         (status = 400, description = "`after` is not a league id", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:read`")
@@ -398,13 +408,11 @@ pub async fn list(
         .await
         .map_err(|error| database(&error))?;
     let next = next(&leagues, |league| league.id);
-    Ok(private(
-        StatusCode::OK,
-        LeaguesPage {
-            leagues: leagues.into_iter().map(LeagueView::from).collect(),
-            next,
-        },
-    ))
+    let page = LeaguesPage {
+        leagues: leagues.into_iter().map(LeagueView::from).collect(),
+        next,
+    };
+    tagged(&headers, &page, NEWEST_CACHE_CONTROL)
 }
 
 #[utoipa::path(
