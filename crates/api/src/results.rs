@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::cups::advance;
 use crate::leagues::{
     PAGE, PageQuery, READ, WRITE, body, database, id, next, not_found, page_after, private,
     problem, refused,
@@ -318,6 +319,7 @@ pub async fn request(
             matchday,
             fantavoti_set_id,
             score,
+            advance,
         )
         .await
         .map_err(|error| database(&error))?

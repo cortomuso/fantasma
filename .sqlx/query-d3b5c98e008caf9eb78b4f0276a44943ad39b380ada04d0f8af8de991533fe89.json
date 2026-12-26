@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT teams.id AS team_id, league_members.league_id, teams.league_season_id,\n                    teams.name, teams.created_at\n             FROM teams JOIN league_members ON league_members.id = teams.member_id\n             WHERE league_members.account_id = $1\n             ORDER BY teams.created_at, teams.id",
+  "query": "SELECT teams.id AS team_id, league_members.league_id, teams.league_season_id,\n                teams.name, teams.created_at\n         FROM teams JOIN league_members ON league_members.id = teams.member_id\n         WHERE league_members.account_id = $1\n         ORDER BY teams.created_at, teams.id",
   "describe": {
     "columns": [
       {
@@ -72,5 +72,5 @@
       false
     ]
   },
-  "hash": "0e2438bd5cc1832bf7e01654fc6c9cb37afc69eec4b5d107fc6f6938376266ec"
+  "hash": "d3b5c98e008caf9eb78b4f0276a44943ad39b380ada04d0f8af8de991533fe89"
 }

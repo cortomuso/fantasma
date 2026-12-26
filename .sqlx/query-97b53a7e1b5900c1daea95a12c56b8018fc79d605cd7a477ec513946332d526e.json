@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rounds.matchday, league_competitions.format::text AS \"format!\",\n                      ARRAY(SELECT CASE WHEN others.round = rounds.round THEN $4\n                                        ELSE others.matchday END\n                            FROM league_competition_rounds AS others\n                            WHERE others.competition_id = rounds.competition_id\n                            ORDER BY others.round) AS \"matchdays!\",\n                      ARRAY(SELECT team_id FROM league_competition_teams AS teams\n                            WHERE teams.competition_id = rounds.competition_id\n                            ORDER BY position) AS \"team_ids!\"\n               FROM league_competition_rounds AS rounds\n                    JOIN league_competitions ON league_competitions.id = rounds.competition_id\n               WHERE league_competitions.league_season_id = $1 AND rounds.competition_id = $2\n                 AND rounds.round = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_rounds",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "format!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "matchdays!",
+        "type_info": "Int2Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "team_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int2",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "97b53a7e1b5900c1daea95a12c56b8018fc79d605cd7a477ec513946332d526e"
+}

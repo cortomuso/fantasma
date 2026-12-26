@@ -1,7 +1,9 @@
 //! Fantacalcio rules and scoring, free of I/O, clocks and randomness.
 
 pub mod calendar;
+pub mod cup;
 pub mod formula;
+pub mod formula_one;
 pub mod lineup;
 pub mod roster;
 pub mod rules;
@@ -10,6 +12,7 @@ pub mod table;
 pub mod templates;
 
 pub use calendar::{Format, Match, Round, Unplayable, check_rounds, round_robin};
+pub use cup::{Cup, DecidedBy, Groups, Infeasible, Stage, Tie};
 pub use formula::{Counted, Formula, FormulaError, Hook, Performance};
 pub use lineup::{Unfielded, check_lineup};
 pub use roster::{Entry, Held, MIN_PRICE, Refused, RoleCounts, Unfit, admit, fits};

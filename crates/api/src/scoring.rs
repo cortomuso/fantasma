@@ -9,13 +9,14 @@ use fantasma_domain::{
     score_team,
 };
 use fantasma_store::{
-    Candidate, Db, Error, LineupToScore, MatchResult, MatchToScore, Processed, Results, Scored,
-    ScoringInputs, TeamResult, TeamToScore,
+    Candidate, Db, Error, LineupToScore, MatchResult, Processed, Results, Scored, ScoringInputs,
+    TeamResult, TeamToScore,
 };
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+use crate::cups::advance;
 use crate::teams::role;
 
 /// How long a worker that found nothing to do, or failed, waits before it looks again.
@@ -67,7 +68,7 @@ async fn score_queued(db: &Db) -> bool {
     };
     let league_season_id = queued.league_season_id;
     let matchday = queued.matchday;
-    match db.score_queued_matchday(&queued, score).await {
+    match db.score_queued_matchday(&queued, score, advance).await {
         Ok(Processed::Failed(reason)) => {
             tracing::warn!(%league_season_id, matchday, reason, "a matchday cannot be scored");
             true
@@ -94,15 +95,19 @@ pub(crate) async fn score(inputs: ScoringInputs) -> Result<Scored, Error> {
 }
 
 fn score_teams(inputs: &ScoringInputs) -> Result<Scored, Error> {
-    let rules = match Rules::from_json(inputs.rules.as_bytes()) {
-        Ok(rules) => rules,
+    Ok(compiled(&inputs.rules)?.and_then(|rules| results(&rules, inputs)))
+}
+
+/// The rules with their formulas ready to run, or why they cannot score.
+pub(crate) fn compiled(document: &str) -> Result<Result<Checked, String>, Error> {
+    match Rules::from_json(document.as_bytes()) {
+        Ok(rules) => Ok(Ok(rules)),
         Err(Invalid::Formula {
             error: FormulaError::Unavailable(error),
             ..
-        }) => return Err(Error::Interrupted(error)),
-        Err(invalid) => return Ok(Err(format!("the rules: {invalid}"))),
-    };
-    Ok(results(&rules, inputs))
+        }) => Err(Error::Interrupted(error)),
+        Err(invalid) => Ok(Err(format!("the rules: {invalid}"))),
+    }
 }
 
 fn results(rules: &Checked, inputs: &ScoringInputs) -> Scored {
@@ -126,27 +131,28 @@ fn results(rules: &Checked, inputs: &ScoringInputs) -> Scored {
         .matches
         .iter()
         .flatten()
-        .map(|game| play(rules, &by_team, game))
+        .map(|game| {
+            let home = by_team.get(&game.home_team_id);
+            let away = by_team.get(&game.away_team_id);
+            play(
+                rules,
+                (game.home_team_id, home.and_then(|team| team.home_total)),
+                (game.away_team_id, away.map(|team| team.total)),
+            )
+        })
         .collect::<Result<_, _>>()?;
     Ok(Results { teams, matches })
 }
 
-fn play(
+/// What the rules make of a match between two teams, each with what it counts for.
+pub(crate) fn play(
     rules: &Checked,
-    teams: &HashMap<Uuid, &TeamResult>,
-    game: &MatchToScore,
+    (home_team_id, home): (Uuid, Option<i64>),
+    (away_team_id, away): (Uuid, Option<i64>),
 ) -> Result<MatchResult, String> {
-    let &MatchToScore {
-        home_team_id,
-        away_team_id,
-        ..
-    } = game;
     let missing = || format!("match {home_team_id} against {away_team_id}: a team has no total");
-    let home = teams
-        .get(&home_team_id)
-        .and_then(|team| team.home_total)
-        .ok_or_else(missing)?;
-    let away = teams.get(&away_team_id).ok_or_else(missing)?.total;
+    let home = home.ok_or_else(missing)?;
+    let away = away.ok_or_else(missing)?;
     let (home_goals, away_goals) =
         rules
             .match_result

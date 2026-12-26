@@ -394,6 +394,55 @@ impl Setup {
         assert_problem(response, StatusCode::CONFLICT).await["detail"].clone()
     }
 
+    pub fn competitions(&self) -> String {
+        format!("{}/competitions", self.season)
+    }
+
+    /// Creates the competition and returns its path.
+    pub async fn compete(&self, competition: Value) -> String {
+        let uri = self.competitions();
+        let created = self
+            .done(Method::POST, &uri, &self.owner, competition)
+            .await;
+        format!("{uri}/{}", created["id"].as_str().expect("id"))
+    }
+
+    /// Why the call was refused, which has to be with `status`.
+    pub async fn denied(
+        &self,
+        method: Method,
+        uri: &str,
+        token: &str,
+        body: Option<Value>,
+        status: StatusCode,
+    ) -> String {
+        let response = self.call(method, uri, token, body).await;
+        let detail = assert_problem(response, status).await["detail"].clone();
+        detail.as_str().unwrap_or_default().to_owned()
+    }
+
+    pub async fn rounds(&self, competition: &str) -> Vec<Value> {
+        let page = self
+            .get(&self.manager, &format!("{competition}/rounds"))
+            .await;
+        page["rounds"].as_array().expect("rounds").clone()
+    }
+
+    pub async fn table(&self, competition: &str) -> Value {
+        self.get(&self.manager, &format!("{competition}/table"))
+            .await
+    }
+
+    pub async fn publish_rules(&self, from: i16, rules: Value) {
+        self.done(
+            Method::POST,
+            &format!("{}/rules", self.season),
+            &self.owner,
+            json!({"effective_from_matchday": from, "rules": rules}),
+        )
+        .await;
+    }
+
     /// Replaces the document of the league season's rules, which publishing them would refuse.
     pub async fn rewrite_rules(&self, league_season_id: Uuid, document: &Value) {
         sqlx::query("UPDATE league_rules SET document = $2::jsonb WHERE league_season_id = $1")

@@ -1,0 +1,151 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rounds.round, rounds.matchday, newest.version AS \"version?\",\n                  newest.rules_version AS \"rules_version?\", matches.slot AS \"slot?\",\n                  matches.home_team_id AS \"home_team_id?\", matches.away_team_id AS \"away_team_id?\",\n                  results.home_goals AS \"home_goals?\", results.away_goals AS \"away_goals?\",\n                  results.home_points AS \"home_points?\", results.away_points AS \"away_points?\"\n           FROM (SELECT competition_id, round, matchday\n                 FROM league_competition_rounds\n                 WHERE competition_id = $2 AND ($3::smallint IS NULL OR round > $3)\n                 ORDER BY round\n                 LIMIT $4) AS rounds\n                LEFT JOIN LATERAL (SELECT version, rules_version FROM scoring_runs\n                                   WHERE scoring_runs.league_season_id = $1\n                                     AND scoring_runs.matchday = rounds.matchday\n                                   ORDER BY version DESC\n                                   LIMIT 1) AS newest ON true\n                LEFT JOIN league_competition_matches AS matches\n                     ON matches.competition_id = rounds.competition_id\n                    AND matches.round = rounds.round\n                LEFT JOIN league_competition_results AS results\n                     ON results.competition_id = matches.competition_id\n                    AND results.round = matches.round AND results.slot = matches.slot\n                    AND results.run_version = newest.version\n           ORDER BY rounds.round, matches.slot",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "round",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_rounds",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "matchday",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_rounds",
+            "name": "matchday"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "rules_version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scoring_runs",
+            "name": "rules_version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "slot?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_matches",
+            "name": "slot"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "home_team_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_competition_matches",
+            "name": "home_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "away_team_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_competition_matches",
+            "name": "away_team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "home_goals?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "league_competition_results",
+            "name": "home_goals"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "away_goals?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "league_competition_results",
+            "name": "away_goals"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "home_points?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_results",
+            "name": "home_points"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "away_points?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "league_competition_results",
+            "name": "away_points"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int2",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b5b31e9811340b6b5f3e9854327534e0226e9789d185f2e9ae537ede280dac21"
+}

@@ -360,7 +360,7 @@ impl Setup {
         let queued = queued.expect("a matchday waits");
         self.app
             .db
-            .score_queued_matchday(&queued, score)
+            .score_queued_matchday(&queued, score, async |_| Ok(Ok(Vec::new())))
             .await
             .expect("score")
     }

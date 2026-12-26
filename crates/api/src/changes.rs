@@ -55,7 +55,8 @@ enum SentChange {
 #[serde(tag = "type")]
 pub enum ChangeType {
     /// The matchday has a new run, and so the standings changed. So did the results and the table
-    /// of every competition with a round on the matchday.
+    /// of every competition with a round on the matchday, and a cup stage it completed has its next
+    /// one's matches.
     #[serde(rename = "matchday.scored")]
     MatchdayScored {
         #[schema(value_type = String, format = "uuid")]

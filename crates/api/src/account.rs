@@ -6,7 +6,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use fantasma_auth::Token;
 use fantasma_store::{
-    Account, AccountData, Grant, MatchResultRecord, Passkey, Session, TeamScoreRecord,
+    Account, AccountData, FormulaOnePlacingRecord, Grant, MatchResultRecord, Passkey, Session,
+    TeamScoreRecord,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -410,6 +411,24 @@ pub struct MatchResultExport {
     points: i16,
 }
 
+/// Where a scoring run placed a team in a Formula 1.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FormulaOnePlacingExport {
+    #[schema(value_type = String, format = "uuid")]
+    team_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    competition_id: Uuid,
+    competition_name: String,
+    round: i16,
+    matchday: i16,
+    run_version: i32,
+    /// Level teams share it.
+    rank: i64,
+    points: i32,
+    /// In hundredths.
+    total: i64,
+}
+
 /// A set without its fantavoti: `GET /v1/publishers/{publisher_id}/fantavoti/{id}` has them.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct FantavotiSetExport {
@@ -461,6 +480,9 @@ pub struct AccountExport {
     /// What every scoring run gave the account's teams in the matches of their competitions, by
     /// competition, round and run. The newest run of a matchday counts.
     match_results: Vec<MatchResultExport>,
+    /// Where every scoring run placed the account's teams in their Formula 1 competitions, in the
+    /// same order.
+    formula_one_placings: Vec<FormulaOnePlacingExport>,
     /// The publishers the account sends fantavoti as, oldest first.
     publishers: Vec<PublisherView>,
     /// Every version of the fantavoti those publishers sent, oldest first.
@@ -496,6 +518,22 @@ impl From<MatchResultRecord> for MatchResultExport {
             goals_for: record.goals_for,
             goals_against: record.goals_against,
             points: record.points,
+        }
+    }
+}
+
+impl From<FormulaOnePlacingRecord> for FormulaOnePlacingExport {
+    fn from(record: FormulaOnePlacingRecord) -> Self {
+        Self {
+            team_id: record.team_id,
+            competition_id: record.competition_id,
+            competition_name: record.competition_name,
+            round: record.round,
+            matchday: record.matchday,
+            run_version: record.run_version,
+            rank: record.rank,
+            points: record.points,
+            total: record.total,
         }
     }
 }
@@ -574,6 +612,11 @@ impl From<AccountData> for AccountExport {
                 .collect(),
             team_scores: data.team_scores.into_iter().map(Into::into).collect(),
             match_results: data.match_results.into_iter().map(Into::into).collect(),
+            formula_one_placings: data
+                .formula_one_placings
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             publishers: data
                 .publishers
                 .into_iter()
