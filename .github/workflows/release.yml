@@ -1,0 +1,86 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Does nothing unless the push is the merge of a pull request opened by `just release`.
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/devshell
+        with:
+          cargo-key: release
+      - name: Tag and GitHub release
+        id: release
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: |
+          released=$(nix develop --command release-plz release --output json)
+          echo "$released"
+          version=$(jq -r '.releases[] | select(.package_name == "fantasma").version' <<< "$released")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: tag
+    if: needs.tag.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      REGISTRY_AUTH_FILE: /home/runner/.docker/config.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/devshell
+        with:
+          cargo-key: image
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: nix develop --command skopeo login ghcr.io --username "$ACTOR" --password-stdin <<< "$TOKEN"
+      - name: Push the image
+        id: push
+        env:
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          digest=$(nix develop --command scripts/publish-image.sh "$VERSION" "$RUNNER_TEMP/sbom.json")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign the provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/cortomuso/fantasma
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Sign the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/cortomuso/fantasma
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom.json
+          push-to-registry: true
+          create-storage-record: false

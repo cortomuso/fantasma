@@ -36,7 +36,7 @@
         common = {
           inherit src;
           pname = "fantasma";
-          version = "0.0.0";
+          version = (lib.importTOML ./Cargo.toml).workspace.package.version;
           strictDeps = true;
           doCheck = false;
           SQLX_OFFLINE = "true";
@@ -48,6 +48,9 @@
         fantasma = craneLib.buildPackage (common // {
           cargoExtraArgs = "--locked -p fantasma";
           cargoArtifacts = craneLib.buildDepsOnly common;
+          # Embeds the crate list, so the SBOM is read from the binary that ships.
+          nativeBuildInputs = [ pkgs.cargo-auditable ];
+          cargoBuildCommand = "cargo auditable build --profile release";
         });
         image = pkgs.dockerTools.buildLayeredImage {
           name = "fantasma";
@@ -84,6 +87,9 @@
             actionlint
             zizmor
             oha
+            release-plz
+            skopeo
+            syft
             jq
           ];
           env.RUST_BACKTRACE = "1";

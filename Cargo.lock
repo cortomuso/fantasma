@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "fantasma"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "fantasma-api"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "fantasma-auth"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -1250,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "fantasma-domain"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cel",
  "codspeed-divan-compat",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "fantasma-registry"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "axum",
  "fantasma-store",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "fantasma-store"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde_json",
  "sqlx",

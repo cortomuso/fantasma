@@ -20,3 +20,9 @@ nix develop
 just run serve
 just ci
 ```
+
+Released images are signed, with provenance and an SBOM. To check one:
+
+```sh
+gh attestation verify oci://ghcr.io/cortomuso/fantasma:latest --repo cortomuso/fantasma
+```

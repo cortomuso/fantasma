@@ -58,3 +58,8 @@ openapi:
 
 smoke:
     scripts/smoke.sh
+
+# Opens the release pull request: next version and changelog. Merging it publishes the image.
+release:
+    test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+    GIT_TOKEN=$(gh auth token) release-plz release-pr
