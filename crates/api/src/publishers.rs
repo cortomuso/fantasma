@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -20,7 +19,7 @@ use uuid::Uuid;
 use crate::leagues::{PAGE, body, bounded, database, id, next, not_found, private, problem};
 use crate::oidc::bearer_account;
 use crate::rules::VERSION_CACHE_CONTROL;
-use crate::{AppState, Problem, cached, etag};
+use crate::{AppState, Problem, tagged};
 
 const SCOPE: &str = "fantavoti:write";
 const MAX_NAME: usize = 80;
@@ -416,14 +415,7 @@ pub(crate) fn set_response(
     set: FantavotiSet,
     cache_control: HeaderValue,
 ) -> Reply {
-    let body = Bytes::from(
-        serde_json::to_vec(&FantavotiSetView::from(set)).map_err(|error| {
-            tracing::error!(%error, "a fantavoti set does not serialize");
-            problem(StatusCode::INTERNAL_SERVER_ERROR, "cannot show this set")
-        })?,
-    );
-    let tag = etag(&body);
-    Ok(cached(headers, body, &tag, cache_control))
+    tagged(headers, &FantavotiSetView::from(set), cache_control)
 }
 
 /// The fantavoto formulas that the leagues following the publisher play a matchday with, and how
