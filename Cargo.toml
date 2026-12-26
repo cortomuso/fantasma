@@ -75,6 +75,56 @@ opt-level = "z"
 [profile.release.package.antlr4rust]
 opt-level = "z"
 
+# These run at startup, at sign-in, in the importer or when telemetry is sent, not on every request.
+# Building them for size saves 0.8 MB.
+[profile.release.package.clap_builder]
+opt-level = "z"
+
+[profile.release.package.der]
+opt-level = "z"
+
+[profile.release.package.fantasma-registry]
+opt-level = "z"
+
+[profile.release.package.lettre]
+opt-level = "z"
+
+[profile.release.package.opentelemetry-otlp]
+opt-level = "z"
+
+[profile.release.package.opentelemetry-proto]
+opt-level = "z"
+
+[profile.release.package.opentelemetry_sdk]
+opt-level = "z"
+
+[profile.release.package.regex-automata]
+opt-level = "z"
+
+[profile.release.package.regex-syntax]
+opt-level = "z"
+
+[profile.release.package.reqwest]
+opt-level = "z"
+
+[profile.release.package.serde_cbor_2]
+opt-level = "z"
+
+[profile.release.package.tracing-subscriber]
+opt-level = "z"
+
+[profile.release.package.utoipa]
+opt-level = "z"
+
+[profile.release.package.webauthn-rs]
+opt-level = "z"
+
+[profile.release.package.webauthn-rs-core]
+opt-level = "z"
+
+[profile.release.package.x509-cert]
+opt-level = "z"
+
 [profile.bench]
 strip = false
 debug = "line-tables-only"
