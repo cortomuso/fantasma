@@ -12,6 +12,7 @@ use fantasma_store::Db;
 use telemetry::LogFormat;
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 use url::Url;
 
@@ -241,6 +242,7 @@ async fn main() -> anyhow::Result<()> {
                     stopping,
                 },
             );
+            let mut stop_signals = StopSignals::listen()?;
             let listener = TcpListener::bind(listen).await?;
             tracing::info!(%listen, "serving");
             axum::serve(
@@ -248,10 +250,11 @@ async fn main() -> anyhow::Result<()> {
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
             .with_graceful_shutdown(async move {
-                shutdown().await;
+                stop_signals.next().await;
+                tracing::info!(drain_seconds, "shutting down");
                 stop.send_replace(true);
                 let drain = Duration::from_secs(drain_seconds);
-                let _ = tokio::time::timeout(drain, shutdown()).await;
+                let _ = tokio::time::timeout(drain, stop_signals.next()).await;
             })
             .await?;
             scoring.join_all().await;
@@ -412,22 +415,26 @@ async fn sweep_expired(db: Db) {
     }
 }
 
-async fn shutdown() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c().await.ok();
-    };
-    let terminate = async {
-        if let Ok(mut signal) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            signal.recv().await;
-        }
-    };
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
+/// Registered once, so a signal that arrives between two waits is not lost.
+struct StopSignals {
+    interrupt: Signal,
+    terminate: Signal,
+}
+
+impl StopSignals {
+    fn listen() -> std::io::Result<Self> {
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
     }
-    tracing::info!("shutting down");
+
+    async fn next(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {},
+            _ = self.terminate.recv() => {},
+        }
+    }
 }
 
 #[cfg(test)]
