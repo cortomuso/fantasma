@@ -81,6 +81,8 @@ pub struct Config {
     pub acquire_timeout: Duration,
 }
 
+/// Every transaction takes its locks in one order, so no two can deadlock: the account and the
+/// client, league memberships in id order, then everything else.
 #[derive(Debug, Clone)]
 pub struct Db {
     write: PgPool,

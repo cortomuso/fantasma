@@ -119,7 +119,8 @@ impl Db {
     }
 
     /// Consumes an unexpired sign-in link, creating its account on first use, and opens a session.
-    /// Returns `None` when the link is unknown, used or expired.
+    /// Returns `None` when the link is unknown, used or expired, or goes with its account. The
+    /// account is taken before the link is spent, as in its deletion.
     pub async fn sign_in_with_magic_link(
         &self,
         link: &TokenHash,
@@ -127,9 +128,8 @@ impl Db {
         session_ttl: Duration,
     ) -> Result<Option<SignIn>, Error> {
         let mut tx = self.write().begin().await?;
-        let Some(link) = sqlx::query!(
-            "DELETE FROM magic_links WHERE token_hash = $1 AND expires_at > now()
-             RETURNING email, return_to",
+        let Some(email) = sqlx::query_scalar!(
+            "SELECT email FROM magic_links WHERE token_hash = $1 AND expires_at > now()",
             &link[..],
         )
         .fetch_optional(&mut *tx)
@@ -138,35 +138,45 @@ impl Db {
             return Ok(None);
         };
         // A separate SELECT, not a CTE: its fresh snapshot sees an account a concurrent sign-in
-        // just committed, and returning accounts are only read, never rewritten.
+        // just committed, and returning accounts are only locked, never rewritten.
         let created = sqlx::query_as!(
             Account,
             "INSERT INTO accounts (email) VALUES ($1)
              ON CONFLICT (email) DO NOTHING
              RETURNING id, email, created_at",
-            link.email,
+            email,
         )
         .fetch_optional(&mut *tx)
         .await?;
         let account = match created {
-            Some(account) => account,
             None => {
                 sqlx::query_as!(
                     Account,
-                    "SELECT id, email, created_at FROM accounts WHERE email = $1",
-                    link.email,
+                    "SELECT id, email, created_at FROM accounts WHERE email = $1 FOR KEY SHARE",
+                    email,
                 )
-                .fetch_one(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await?
             }
+            created => created,
+        };
+        let Some(account) = account else {
+            return Ok(None);
+        };
+        let Some(return_to) = sqlx::query_scalar!(
+            "DELETE FROM magic_links WHERE token_hash = $1 AND expires_at > now()
+             RETURNING return_to",
+            &link[..],
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            return Ok(None);
         };
         open_session(&mut tx, account.id, session, session_ttl).await?;
         tx.commit().await?;
         self.await_sign_in(session).await;
-        Ok(Some(SignIn {
-            account,
-            return_to: link.return_to,
-        }))
+        Ok(Some(SignIn { account, return_to }))
     }
 
     /// The unexpired session behind a token, read from the replica only, so an unknown token costs

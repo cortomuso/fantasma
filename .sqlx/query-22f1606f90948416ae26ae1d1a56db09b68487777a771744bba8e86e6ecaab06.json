@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM accounts, clients WHERE accounts.id = $1 AND clients.id = $2 FOR KEY SHARE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "22f1606f90948416ae26ae1d1a56db09b68487777a771744bba8e86e6ecaab06"
+}

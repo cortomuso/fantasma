@@ -162,7 +162,7 @@ impl Db {
 
     /// Records a verified use of a passkey, storing its `updated` credential (a newer signature
     /// counter) if any, and opens a session for its account. `None` when the passkey was removed
-    /// while the browser was signing.
+    /// while the browser was signing. The account is locked before the passkey, as in its deletion.
     pub async fn sign_in_with_passkey(
         &self,
         passkey_id: Uuid,
@@ -173,13 +173,15 @@ impl Db {
         let mut tx = self.write().begin().await?;
         let Some(account) = sqlx::query_as!(
             Account,
-            "WITH used AS (
-                 UPDATE passkeys SET last_used_at = now(),
-                                     credential = coalesce($2::text::jsonb, credential)
-                 WHERE id = $1 RETURNING account_id
+            "WITH account AS (
+                 SELECT id, email, created_at FROM accounts
+                 WHERE id = (SELECT account_id FROM passkeys WHERE id = $1)
+                 FOR KEY SHARE
              )
-             SELECT accounts.id, accounts.email, accounts.created_at
-             FROM used JOIN accounts ON accounts.id = used.account_id",
+             UPDATE passkeys SET last_used_at = now(),
+                                 credential = coalesce($2::text::jsonb, credential)
+             FROM account WHERE passkeys.id = $1
+             RETURNING account.id, account.email, account.created_at",
             passkey_id,
             updated,
         )
