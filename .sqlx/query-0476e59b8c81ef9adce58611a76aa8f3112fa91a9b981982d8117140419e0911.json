@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO clients (name, redirect_uris, secret_hash, application_type,\n                                  token_endpoint_auth_method, grant_types, registration_token_hash)\n             VALUES ($1, $2, $3, $4, $5, $6, $7)\n             RETURNING id, name, redirect_uris, secret_hash, application_type,\n                       token_endpoint_auth_method, grant_types, created_at",
+  "query": "SELECT id, name, redirect_uris, secret_hash, application_type,\n                    token_endpoint_auth_method, grant_types, created_at,\n                    registration_token_hash IS NOT NULL AS \"self_registered!\"\n             FROM clients WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -90,17 +90,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "self_registered!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "TextArray",
-        "Bytea",
-        "Text",
-        "Text",
-        "TextArray",
-        "Bytea"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -111,8 +111,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "dfea69e194d0ae872542ba7286e41fecfd4d077fbb135e3816b73588a5aceafd"
+  "hash": "0476e59b8c81ef9adce58611a76aa8f3112fa91a9b981982d8117140419e0911"
 }

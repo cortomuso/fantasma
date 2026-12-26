@@ -16,6 +16,8 @@ pub struct Client {
     pub token_endpoint_auth_method: String,
     pub grant_types: Vec<String>,
     pub created_at: OffsetDateTime,
+    /// Registered by its own developer, so nobody has checked its name; an operator added the rest.
+    pub self_registered: bool,
 }
 
 /// What a registrant declares about its client (RFC 7591 §2), already validated.
@@ -47,7 +49,8 @@ impl Db {
                                   token_endpoint_auth_method, grant_types)
              VALUES ($1, $2, $3, 'web', $4, '{authorization_code,refresh_token}')
              RETURNING id, name, redirect_uris, secret_hash, application_type,
-                       token_endpoint_auth_method, grant_types, created_at",
+                       token_endpoint_auth_method, grant_types, created_at,
+                       registration_token_hash IS NOT NULL AS \"self_registered!\"",
             name,
             redirect_uris,
             secret_hash.map(|hash| &hash[..]),
@@ -70,7 +73,8 @@ impl Db {
                                   token_endpoint_auth_method, grant_types, registration_token_hash)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              RETURNING id, name, redirect_uris, secret_hash, application_type,
-                       token_endpoint_auth_method, grant_types, created_at",
+                       token_endpoint_auth_method, grant_types, created_at,
+                       registration_token_hash IS NOT NULL AS \"self_registered!\"",
             metadata.name,
             &metadata.redirect_uris,
             secret_hash.map(|hash| &hash[..]),
@@ -87,7 +91,8 @@ impl Db {
         Ok(sqlx::query_as!(
             Client,
             "SELECT id, name, redirect_uris, secret_hash, application_type,
-                    token_endpoint_auth_method, grant_types, created_at
+                    token_endpoint_auth_method, grant_types, created_at,
+                    registration_token_hash IS NOT NULL AS \"self_registered!\"
              FROM clients WHERE id = $1",
             id
         )
@@ -104,7 +109,8 @@ impl Db {
         Ok(sqlx::query_as!(
             Client,
             "SELECT id, name, redirect_uris, secret_hash, application_type,
-                    token_endpoint_auth_method, grant_types, created_at
+                    token_endpoint_auth_method, grant_types, created_at,
+                    registration_token_hash IS NOT NULL AS \"self_registered!\"
              FROM clients WHERE id = $1 AND registration_token_hash = $2",
             id,
             &registration[..],
@@ -126,7 +132,8 @@ impl Db {
                                 token_endpoint_auth_method = $6, grant_types = $7
              WHERE id = $1 AND registration_token_hash = $2
              RETURNING id, name, redirect_uris, secret_hash, application_type,
-                       token_endpoint_auth_method, grant_types, created_at",
+                       token_endpoint_auth_method, grant_types, created_at,
+                       registration_token_hash IS NOT NULL AS \"self_registered!\"",
             id,
             &registration[..],
             metadata.name,

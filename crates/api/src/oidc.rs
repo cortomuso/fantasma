@@ -185,8 +185,8 @@ fn resume_after_sign_in(raw: &str, current: Option<&Session>) -> String {
     format!("/oauth/authorize?{}", query.finish())
 }
 
-fn login_page(client: &Client, return_to: &str) -> Response {
-    let heading = format!("Sign in to continue to {}", client.name);
+fn login_page(application: &str, return_to: &str) -> Response {
+    let heading = format!("Sign in to continue to {application}");
     page_with_passkeys(
         StatusCode::OK,
         "Sign in to Fantasma",
@@ -280,6 +280,18 @@ impl AuthorizeRequest {
         })
     }
 
+    /// What to call the application. Anyone can register one under any name, so those go by the
+    /// website the code is sent to, useless to them unless it is theirs, or by `device_app`.
+    fn known_as<'a>(&'a self, device_app: &'a str) -> &'a str {
+        if !self.client.self_registered {
+            return &self.client.name;
+        }
+        Some(&self.callback.redirect_uri)
+            .filter(|uri| uri.scheme() == "https")
+            .and_then(Url::host_str)
+            .unwrap_or(device_app)
+    }
+
     fn prompt(&self, value: &str) -> bool {
         self.params.prompt.as_deref() == Some(value)
     }
@@ -311,7 +323,7 @@ impl AuthorizeRequest {
                 .callback
                 .error("invalid_request", "the authorization request is too long");
         }
-        login_page(&self.client, &return_to)
+        login_page(self.known_as("an app on this device"), &return_to)
     }
 
     async fn issue_code(
@@ -351,8 +363,17 @@ fn consent_page(request: &AuthorizeRequest, raw: &str, token: &str) -> Response 
             let _ = writeln!(wants, "<li>{}</li>", escape(scope.description));
         }
     }
+    let unverified = if request.client.self_registered {
+        format!(
+            "<p>It calls itself \u{201c}{}\u{201d}, but Fantasma has not verified it. \
+             Allow it only if you trust it.</p>\n",
+            escape(&request.client.name)
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        "<h1>{client} wants to use your Fantasma account</h1>\n\
+        "<h1>{application} wants to use your Fantasma account</h1>\n{unverified}\
          <p>It will be able to:</p>\n<ul>\n{wants}</ul>\n\
          <p>You will be sent back to {host}. You can withdraw this at any time.</p>\n\
          <form method=\"post\" action=\"/oauth/consent\">\n\
@@ -360,7 +381,7 @@ fn consent_page(request: &AuthorizeRequest, raw: &str, token: &str) -> Response 
          <input type=\"hidden\" name=\"token\" value=\"{token}\">\n\
          <button type=\"submit\" name=\"decision\" value=\"allow\">Allow</button>\n\
          <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button>\n</form>",
-        client = escape(&request.client.name),
+        application = escape(request.known_as("An app on this device")),
         host = escape(
             request
                 .callback
