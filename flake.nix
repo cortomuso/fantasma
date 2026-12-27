@@ -28,10 +28,11 @@
         src = lib.cleanSourceWith {
           src = ./.;
           filter = path: type:
-            craneLib.filterCargoSources path type
-            || lib.hasSuffix ".sql" path
-            || lib.hasSuffix ".json" path
-            || lib.hasSuffix ".js" path;
+            path != toString ./sdk
+            && (craneLib.filterCargoSources path type
+              || lib.hasSuffix ".sql" path
+              || lib.hasSuffix ".json" path
+              || lib.hasSuffix ".js" path);
         };
         common = {
           inherit src;
@@ -93,6 +94,17 @@
             jq
           ];
           env.RUST_BACKTRACE = "1";
+        };
+
+        devShells.sdk = pkgs.mkShell {
+          packages = with pkgs; [
+            just
+            jq
+            openapi-generator-cli
+            swift
+            swiftpm
+            nodejs-slim
+          ];
         };
       });
 }
