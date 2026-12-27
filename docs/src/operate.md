@@ -4,6 +4,8 @@ With [one Compose file](server.md) the server does not answer during an upgrade.
 
 Two copies on one server do not protect you when that server fails.
 
+[Start on UpCloud](upcloud.md) creates all of this there with one command. With another provider, create it yourself.
+
 ## What you need
 
 - **A server** with Debian 13, one core and 2 GB of memory. It needs an address on a private network, and you must be able to enter with `ssh root@…` and a key.

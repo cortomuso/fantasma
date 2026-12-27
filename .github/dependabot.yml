@@ -21,6 +21,10 @@ updates:
     groups:
       example:
         patterns: ["*"]
+  - package-ecosystem: opentofu
+    directory: /deploy/tofu
+    schedule:
+      interval: weekly
   - package-ecosystem: nix
     directory: /
     schedule:
