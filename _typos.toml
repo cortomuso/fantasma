@@ -8,3 +8,5 @@ cose = "cose"
 serie = "serie"
 # FotMob, a football data provider the registry refuses as a source.
 fot = "fot"
+# The package that gives the deploy test a network of its own.
+passt = "passt"

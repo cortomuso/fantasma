@@ -1,6 +1,6 @@
 # Run a server
 
-You need a computer with [Docker](https://docs.docker.com/get-started/get-docker/) and its Compose plugin. One file starts Fantasma and its Postgres database. First try it on your computer, then run it on a machine that others can reach.
+You need a computer with [Docker](https://docs.docker.com/get-started/get-docker/) and its Compose plugin. One file starts Fantasma and its Postgres database. First try it on your computer, then run it on a machine that others can reach. For a server that stays online during an upgrade, [run two copies](operate.md).
 
 ## Try it on your computer
 

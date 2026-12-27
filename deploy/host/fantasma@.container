@@ -1,0 +1,33 @@
+[Unit]
+Description=Fantasma on port %i
+# The database can be away for minutes, so never stop trying.
+StartLimitIntervalSec=0
+
+[Container]
+# roll.sh points this tag at the digest that the copy runs.
+Image=localhost/fantasma:%i
+Pull=never
+ContainerName=fantasma-%i
+Network=host
+EnvironmentFile=/etc/fantasma/env
+Volume=/etc/fantasma/database-ca.pem:/etc/fantasma/database-ca.pem:ro
+# setup.sh fills in the address.
+Environment=FANTASMA_LISTEN=@PRIVATE_ADDRESS@:%i
+Environment=FANTASMA_TRUSTED_PROXY_HOPS=1
+# The small managed database takes 47 connections: 15 for each copy leaves room for migrations, imports and backups.
+Environment=FANTASMA_DATABASE_MAX_CONNECTIONS=15
+# The balancer needs 10 to 15 seconds to notice that a copy is stopping.
+Environment=FANTASMA_DRAIN_SECONDS=20
+# The 20 seconds, then the longest request.
+StopTimeout=45
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

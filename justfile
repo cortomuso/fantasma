@@ -17,6 +17,7 @@ lint: pg
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo sqlx prepare --workspace --check -- --all-targets --locked
     typos
+    git ls-files -z '*.sh' | xargs -0 shellcheck --severity warning
     ! git grep -nIE '\b(TODO|FIXME|XXX)\b' -- ':!justfile' ':!.github'
 
 test: pg
@@ -76,6 +77,18 @@ example mode="browse":
 # Builds the documentation in target/docs and checks its links. `just docs run` runs the commands of its pages against the image.
 docs mode="build":
     docs/{{mode}}.sh
+
+# Sets up the server of prod or staging, or brings it up to date. Send it the settings on stdin.
+host env:
+    @scripts/host.sh {{env}}
+
+# Puts a released version on the server, one copy at a time. `--no-migrate` goes back to an older version.
+deploy env version *flags:
+    @scripts/deploy.sh {{env}} {{version}} {{flags}}
+
+# Sets up a virtual Debian server, deploys to it under load and breaks it in the ways that docs/src/operate.md describes.
+deploy-test:
+    nix develop .#deploy --command deploy/test/run.sh
 
 # Opens the release pull request: next version and changelog. Merging it publishes the image.
 release:

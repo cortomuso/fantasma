@@ -86,6 +86,7 @@
             postgresql_18
             openssl
             typos
+            shellcheck
             gitleaks
             actionlint
             zizmor
@@ -112,6 +113,26 @@
             mailpit
           ];
           env.CHROME = "${pkgs.playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-linux64/chrome-headless-shell";
+        };
+
+        devShells.deploy = pkgs.mkShell {
+          packages = with pkgs; [
+            just
+            jq
+            curl
+            openssl
+            openssh
+            skopeo
+            postgresql_18
+            oha
+            mailpit
+            haproxy
+            distribution
+            qemu_kvm
+            xorriso
+            passt
+            iproute2
+          ];
         };
 
         devShells.sdk = pkgs.mkShell {
