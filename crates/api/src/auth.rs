@@ -12,7 +12,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::pages::{escape, page};
+use crate::pages::{continue_to, escape, page};
 use crate::{AppState, Problem};
 
 pub const MAGIC_LINK_TTL: Duration = Duration::from_mins(15);
@@ -303,7 +303,8 @@ pub async fn confirm_magic_link(
     tag = "auth",
     request_body(content = MagicLink, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 303, description = "Signed in; the session cookie is set and the browser resumes the authorization request, or goes to /account", headers(("set-cookie" = String, description = "The session, and a cookie marking it new for five minutes"))),
+        (status = 200, description = "Signed in; the session cookie is set and the page resumes the authorization request", content_type = "text/html", headers(("set-cookie" = String, description = "The session, and a cookie marking it new for five minutes"))),
+        (status = 303, description = "Signed in with nothing to resume; the session cookie is set and the browser goes to /account", headers(("set-cookie" = String, description = "The session, and a cookie marking it new for five minutes"))),
         (status = 400, description = "The link is invalid, used or expired", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "The form was posted from another site", body = Problem, content_type = "application/problem+json")
     )
@@ -328,16 +329,16 @@ pub async fn sign_in(
         .map_err(|error| unavailable(&error))?
         .ok_or_else(invalid_link)?;
     let cookies = session_cookies(&session)?;
-    let destination = sign_in
-        .return_to
-        .filter(|path| is_return_to(path))
-        .unwrap_or_else(|| ACCOUNT_PAGE.to_owned());
-    Ok((
-        cookies,
-        [(header::CACHE_CONTROL, NO_STORE)],
-        Redirect::to(&destination),
-    )
-        .into_response())
+    let destination = sign_in.return_to.filter(|path| is_return_to(path));
+    Ok(match destination.as_deref() {
+        None | Some(ACCOUNT_PAGE) => (
+            cookies,
+            [(header::CACHE_CONTROL, NO_STORE)],
+            Redirect::to(ACCOUNT_PAGE),
+        )
+            .into_response(),
+        Some(request) => (cookies, continue_to(request)).into_response(),
+    })
 }
 
 #[utoipa::path(

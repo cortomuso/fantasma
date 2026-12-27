@@ -4,7 +4,7 @@ use axum::http::{StatusCode, header};
 use axum::response::Response;
 use common::{
     App, ORIGIN, REDIRECT_URI, VERIFIER, assert_problem, authorize_uri, decide, field, form, json,
-    location, query, text, token_request,
+    location, next_page, query, text, token_request,
 };
 use fantasma_store::Client;
 use sqlx::PgPool;
@@ -161,19 +161,14 @@ async fn consent_answered_too_late_for_max_age_signs_in_again(pool: PgPool) {
         .execute(app.db.write())
         .await
         .expect("age");
-    let response = decide(&app, page, &cookie, "allow").await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    let back = location(&response);
-    assert_eq!(back.path(), "/oauth/authorize");
-    assert!(query(&back, "code").is_none());
+    let login = decide(&app, page, &cookie, "allow").await;
+    assert_eq!(login.status(), StatusCode::OK);
+    assert!(text(login).await.contains("Email me a sign-in link"));
     assert_eq!(
         json(app.account_grants(&cookie).await).await["grants"],
         serde_json::json!([]),
         "nothing was granted"
     );
-    let resumed = format!("{}?{}", back.path(), back.query().unwrap_or_default());
-    let login = app.get(&resumed, Some(&cookie)).await;
-    assert!(text(login).await.contains("Email me a sign-in link"));
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -247,7 +242,7 @@ async fn refuses_forged_consent(pool: PgPool) {
     let genuine = app
         .send(consent_post(&request, &token, "allow", Some(&mario)))
         .await;
-    assert_code(&genuine);
+    assert_code(&app.get(&next_page(genuine).await, Some(&mario)).await);
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]

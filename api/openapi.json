@@ -730,8 +730,22 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Signed in; the session cookie is set and the page resumes the authorization request",
+            "headers": {
+              "set-cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The session, and a cookie marking it new for five minutes"
+              }
+            },
+            "content": {
+              "text/html": {}
+            }
+          },
           "303": {
-            "description": "Signed in; the session cookie is set and the browser resumes the authorization request, or goes to /account",
+            "description": "Signed in with nothing to resume; the session cookie is set and the browser goes to /account",
             "headers": {
               "set-cookie": {
                 "schema": {
@@ -1103,8 +1117,11 @@
           "required": true
         },
         "responses": {
-          "303": {
-            "description": "Back to the client with a code if allowed, `access_denied` if not"
+          "200": {
+            "description": "A page that resumes the authorization request, which goes back to the client with a code if allowed, `access_denied` if not",
+            "content": {
+              "text/html": {}
+            }
           },
           "400": {
             "description": "The authorization request is invalid",

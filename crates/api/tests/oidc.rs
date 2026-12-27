@@ -7,7 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{
     App, CHALLENGE, ORIGIN, REDIRECT_URI, VERIFIER, assert_oauth_error, authorize, authorize_uri,
-    challenge_for, claims, code, form, get, json, location, query, session_cookie, text,
+    challenge_for, claims, code, form, get, json, location, next_page, query, session_cookie, text,
     token_request, tokens,
 };
 use fantasma_auth::Token;
@@ -42,9 +42,9 @@ async fn sign_in_from(app: &App, login: Response, email: &str) -> (String, Strin
     let sent = app.send(form("/auth/email", &body)).await;
     assert_eq!(sent.status(), StatusCode::OK);
     let signed_in = app.sign_in(&app.outbox.token()).await;
-    assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
-    assert_eq!(signed_in.headers()[header::LOCATION], return_to.as_str());
-    (session_cookie(&signed_in).expect("cookie"), return_to)
+    let cookie = session_cookie(&signed_in).expect("cookie");
+    assert_eq!(next_page(signed_in).await, return_to);
+    (cookie, return_to)
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
@@ -158,9 +158,8 @@ async fn signs_a_new_user_in_through_the_authorization_code_flow(pool: PgPool) {
     assert!(text(sent).await.contains("Check your inbox"));
 
     let signed_in = app.sign_in(&app.outbox.token()).await;
-    assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
-    assert_eq!(signed_in.headers()[header::LOCATION], return_to.as_str());
     let cookie = session_cookie(&signed_in).expect("cookie");
+    assert_eq!(next_page(signed_in).await, return_to);
 
     let callback = authorize(&app, &return_to, &cookie).await;
     assert_eq!(callback.status(), StatusCode::SEE_OTHER);
