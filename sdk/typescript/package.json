@@ -1,0 +1,20 @@
+{
+  "name": "@cortomuso/fantasma",
+  "description": "The league API of a Fantasma server, for browsers and Node",
+  "keywords": ["fantacalcio", "fantasy-football", "api-client"],
+  "homepage": "https://github.com/cortomuso/fantasma/tree/main/sdk/typescript#readme",
+  "bugs": "https://github.com/cortomuso/fantasma/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cortomuso/fantasma.git",
+    "directory": "sdk/typescript"
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "sideEffects": false,
+  "engines": { "node": ">=22" },
+  "publishConfig": { "access": "public" }
+}

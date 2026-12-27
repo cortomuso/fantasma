@@ -63,6 +63,7 @@ sdk:
 
 sdk-test:
     nix develop .#sdk --command sdk/swift/test/run.sh
+    nix develop .#sdk --command sdk/typescript/test/run.sh
 
 smoke:
     scripts/smoke.sh

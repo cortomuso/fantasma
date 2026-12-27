@@ -8,3 +8,4 @@
 .swiftpm/
 Package.resolved
 /sdk/swift/test/Sources/Readme/
+/sdk/typescript/src/
