@@ -1249,3 +1249,217 @@ async fn a_league_is_deleted_as_a_write_that_waited_for_a_leaver_goes_on(pool: P
     assert_eq!(leagues(&pool).await, Vec::<Uuid>::new());
     assert_eq!(memberships(&pool).await, []);
 }
+
+/// A member of `league` without an account, as an import leaves everyone but its importer.
+async fn free_seat(pool: &PgPool, league: &MyLeague, name: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO league_members (league_id, display_name, role)
+         VALUES ($1, $2, 'member') RETURNING id",
+    )
+    .bind(league.id)
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .expect("seat")
+}
+
+async fn seat_invite(db: &Db, by: Uuid, league: &MyLeague, seat: Uuid, seed: u8) -> Invite {
+    db.create_seat_invite(by, league.id, seat, &hash(seed), WEEK)
+        .await
+        .expect("invite")
+        .expect("allowed")
+}
+
+/// Starts accepting the invite of `seed` and returns once it waits for a lock.
+async fn accepting(
+    db: &Db,
+    pool: &PgPool,
+    account_id: Uuid,
+    seed: u8,
+) -> tokio::task::JoinHandle<Result<Joined, fantasma_store::Error>> {
+    let db = db.clone();
+    let task = tokio::spawn(async move { db.accept_invite(&hash(seed), account_id, "X").await });
+    wait_for_a_lock_waiter(pool).await;
+    task
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn two_codes_for_one_seat_let_in_the_first_to_accept(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let peach = account(&pool, "peach@example.it").await;
+    let owned = league(&db, mario).await;
+    let seat = free_seat(&pool, &owned, "Luigi").await;
+    seat_invite(&db, mario, &owned, seat, 1).await;
+    seat_invite(&db, mario, &owned, seat, 2).await;
+
+    let pause = hold(&pool, MEMBERSHIP, seat).await;
+    let first = accepting(&db, &pool, luigi, 1).await;
+    let second = {
+        let db = db.clone();
+        tokio::spawn(async move { db.accept_invite(&hash(2), peach, "X").await })
+    };
+    wait_until_blocked(&pool, &second).await;
+    pause.commit().await.expect("commit");
+
+    let first = first.await.expect("task").expect("accept");
+    assert!(
+        matches!(&first, Joined::Joined(joined) if joined.member_id == seat),
+        "{first:?}"
+    );
+    assert_eq!(
+        second.await.expect("task").expect("accept"),
+        Joined::Invalid
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_person_accepting_two_seats_at_once_gets_the_first(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let owned = league(&db, mario).await;
+    let one = free_seat(&pool, &owned, "Luigi").await;
+    let two = free_seat(&pool, &owned, "Daisy").await;
+    seat_invite(&db, mario, &owned, one, 1).await;
+    let left = seat_invite(&db, mario, &owned, two, 2).await;
+
+    let pause = hold(&pool, MEMBERSHIP, one).await;
+    let first = accepting(&db, &pool, luigi, 1).await;
+    let second = {
+        let db = db.clone();
+        tokio::spawn(async move { db.accept_invite(&hash(2), luigi, "X").await })
+    };
+    wait_until_blocked(&pool, &second).await;
+    pause.commit().await.expect("commit");
+
+    let first = first.await.expect("task").expect("accept");
+    assert!(
+        matches!(&first, Joined::Joined(joined) if joined.member_id == one),
+        "{first:?}"
+    );
+    assert_eq!(
+        second.await.expect("task").expect("accept"),
+        Joined::AlreadyMember
+    );
+    assert_eq!(
+        db.invites(owned.id, None, 10).await.expect("read"),
+        vec![left]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_seat_removed_as_its_code_is_accepted_stays_empty(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let owned = league(&db, mario).await;
+    let seat = free_seat(&pool, &owned, "Luigi").await;
+    seat_invite(&db, mario, &owned, seat, 1).await;
+
+    let pause = hold(&pool, MEMBERSHIP, seat).await;
+    let removing = {
+        let db = db.clone();
+        tokio::spawn(async move { db.remove_member(mario, owned.id, seat).await })
+    };
+    wait_for_a_lock_waiter(&pool).await;
+    let claiming = {
+        let db = db.clone();
+        tokio::spawn(async move { db.accept_invite(&hash(1), luigi, "X").await })
+    };
+    wait_until_blocked(&pool, &claiming).await;
+    pause.commit().await.expect("commit");
+
+    assert_eq!(removing.await.expect("task").expect("remove"), Ok(()));
+    assert_eq!(
+        claiming.await.expect("task").expect("accept"),
+        Joined::Invalid
+    );
+    assert_eq!(
+        memberships(&pool).await,
+        [
+            ("Mario".into(), Role::Owner, true),
+            ("Luigi".into(), Role::Member, false)
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn an_account_being_deleted_takes_no_seat(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let owned = league(&db, mario).await;
+    let seat = free_seat(&pool, &owned, "Luigi").await;
+    let invite = seat_invite(&db, mario, &owned, seat, 1).await;
+    let alone = league(&db, luigi).await;
+
+    let (pause, deleting) = deletion_underway(&db, &pool, luigi, alone.id).await;
+    let claiming = {
+        let db = db.clone();
+        tokio::spawn(async move { db.accept_invite(&hash(1), luigi, "X").await })
+    };
+    wait_until_blocked(&pool, &claiming).await;
+    pause.commit().await.expect("commit");
+
+    deleting.await.expect("deletion");
+    assert_eq!(
+        claiming.await.expect("task").expect("accept"),
+        Joined::Invalid
+    );
+    assert_eq!(
+        db.invites(owned.id, None, 10).await.expect("read"),
+        vec![invite]
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_deletion_ends_the_membership_its_account_was_taking_a_seat_for(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let luigi = account(&pool, "luigi@example.it").await;
+    let owned = league(&db, mario).await;
+    let seat = free_seat(&pool, &owned, "Luigi").await;
+    seat_invite(&db, mario, &owned, seat, 1).await;
+
+    let pause = hold(&pool, MEMBERSHIP, seat).await;
+    let claiming = accepting(&db, &pool, luigi, 1).await;
+    let deleting = {
+        let db = db.clone();
+        tokio::spawn(async move { delete_account(&db, luigi).await })
+    };
+    wait_until_blocked(&pool, &deleting).await;
+    pause.commit().await.expect("commit");
+
+    let claimed = claiming.await.expect("task").expect("accept");
+    assert!(matches!(claimed, Joined::Joined(_)), "{claimed:?}");
+    deleting.await.expect("deletion");
+    assert_eq!(
+        memberships(&pool).await,
+        [
+            ("Mario".into(), Role::Owner, true),
+            ("Deleted user".into(), Role::Member, false)
+        ]
+    );
+    assert_eq!(db.invites(owned.id, None, 10).await.expect("read"), []);
+}
+
+/// v0.1.0 counts the uses of every invite it accepts, before it adds a member.
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_seat_code_is_never_counted_as_used(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let mario = account(&pool, "mario@example.it").await;
+    let owned = league(&db, mario).await;
+    let seat = free_seat(&pool, &owned, "Luigi").await;
+    seat_invite(&db, mario, &owned, seat, 1).await;
+
+    let counted = sqlx::query("UPDATE league_invites SET uses = uses + 1")
+        .execute(&pool)
+        .await
+        .expect_err("a seat code has no uses");
+    let constraint = counted
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::constraint);
+    assert_eq!(constraint, Some("league_invites_seat_uses"));
+}

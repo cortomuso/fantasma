@@ -284,7 +284,8 @@ async fn read(
 
 /// Makes a new league of a file from `/v1/leagues/{league_id}/export`, of this server or another.
 /// The caller owns it. They take the place of the member `seat` names, with their team and
-/// results; everyone else in the file is a member without an account, whatever their role was.
+/// results; everyone else in the file is a member without an account, whatever their role was,
+/// until they accept a code from `POST /v1/leagues/{league_id}/members/{member_id}/invites`.
 /// The whole file is imported or nothing is. Sending the same file again returns the league it
 /// made, while the caller is in it.
 ///

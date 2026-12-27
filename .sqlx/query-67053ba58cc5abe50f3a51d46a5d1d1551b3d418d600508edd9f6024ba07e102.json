@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT league_invites.id, league_invites.created_by, league_invites.created_at,\n                    league_invites.expires_at, league_invites.max_uses, league_invites.uses\n             FROM league_invites JOIN league_members ON league_members.id = league_invites.created_by\n             WHERE league_invites.league_id = $1 AND league_invites.revoked_at IS NULL\n               AND league_invites.expires_at > now()\n               AND (league_invites.max_uses IS NULL OR league_invites.uses < league_invites.max_uses)\n               AND league_members.left_at IS NULL AND league_members.role IN ('owner', 'admin')\n               AND ($2::uuid IS NULL OR league_invites.id > $2)\n             ORDER BY league_invites.id\n             LIMIT $3",
+  "query": "INSERT INTO league_invites (token_hash, league_id, created_by, expires_at, max_uses,\n                                         member_id)\n             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)\n             RETURNING id, member_id, created_by, created_at, expires_at, max_uses, uses",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "member_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_invites",
+            "name": "member_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "created_by",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "max_uses",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "uses",
         "type_info": "Int4",
         "origin": {
@@ -72,13 +83,17 @@
     ],
     "parameters": {
       "Left": [
+        "Bytea",
         "Uuid",
         "Uuid",
-        "Int8"
+        "Float8",
+        "Int4",
+        "Uuid"
       ]
     },
     "nullable": [
       false,
+      true,
       false,
       false,
       false,
@@ -86,5 +101,5 @@
       false
     ]
   },
-  "hash": "b890a2b49c6046ab06753ae9961b64afb5ce75ab1b3096c7c4c1f5c02dac1791"
+  "hash": "67053ba58cc5abe50f3a51d46a5d1d1551b3d418d600508edd9f6024ba07e102"
 }

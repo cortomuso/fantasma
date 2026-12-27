@@ -46,6 +46,8 @@ pub enum Refusal {
     /// The write would change the owner, who leaves or steps down only by handing the league
     /// over.
     Owner,
+    /// The member has an account, so nobody else can be invited to their seat.
+    Seated,
     /// The member who plays this team has left the league, so the team changes no more.
     Frozen(Uuid),
 }
@@ -79,6 +81,8 @@ pub struct LeagueMember {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invite {
     pub id: Uuid,
+    /// The member without an account whose seat it gives; `None` for one that adds a member.
+    pub member_id: Option<Uuid>,
     pub created_by: Uuid,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
@@ -91,7 +95,7 @@ pub enum Joined {
     Joined(MyLeague),
     /// The account is already a member; the invite was not used up.
     AlreadyMember,
-    /// No such code, or it expired, was revoked or ran out of uses.
+    /// No such code, or it expired, was revoked or ran out of uses, or its seat is not free.
     Invalid,
 }
 
@@ -595,22 +599,59 @@ impl Db {
         ttl: Duration,
         max_uses: Option<i32>,
     ) -> Result<Result<Invite, Refusal>, Error> {
+        self.invite(account_id, league_id, None, token_hash, ttl, max_uses)
+            .await
+    }
+
+    /// An invite for one person, good for `ttl`, to take the seat of `member_id`, a current member
+    /// without an account. Otherwise as `create_invite`.
+    pub async fn create_seat_invite(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        member_id: Uuid,
+        token_hash: &TokenHash,
+        ttl: Duration,
+    ) -> Result<Result<Invite, Refusal>, Error> {
+        let seat = Some(member_id);
+        self.invite(account_id, league_id, seat, token_hash, ttl, Some(1))
+            .await
+    }
+
+    async fn invite(
+        &self,
+        account_id: Uuid,
+        league_id: Uuid,
+        member_id: Option<Uuid>,
+        token_hash: &TokenHash,
+        ttl: Duration,
+        max_uses: Option<i32>,
+    ) -> Result<Result<Invite, Refusal>, Error> {
         let mut tx = self.write().begin().await?;
-        let (caller, _) = lock(&mut tx, league_id, account_id, None).await?;
+        let (caller, member) = lock(&mut tx, league_id, account_id, member_id).await?;
         let caller = match permitted(caller, Role::runs_the_league) {
             Ok(caller) => caller,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        if member_id.is_some() {
+            match member {
+                None => return Ok(Err(Refusal::NotFound)),
+                Some(member) if member.account_id.is_some() => return Ok(Err(Refusal::Seated)),
+                Some(_) => {}
+            }
+        }
         let invite = sqlx::query_as!(
             Invite,
-            "INSERT INTO league_invites (token_hash, league_id, created_by, expires_at, max_uses)
-             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5)
-             RETURNING id, created_by, created_at, expires_at, max_uses, uses",
+            "INSERT INTO league_invites (token_hash, league_id, created_by, expires_at, max_uses,
+                                         member_id)
+             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)
+             RETURNING id, member_id, created_by, created_at, expires_at, max_uses, uses",
             token_hash.as_slice(),
             league_id,
             caller.id,
             ttl.as_secs_f64(),
             max_uses,
+            member_id,
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -619,7 +660,8 @@ impl Db {
     }
 
     /// A page of the league's invites that still admit someone, after `after`: not revoked,
-    /// expired or used up, and made by a member who is still owner or admin.
+    /// expired or used up, made by a member who is still owner or admin, and to a seat still free
+    /// if to a seat.
     pub async fn invites(
         &self,
         league_id: Uuid,
@@ -628,13 +670,18 @@ impl Db {
     ) -> Result<Vec<Invite>, Error> {
         Ok(sqlx::query_as!(
             Invite,
-            "SELECT league_invites.id, league_invites.created_by, league_invites.created_at,
-                    league_invites.expires_at, league_invites.max_uses, league_invites.uses
+            "SELECT league_invites.id, league_invites.member_id, league_invites.created_by,
+                    league_invites.created_at, league_invites.expires_at, league_invites.max_uses,
+                    league_invites.uses
              FROM league_invites JOIN league_members ON league_members.id = league_invites.created_by
+                                 LEFT JOIN league_members AS seats
+                                           ON seats.id = league_invites.member_id
              WHERE league_invites.league_id = $1 AND league_invites.revoked_at IS NULL
                AND league_invites.expires_at > now()
                AND (league_invites.max_uses IS NULL OR league_invites.uses < league_invites.max_uses)
                AND league_members.left_at IS NULL AND league_members.role IN ('owner', 'admin')
+               AND (league_invites.member_id IS NULL
+                    OR seats.left_at IS NULL AND seats.account_id IS NULL)
                AND ($2::uuid IS NULL OR league_invites.id > $2)
              ORDER BY league_invites.id
              LIMIT $3",
@@ -675,11 +722,14 @@ impl Db {
         })
     }
 
-    /// Spends one use of the invite and makes `account_id` a member as `display_name`. The lock on
-    /// the account keeps it until its membership is in, and comes first, as in its deletion. The
-    /// lock on the invite's creator keeps them owner or admin until the member is in, and comes
-    /// before the invite, as when they revoke it. Row locks on the invite serialize concurrent
-    /// accepts, so `max_uses` holds.
+    /// Makes `account_id` a member as `display_name`, spending one use of the invite, or puts it on
+    /// the membership whose seat the invite gives, which keeps its name.
+    ///
+    /// The lock on the account keeps it until its membership is in, comes first, as in its
+    /// deletion, and lets it accept one invite at a time. The locks on the invite's creator, who
+    /// has to stay owner or admin until the member is in, and on the seat come before the invite,
+    /// as when it is revoked. Row locks on the invite serialize concurrent accepts, so `max_uses`
+    /// holds.
     pub async fn accept_invite(
         &self,
         token_hash: &TokenHash,
@@ -688,7 +738,7 @@ impl Db {
     ) -> Result<Joined, Error> {
         let mut tx = self.write().begin().await?;
         let account = sqlx::query!(
-            "SELECT FROM accounts WHERE id = $1 FOR KEY SHARE",
+            "SELECT FROM accounts WHERE id = $1 FOR NO KEY UPDATE",
             account_id
         )
         .fetch_optional(&mut *tx)
@@ -696,23 +746,8 @@ impl Db {
         if account.is_none() {
             return Ok(Joined::Invalid);
         }
-        let creator = sqlx::query_scalar!(
-            r#"SELECT role AS "role: Role" FROM league_members
-               WHERE id = (SELECT created_by FROM league_invites WHERE token_hash = $1)
-                 AND left_at IS NULL
-               FOR SHARE"#,
-            token_hash.as_slice(),
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        if !creator.is_some_and(Role::runs_the_league) {
-            return Ok(Joined::Invalid);
-        }
-        let Some(league_id) = sqlx::query_scalar!(
-            "UPDATE league_invites SET uses = uses + 1
-             WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
-               AND (max_uses IS NULL OR uses < max_uses)
-             RETURNING league_id",
+        let Some(invite) = sqlx::query!(
+            "SELECT league_id, created_by, member_id FROM league_invites WHERE token_hash = $1",
             token_hash.as_slice(),
         )
         .fetch_optional(&mut *tx)
@@ -720,36 +755,78 @@ impl Db {
         else {
             return Ok(Joined::Invalid);
         };
-        let Some(member_id) = sqlx::query_scalar!(
-            "INSERT INTO league_members (league_id, account_id, display_name, role)
-             VALUES ($1, $2, $3, 'member')
-             ON CONFLICT (account_id, league_id) WHERE left_at IS NULL DO NOTHING
-             RETURNING id",
+        let league_id = invite.league_id;
+        let locked = sqlx::query_as!(
+            Locked,
+            r#"SELECT id, account_id, role AS "role: Role" FROM league_members
+               WHERE left_at IS NULL AND id IN ($1, $2)
+               ORDER BY id
+               FOR NO KEY UPDATE"#,
+            invite.created_by,
+            invite.member_id,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let creator = locked.iter().find(|member| member.id == invite.created_by);
+        if !creator.is_some_and(|creator| creator.role.runs_the_league()) {
+            return Ok(Joined::Invalid);
+        }
+        let spent = sqlx::query!(
+            "UPDATE league_invites
+             SET uses = CASE WHEN member_id IS NULL THEN uses + 1 ELSE uses END
+             WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
+               AND (max_uses IS NULL OR uses < max_uses)",
+            token_hash.as_slice(),
+        )
+        .execute(&mut *tx)
+        .await?;
+        if spent.rows_affected() == 0 {
+            return Ok(Joined::Invalid);
+        }
+        let already_member = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT FROM league_members
+                              WHERE league_id = $1 AND account_id = $2 AND left_at IS NULL)
+               AS "exists!""#,
             league_id,
             account_id,
-            display_name,
         )
-        .fetch_optional(&mut *tx)
-        .await?
-        else {
-            let member = sqlx::query_scalar!(
-                r#"SELECT EXISTS (SELECT FROM league_members
-                                  WHERE league_id = $1 AND account_id = $2 AND left_at IS NULL)
-                   AS "exists!""#,
+        .fetch_one(&mut *tx)
+        .await?;
+        if already_member {
+            return Ok(Joined::AlreadyMember);
+        }
+        let (member_id, role, change) = if let Some(member_id) = invite.member_id {
+            let Some(seat) = locked
+                .iter()
+                .find(|member| member.id == member_id && member.account_id.is_none())
+            else {
+                return Ok(Joined::Invalid);
+            };
+            sqlx::query!(
+                "UPDATE league_members SET account_id = $2 WHERE id = $1",
+                member_id,
+                account_id,
+            )
+            .execute(&mut *tx)
+            .await?;
+            let member_ids = vec![member_id];
+            (member_id, seat.role, Change::MemberChanged { member_ids })
+        } else {
+            let member_id = sqlx::query_scalar!(
+                "INSERT INTO league_members (league_id, account_id, display_name, role)
+                 VALUES ($1, $2, $3, 'member')
+                 RETURNING id",
                 league_id,
                 account_id,
+                display_name,
             )
             .fetch_one(&mut *tx)
             .await?;
-            return Ok(if member {
-                Joined::AlreadyMember
-            } else {
-                Joined::Invalid
-            });
+            let member_ids = vec![member_id];
+            (member_id, Role::Member, Change::MemberJoined { member_ids })
         };
-        let member_ids = vec![member_id];
-        record(&mut tx, league_id, &Change::MemberJoined { member_ids }).await?;
-        let league = league_as_seen(&mut tx, league_id, member_id, Role::Member).await?;
+        record(&mut tx, league_id, &change).await?;
+        let league = league_as_seen(&mut tx, league_id, member_id, role).await?;
         tx.commit().await?;
         Ok(Joined::Joined(league))
     }

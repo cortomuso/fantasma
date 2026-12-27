@@ -145,7 +145,7 @@ pub enum ChangeType {
         #[schema(value_type = Vec<String>)]
         member_ids: Vec<Uuid>,
     },
-    /// The members have another role.
+    /// The members have another role, or someone took the seat of one who had no account.
     #[serde(rename = "member.changed")]
     MemberChanged {
         #[schema(value_type = Vec<String>)]

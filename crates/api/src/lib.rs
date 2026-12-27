@@ -164,6 +164,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(leagues::change_role, leagues::remove_member))
         .routes(routes!(leagues::transfer))
         .routes(routes!(leagues::create_invite, leagues::invites))
+        .routes(routes!(leagues::create_seat_invite))
         .routes(routes!(leagues::revoke_invite))
         .routes(routes!(leagues::accept))
         .routes(routes!(leagues::add_season, leagues::seasons))
