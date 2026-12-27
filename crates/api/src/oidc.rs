@@ -18,7 +18,7 @@ use crate::auth::{
     MAX_RETURN_LEN, form_token, same_origin, same_token, session, session_token, sign_in_form,
     unavailable,
 };
-use crate::pages::{escape, page, page_with_passkeys};
+use crate::pages::{continue_to, escape, page, page_with_passkeys};
 use crate::tokens::{AccessClaims, verify_access_token};
 use crate::{AppState, Problem, cached, scopes};
 
@@ -26,6 +26,8 @@ pub const CODE_TTL: Duration = Duration::from_mins(1);
 /// Our marker on an authorization request resumed after a forced sign-in: only a session opened
 /// after this instant (unix microseconds, by the database clock) satisfies it.
 const SIGNED_IN_AFTER: &str = "fantasma_signed_in_after";
+/// Added to a request the user did not allow, for the authorize endpoint to tell the client.
+const DENIED: &str = "fantasma_denied";
 
 /// Discovery and keys change rarely; caches may hold them briefly and revalidate by `ETag`.
 const METADATA_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
@@ -116,6 +118,9 @@ pub struct AuthorizeParams {
     #[serde(rename = "fantasma_signed_in_after")]
     #[param(ignore)]
     signed_in_after: Option<i64>,
+    #[serde(rename = "fantasma_denied")]
+    #[param(ignore)]
+    denied: Option<String>,
 }
 
 /// Where errors go once the redirect URI is trusted (RFC 6749 §4.1.2.1), with RFC 9207's `iss`.
@@ -167,22 +172,29 @@ fn micros(at: OffsetDateTime) -> i64 {
     i64::try_from(at.unix_timestamp_nanos() / 1000).unwrap_or(i64::MAX)
 }
 
+/// The authorization request `raw` without the parameters that are `spent`, and with `added`.
+fn resume(raw: &str, spent: impl Fn(&str, &str) -> bool, added: Option<(&str, String)>) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.extend_pairs(
+        url::form_urlencoded::parse(raw.as_bytes()).filter(|(name, value)| !spent(name, value)),
+    );
+    query.extend_pairs(added);
+    format!("/oauth/authorize?{}", query.finish())
+}
+
 /// The request to come back to once signed in. `prompt=login` and `max_age` have done their job by
 /// then; in their place, a session already open now must not count as the new sign-in.
 fn resume_after_sign_in(raw: &str, current: Option<&Session>) -> String {
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    for (name, value) in url::form_urlencoded::parse(raw.as_bytes()) {
-        let spent =
-            matches!(&*name, "max_age" | SIGNED_IN_AFTER) || (name == "prompt" && value == "login");
-        if !spent {
-            query.append_pair(&name, &value);
-        }
-    }
-    if let Some(current) = current {
-        let now = current.authenticated_at + current.age;
-        query.append_pair(SIGNED_IN_AFTER, &micros(now).to_string());
-    }
-    format!("/oauth/authorize?{}", query.finish())
+    resume(
+        raw,
+        |name, value| {
+            matches!(name, "max_age" | SIGNED_IN_AFTER) || (name == "prompt" && value == "login")
+        },
+        current.map(|current| {
+            let now = current.authenticated_at + current.age;
+            (SIGNED_IN_AFTER, micros(now).to_string())
+        }),
+    )
 }
 
 fn login_page(application: &str, return_to: &str) -> Response {
@@ -416,6 +428,11 @@ pub async fn authorize(
         Ok(request) => request,
         Err(response) => return Ok(response),
     };
+    if request.params.denied.is_some() {
+        return Ok(request
+            .callback
+            .error("access_denied", "the user did not allow access"));
+    }
 
     let current = session(&state, &headers).await?;
     let usable = current.as_ref().filter(|session| request.accepts(session));
@@ -467,7 +484,7 @@ pub struct ConsentForm {
     tag = "oidc",
     request_body(content = ConsentForm, content_type = "application/x-www-form-urlencoded"),
     responses(
-        (status = 303, description = "Back to the client with a code if allowed, `access_denied` if not"),
+        (status = 200, description = "A page that resumes the authorization request, which goes back to the client with a code if allowed, `access_denied` if not", content_type = "text/html"),
         (status = 400, description = "The authorization request is invalid", content_type = "text/html"),
         (status = 403, description = "Posted from another site or without this browser's session", body = Problem, content_type = "application/problem+json")
     )
@@ -499,7 +516,7 @@ pub async fn consent(
     let session = session(&state, &headers).await?.ok_or_else(forbidden)?;
     if !request.accepts(&session) {
         // Back through authorize, which asks for the sign-in the request needs.
-        return Ok(Redirect::to(&format!("/oauth/authorize?{}", form.request)).into_response());
+        return Ok(continue_to(&format!("/oauth/authorize?{}", form.request)));
     }
     match form.decision.as_str() {
         "allow" => {
@@ -513,19 +530,21 @@ pub async fn consent(
                 .save_grant(session.account.id, request.client.id, &scopes)
                 .await
                 .map_err(|error| unavailable(&error))?;
-            let issued = match saved {
-                Ok(()) => request.issue_code(&state, &session).await?,
-                Err(gone) => Err(gone),
-            };
-            match issued {
-                Ok(response) => Ok(response),
+            match saved {
+                Ok(()) => Ok(continue_to(&resume(
+                    &form.request,
+                    |name, _| name == "prompt",
+                    None,
+                ))),
                 Err(Gone::Client) => Ok(unregistered()),
                 Err(Gone::Account) => Err(forbidden()),
             }
         }
-        "deny" => Ok(request
-            .callback
-            .error("access_denied", "the user did not allow access")),
+        "deny" => Ok(continue_to(&resume(
+            &form.request,
+            |_, _| false,
+            Some((DENIED, "true".to_owned())),
+        ))),
         _ => Ok(refuse("The consent form is malformed.")),
     }
 }

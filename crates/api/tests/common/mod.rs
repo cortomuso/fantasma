@@ -480,6 +480,24 @@ pub fn field(html: &str, name: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// Where a page that answers a form goes on to by itself, checking that its link goes there too.
+pub async fn next_page(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let html = text(response).await;
+    let between = |start: &str| {
+        html.split(start)
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("no {start} in {html}"))
+            .replace("&amp;", "&")
+    };
+    let next = between("http-equiv=\"refresh\" content=\"0;url=");
+    assert_eq!(next, between("href=\""));
+    assert!(next.starts_with("/oauth/authorize?"), "{next}");
+    next
+}
+
 /// Answers a consent page the way the user would, with `decision`.
 pub async fn decide(app: &App, consent_page: Response, cookie: &str, decision: &str) -> Response {
     let html = text(consent_page).await;
@@ -493,7 +511,8 @@ pub async fn decide(app: &App, consent_page: Response, cookie: &str, decision: &
     request
         .headers_mut()
         .insert(header::COOKIE, cookie.parse().expect("cookie"));
-    app.send(request).await
+    let next = next_page(app.send(request).await).await;
+    app.get(&next, Some(cookie)).await
 }
 
 /// Runs an authorization request in the browser, allowing access if the consent page asks.

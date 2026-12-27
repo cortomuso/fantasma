@@ -44,6 +44,21 @@ pub fn page_with_passkeys(status: StatusCode, title: &str, body: &str) -> Respon
     )
 }
 
+/// Answers a form by going on to `path`. Chrome applies `form-action` to every redirect after a
+/// form, so one that ends at an app is blocked. `path` is ours, and redirects to the app from
+/// there: Firefox for Android opens an `https` app link from a redirect but not from a refresh.
+pub fn continue_to(path: &str) -> Response {
+    let path = escape(path);
+    page(
+        StatusCode::OK,
+        "Continue",
+        &format!(
+            "<meta http-equiv=\"refresh\" content=\"0;url={path}\">\n\
+             <p>If nothing happens, <a href=\"{path}\">continue</a>.</p>"
+        ),
+    )
+}
+
 fn render(status: StatusCode, title: &str, body: &str, policy: &'static str) -> Response {
     let mut html = String::from(
         "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
