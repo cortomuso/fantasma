@@ -2,7 +2,7 @@
 
 With [one Compose file](server.md) the server does not answer during an upgrade. This page sets up a server that stays online while you upgrade it. It runs two copies of Fantasma behind a load balancer, and replaces them one at a time. You do everything from your laptop with two commands: `just host` prepares the server, and `just deploy` puts a version on it.
 
-Two copies on one server do not protect you when that server fails.
+Two copies on one server do not protect you when that server fails. [Back up to another company](backup.md) sends a copy of the database away every hour.
 
 [Start on UpCloud](upcloud.md) creates all of this there with one command. With another provider, create it yourself.
 
@@ -32,7 +32,7 @@ The deploy counts on these times. With slower checks, people see errors during a
 
 ## Set up the server
 
-1. Copy the text of [`deploy/host/env.example`](https://github.com/cortomuso/fantasma/blob/main/deploy/host/env.example) to a note in your password manager and fill it in. This note is the only copy of the settings outside the server. [Choose the public address once](server.md#the-address), and make the key with `openssl rand -base64 32`.
+1. Copy the text of [`deploy/host/env.example`](https://github.com/cortomuso/fantasma/blob/main/deploy/host/env.example) to a note in your password manager and fill it in. This note is the only copy of the settings outside the server. [Choose the public address once](server.md#the-address), and make the key with `openssl rand -base64 32`. Leave the `FANTASMA_BACKUP_` lines empty for now. [Back up to another company](backup.md) fills them in later.
 2. Tell your laptop where the server is. Add this line to the file that starts your shell, such as `~/.zshrc`. For a second server to rehearse on, set `FANTASMA_SSH_STAGING` and write `staging` instead of `prod` in every command.
 
    ```sh,by-hand
@@ -84,7 +84,7 @@ just deploy prod 0.1.0 --no-migrate
 
 **Do not go back to 0.1.0 after a league was imported from another server.** [That version could give the league to the wrong person](server.md#go-back-to-an-older-version).
 
-Going back does not repair wrong data. For that, restore a backup of the database.
+Going back does not repair wrong data. For that you need a backup of the database. [They exist](backup.md), and the steps to restore one come next.
 
 ## Change a password or another setting
 
@@ -130,5 +130,5 @@ The server does not answer from the first command until the first copy starts ag
 | --- | --- |
 | `The signature of version … could not be verified` | Check the version number. Run `gh auth login`. If it still fails, do not deploy that version. |
 | `Copy 8080 is not ready after 60 seconds` | Read the lines of the log below it. [These are the usual reasons](server.md#when-it-does-not-start). |
-| `Another deploy is running on this server` | Wait until it ends. |
+| `A backup or another deploy is running on this server` | Nothing. The deploy starts when the other one ends. After 10 minutes it gives up and changes nothing. If that happens, read `journalctl --unit fantasma-backup` on the server. |
 | People get errors, and no deploy runs | Read the log with `ssh $FANTASMA_SSH_PROD journalctl --unit 'fantasma@*' --since -1h`. |

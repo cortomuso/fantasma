@@ -131,6 +131,9 @@
             mailpit
             haproxy
             distribution
+            age
+            versitygw
+            awscli2
             qemu_kvm
             xorriso
             passt

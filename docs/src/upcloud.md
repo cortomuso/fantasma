@@ -69,6 +69,8 @@ eval "$(pass show fantasma-upcloud)"
 
    **It shows the password of the database.** Do not run it while you share your screen. Copy the lines into the note that [Set up the server](operate.md#set-up-the-server) asks for, and follow that list to the end. The first time, `ssh` asks if you trust the server. Your first sign-in is there.
 
+9. **Turn on the backups.** Follow [Back up to another company](backup.md). It uses the same account at Scaleway, with another project. Read there when you can invite people.
+
 ## Rehearse on a second server
 
 Staging is a copy of everything, separate from prod. It costs about €0.70 a day. Add `FANTASMA_HOSTNAME_STAGING` to the note with another name, such as `staging.example.com`. Follow steps 6 to 8 with `staging` instead of `prod`. On the same day, delete it:
