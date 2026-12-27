@@ -19,6 +19,9 @@ just sdk        # generates sdk/ from api/openapi.json; run it after `just opena
 just sdk-test   # the Swift SDK against a mock server
 just example    # a headless Chrome signs in to example/ and submits a lineup, against the image
 just docs       # builds docs/ into target/docs; fails on a dead link or an operation with no text
+just host       # sets up a server from the settings on stdin: just host prod|staging
+just deploy     # verifies a version and rolls it out: just deploy prod|staging 0.2.0 [--no-migrate]
+just deploy-test # host and deploy against a Debian VM; run it by hand after changing deploy/ or scripts/
 just release    # opens the release PR; merging it tags, publishes and signs the image
 ```
 

@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 exec {mock}< <(exec node ../../mock.mjs)
+# shellcheck disable=SC2064
 trap "kill $!" EXIT
 read -r url <&"$mock"
 
