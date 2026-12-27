@@ -1,0 +1,251 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT players.id, players.name, players.date_of_birth,\n                  players.position AS \"position: Position\", players.source AS \"source: Source\",\n                  players.source_id, players.licence AS \"licence: Licence\",\n                  squad.club_id, squad.role AS \"role: Position\", squad.shirt_number, squad.left_on,\n                  squad.source AS \"squad_source: Source\",\n                  squad.licence AS \"squad_licence: Licence\", squad.revision_id\n           FROM (SELECT DISTINCT ON (player_id) * FROM squad_members\n                 WHERE season_id = $1 AND ($2::uuid IS NULL OR player_id = $2)\n                 ORDER BY player_id, left_on DESC NULLS FIRST, joined_on DESC NULLS LAST, club_id\n                ) AS squad\n           JOIN players ON players.id = squad.player_id\n           ORDER BY players.name, players.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "date_of_birth",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "date_of_birth"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "position: Position",
+        "type_info": {
+          "Custom": {
+            "name": "player_position",
+            "kind": {
+              "Enum": [
+                "goalkeeper",
+                "defender",
+                "midfielder",
+                "forward"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source: Source",
+        "type_info": {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "source_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "source_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "licence: Licence",
+        "type_info": {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0",
+                "CC-BY-SA-4.0"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "licence"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "club_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "squad_members",
+            "name": "club_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "role: Position",
+        "type_info": {
+          "Custom": {
+            "name": "player_position",
+            "kind": {
+              "Enum": [
+                "goalkeeper",
+                "defender",
+                "midfielder",
+                "forward"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "squad_members",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "shirt_number",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "squad_members",
+            "name": "shirt_number"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "left_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "squad_members",
+            "name": "left_on"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "squad_source: Source",
+        "type_info": {
+          "Custom": {
+            "name": "registry_source",
+            "kind": {
+              "Enum": [
+                "wikidata",
+                "openfootball",
+                "itwiki"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "squad_members",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "squad_licence: Licence",
+        "type_info": {
+          "Custom": {
+            "name": "open_licence",
+            "kind": {
+              "Enum": [
+                "CC0-1.0",
+                "CC-BY-SA-4.0"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "squad_members",
+            "name": "licence"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "revision_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "squad_members",
+            "name": "revision_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d0531aa3ac02bbc8a0f3d6312cd3821968095efc217492e8dccc635175569ca0"
+}

@@ -7,11 +7,15 @@ use axum::http::{HeaderValue, Request, StatusCode, header};
 use axum::response::Response;
 use common::{App, Outbox, assert_problem, json, text};
 use fantasma_api::Keys;
-use fantasma_store::{Club, Competition, Db, Player, Position, Season, SeasonImport, Source};
+use fantasma_store::{
+    Club, Competition, Db, Member, Player, PlayerKey, Position, Season, SeasonImport, Source,
+    Squad, SquadImport,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use time::{Date, Month};
+use uuid::Uuid;
 
 const CACHE_CONTROL: &str = "public, max-age=60, stale-while-revalidate=300";
 /// A well-formed id that names nothing.
@@ -239,6 +243,179 @@ async fn matchdays_are_listed_in_order_once_a_calendar_has_them(pool: PgPool) {
     );
 }
 
+/// `player` in a squad, as `role` with `shirt_number`.
+fn member(player: &Player, role: Position, shirt_number: Option<i16>) -> Member {
+    Member {
+        player: PlayerKey {
+            source: Source::Wikidata,
+            source_id: player.source_id.clone(),
+        },
+        role,
+        shirt_number,
+    }
+}
+
+/// Imports the squads the clubs' pages list on `day` of September 2026, by club id.
+async fn import_squads(db: &Db, season: &str, day: u8, squads: Vec<(&str, i64, Vec<Member>)>) {
+    let on = Date::from_calendar_date(2026, Month::September, day).expect("date");
+    db.save_squads(&SquadImport {
+        source: Source::Itwiki,
+        season_id: Uuid::parse_str(season).expect("season"),
+        seen_on: on,
+        players: vec![],
+        squads: squads
+            .into_iter()
+            .map(|(club_id, revision_id, members)| Squad {
+                club_id: Uuid::parse_str(club_id).expect("club"),
+                revision_id,
+                revised_on: on,
+                members,
+            })
+            .collect(),
+    })
+    .await
+    .expect("squads");
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_season_lists_its_players_by_name_with_club_role_and_both_sources(pool: PgPool) {
+    let app = App::new(pool).await;
+    let (lautaro, bastoni) = (lautaro("Lautaro Martínez"), unknown(1));
+    let bastoni = Player {
+        name: "Alessandro Bastoni".into(),
+        position: Some(Position::Midfielder),
+        ..bastoni
+    };
+    let players = vec![lautaro.clone(), bastoni.clone(), unknown(2)];
+    import(&app.db, &serie_a(2025, vec![inter()], vec![])).await;
+    import(&app.db, &serie_a(2026, vec![inter()], players)).await;
+    let season = season_id(&app, "2026-27").await;
+    let uri = format!("/v1/seasons/{season}/players");
+    assert_eq!(get(&app, &uri).await, json!({ "players": [] }));
+
+    let clubs = get(&app, &format!("/v1/seasons/{season}/clubs")).await;
+    let inter = clubs["clubs"][0]["id"].as_str().expect("id");
+    let squad = vec![
+        member(&lautaro, Position::Forward, Some(10)),
+        member(&bastoni, Position::Defender, None),
+    ];
+    import_squads(&app.db, &season, 1, vec![(inter, 146_000_001, squad)]).await;
+
+    let body = get(&app, &uri).await;
+    let players = body["players"].as_array().expect("players");
+    let squad_attribution =
+        json!({ "source": "itwiki", "revision_id": 146_000_001, "licence": "CC-BY-SA-4.0" });
+    assert_eq!(
+        *players,
+        [
+            json!({
+                "id": players[0]["id"],
+                "name": "Alessandro Bastoni",
+                "date_of_birth": null,
+                "club_id": inter,
+                "role": "defender",
+                "shirt_number": null,
+                "left_on": null,
+                "attribution": wikidata("Q90001"),
+                "squad_attribution": squad_attribution,
+            }),
+            json!({
+                "id": players[1]["id"],
+                "name": "Lautaro Martínez",
+                "date_of_birth": "1997-08-22",
+                "club_id": inter,
+                "role": "forward",
+                "shirt_number": 10,
+                "left_on": null,
+                "attribution": wikidata("Q28034977"),
+                "squad_attribution": squad_attribution,
+            }),
+        ]
+    );
+    for player in players {
+        let id = player["id"].as_str().expect("id");
+        let alone = get(&app, &format!("/v1/players/{id}")).await;
+        assert_eq!(alone["name"], player["name"]);
+    }
+    let earlier = season_id(&app, "2025-26").await;
+    assert_eq!(
+        get(&app, &format!("/v1/seasons/{earlier}/players")).await,
+        json!({ "players": [] })
+    );
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_player_who_moves_is_listed_once_at_the_current_club(pool: PgPool) {
+    let app = App::new(pool).await;
+    let moved = unknown(1);
+    import(
+        &app.db,
+        &serie_a(2026, vec![inter(), milan()], vec![moved.clone()]),
+    )
+    .await;
+    let season = season_id(&app, "2026-27").await;
+    let clubs = get(&app, &format!("/v1/seasons/{season}/clubs")).await;
+    let [inter, milan] = [0, 1].map(|n| clubs["clubs"][n]["id"].as_str().expect("id"));
+    let as_defender = || vec![member(&moved, Position::Defender, Some(5))];
+    let as_midfielder = || vec![member(&moved, Position::Midfielder, Some(8))];
+
+    for (day, squads, expected, step) in [
+        (
+            1,
+            vec![(inter, 1, as_defender())],
+            json!([inter, "defender", 5, null, 1]),
+            "at Inter",
+        ),
+        (
+            2,
+            vec![(milan, 2, as_midfielder())],
+            json!([milan, "midfielder", 8, null, 2]),
+            "Milan lists him before Inter's page drops him",
+        ),
+        (
+            3,
+            vec![(inter, 3, vec![])],
+            json!([milan, "midfielder", 8, null, 2]),
+            "Inter dropped him",
+        ),
+        (
+            4,
+            vec![(milan, 4, vec![])],
+            json!([milan, "midfielder", 8, "2026-09-04", 2]),
+            "he left the league from Milan",
+        ),
+        (
+            5,
+            vec![(inter, 5, as_defender())],
+            json!([inter, "defender", 5, null, 5]),
+            "back at Inter",
+        ),
+        (
+            6,
+            vec![(inter, 6, vec![])],
+            json!([inter, "defender", 5, "2026-09-06", 5]),
+            "he left the league from Inter, which he had joined first",
+        ),
+    ] {
+        import_squads(&app.db, &season, day, squads).await;
+        let body = get(&app, &format!("/v1/seasons/{season}/players")).await;
+        let players = body["players"].as_array().expect("players");
+        assert_eq!(players.len(), 1, "{step}");
+        let player = &players[0];
+        assert_eq!(
+            json!([
+                player["club_id"],
+                player["role"],
+                player["shirt_number"],
+                player["left_on"],
+                player["squad_attribution"]["revision_id"],
+            ]),
+            expected,
+            "{step}"
+        );
+    }
+}
+
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_player_carries_what_the_source_says_and_its_attribution(pool: PgPool) {
     let app = App::new(pool).await;
@@ -365,6 +542,7 @@ async fn every_read_revalidates_with_its_etag(pool: PgPool) {
         "/v1/seasons".to_owned(),
         format!("/v1/seasons/{season}/clubs"),
         format!("/v1/seasons/{season}/matchdays"),
+        format!("/v1/seasons/{season}/players"),
         format!("/v1/clubs/{}", club.as_str().expect("id")),
         "/v1/players?limit=1".to_owned(),
         format!("/v1/players/{}", player.as_str().expect("id")),
@@ -543,6 +721,7 @@ async fn unknown_ids_are_not_found_and_malformed_ones_are_bad_requests(pool: PgP
         "/v1/clubs/{}",
         "/v1/seasons/{}/clubs",
         "/v1/seasons/{}/matchdays",
+        "/v1/seasons/{}/players",
     ] {
         for (id, status) in [
             (MISSING, StatusCode::NOT_FOUND),
@@ -567,6 +746,7 @@ async fn reads_come_from_the_replica(pool: PgPool) {
          CREATE TABLE stalled.clubs (LIKE public.clubs);
          CREATE TABLE stalled.season_clubs (LIKE public.season_clubs);
          CREATE TABLE stalled.matchdays (LIKE public.matchdays);
+         CREATE TABLE stalled.squad_members (LIKE public.squad_members);
          CREATE TABLE stalled.players (LIKE public.players);",
     )
     .execute(&pool)
@@ -601,6 +781,7 @@ async fn reads_come_from_the_replica(pool: PgPool) {
     for uri in [
         format!("/v1/seasons/{season}/clubs"),
         format!("/v1/seasons/{season}/matchdays"),
+        format!("/v1/seasons/{season}/players"),
         format!("/v1/clubs/{club}"),
         format!("/v1/players/{player}"),
     ] {
@@ -615,6 +796,7 @@ async fn every_read_is_unavailable_without_its_database() {
         "/v1/seasons".to_owned(),
         format!("/v1/seasons/{MISSING}/clubs"),
         format!("/v1/seasons/{MISSING}/matchdays"),
+        format!("/v1/seasons/{MISSING}/players"),
         format!("/v1/clubs/{MISSING}"),
         "/v1/players".to_owned(),
         format!("/v1/players/{MISSING}"),

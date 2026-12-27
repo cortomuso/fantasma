@@ -105,7 +105,7 @@ try {
     assert.equal(await tab.evaluate('JSON.stringify([location.href, document.cookie, { ...localStorage }, { ...sessionStorage }])'),
       JSON.stringify([`${app}/`, '', {}, {}]))
   })
-  const lineup = 'Lineup: Goalkeeper 2, Defender 2, Defender 3, Defender 4, Defender 5, Midfielder 2, Midfielder 3, Midfielder 4, Forward 2, Forward 3, Forward 4'
+  const lineup = 'Lineup: Goalkeeper 10, Defender 2, Defender 3, Defender 4, Defender 10, Midfielder 2, Midfielder 3, Midfielder 10, Forward 2, Forward 3, Forward 10'
   await step('a lineup is submitted and read back', async () => {
     await tab.click('Submit a 4-3-3')
     await tab.text(lineup)

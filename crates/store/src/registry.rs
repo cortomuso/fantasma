@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgExecutor};
 use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
@@ -87,6 +87,20 @@ pub struct Stored<T> {
     pub source: Source,
     pub licence: Licence,
     pub value: T,
+}
+
+/// A player of a season at their current club, or at the last one when they have left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeasonPlayer {
+    pub player: Stored<Player>,
+    pub club_id: Uuid,
+    pub role: Position,
+    pub shirt_number: Option<i16>,
+    pub left_on: Option<Date>,
+    pub squad_source: Source,
+    pub squad_licence: Licence,
+    /// The revision of the club's page the squad was read from.
+    pub squad_revision_id: i64,
 }
 
 /// A season as one source publishes it: its competition, the clubs entered and the players listed.
@@ -721,6 +735,24 @@ impl Db {
         ))
     }
 
+    /// Every player of a season's squads, by name, or `None` when there is no such season.
+    pub async fn season_players(
+        &self,
+        season_id: Uuid,
+    ) -> Result<Option<Vec<SeasonPlayer>>, Error> {
+        let players = season_players(self.read(), season_id, None).await?;
+        if players.is_empty() {
+            let exists = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT FROM seasons WHERE id = $1) AS "exists!""#,
+                season_id,
+            )
+            .fetch_one(self.read())
+            .await?;
+            return Ok(exists.then_some(players));
+        }
+        Ok(Some(players))
+    }
+
     pub async fn club(&self, id: Uuid) -> Result<Option<Stored<Club>>, Error> {
         let row = sqlx::query!(
             r#"SELECT id, name, source AS "source: Source", source_id, licence AS "licence: Licence"
@@ -792,6 +824,57 @@ impl Db {
         .await?;
         Ok(row.map(Stored::from))
     }
+}
+
+/// The players of the season's squads by name, or only `player_id`, each once. The squad that counts
+/// is one they have not left, else the one they left last. Between two, it is the one they joined
+/// last.
+pub(crate) async fn season_players(
+    executor: impl PgExecutor<'_>,
+    season_id: Uuid,
+    player_id: Option<Uuid>,
+) -> Result<Vec<SeasonPlayer>, Error> {
+    let rows = sqlx::query!(
+        r#"SELECT players.id, players.name, players.date_of_birth,
+                  players.position AS "position: Position", players.source AS "source: Source",
+                  players.source_id, players.licence AS "licence: Licence",
+                  squad.club_id, squad.role AS "role: Position", squad.shirt_number, squad.left_on,
+                  squad.source AS "squad_source: Source",
+                  squad.licence AS "squad_licence: Licence", squad.revision_id
+           FROM (SELECT DISTINCT ON (player_id) * FROM squad_members
+                 WHERE season_id = $1 AND ($2::uuid IS NULL OR player_id = $2)
+                 ORDER BY player_id, left_on DESC NULLS FIRST, joined_on DESC NULLS LAST, club_id
+                ) AS squad
+           JOIN players ON players.id = squad.player_id
+           ORDER BY players.name, players.id"#,
+        season_id,
+        player_id,
+    )
+    .fetch_all(executor)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| SeasonPlayer {
+            player: Stored {
+                id: row.id,
+                source: row.source,
+                licence: row.licence,
+                value: Player {
+                    source_id: row.source_id,
+                    name: row.name,
+                    date_of_birth: row.date_of_birth,
+                    position: row.position,
+                },
+            },
+            club_id: row.club_id,
+            role: row.role,
+            shirt_number: row.shirt_number,
+            left_on: row.left_on,
+            squad_source: row.squad_source,
+            squad_licence: row.squad_licence,
+            squad_revision_id: row.revision_id,
+        })
+        .collect())
 }
 
 async fn upsert_competition(
