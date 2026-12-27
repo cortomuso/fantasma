@@ -1,0 +1,14 @@
+[book]
+title = "Fantasma"
+description = "Write a fantacalcio app or run a server."
+language = "en"
+
+[build]
+build-dir = "../target/docs"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/cortomuso/fantasma"
+
+[output.html.print]
+enable = false

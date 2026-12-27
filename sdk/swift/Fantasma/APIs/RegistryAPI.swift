@@ -10,7 +10,8 @@ import Foundation
 open class RegistryAPI {
 
     /**
-
+     Every player of the registry, of any season.
+     
      - parameter after: (query) The &#x60;id&#x60; of the last player of the previous page. (optional)
      - parameter limit: (query)  (optional, default to 100)
      - parameter wikidata: (query) Only the player Wikidata knows by this item id, for clients that map their own ids to Wikidata. The page then holds at most one player. (optional)
@@ -22,6 +23,7 @@ open class RegistryAPI {
     }
 
     /**
+     Every player of the registry, of any season.
      - GET /v1/players
      - parameter after: (query) The &#x60;id&#x60; of the last player of the previous page. (optional)
      - parameter limit: (query)  (optional, default to 100)
@@ -54,7 +56,8 @@ open class RegistryAPI {
     }
 
     /**
-
+     The clubs of a season.
+     
      - parameter id: (path) The season 
      - parameter apiConfiguration: The configuration for the http request.
      - returns: Clubs
@@ -64,6 +67,7 @@ open class RegistryAPI {
     }
 
     /**
+     The clubs of a season.
      - GET /v1/seasons/{id}/clubs
      - parameter id: (path) The season 
      - parameter apiConfiguration: The configuration for the http request.
@@ -91,7 +95,8 @@ open class RegistryAPI {
     }
 
     /**
-
+     The matchdays of a season with their fixtures. A kick-off that is not known yet is left out.
+     
      - parameter id: (path) The season 
      - parameter apiConfiguration: The configuration for the http request.
      - returns: Matchdays
@@ -101,6 +106,7 @@ open class RegistryAPI {
     }
 
     /**
+     The matchdays of a season with their fixtures. A kick-off that is not known yet is left out.
      - GET /v1/seasons/{id}/matchdays
      - parameter id: (path) The season 
      - parameter apiConfiguration: The configuration for the http request.
@@ -128,7 +134,8 @@ open class RegistryAPI {
     }
 
     /**
-
+     The seasons a league can play.
+     
      - parameter apiConfiguration: The configuration for the http request.
      - returns: Seasons
      */
@@ -137,6 +144,7 @@ open class RegistryAPI {
     }
 
     /**
+     The seasons a league can play.
      - GET /v1/seasons
      - parameter apiConfiguration: The configuration for the http request.
      - returns: RequestBuilder<Seasons> 
@@ -160,7 +168,8 @@ open class RegistryAPI {
     }
 
     /**
-
+     A club.
+     
      - parameter id: (path) The club 
      - parameter apiConfiguration: The configuration for the http request.
      - returns: ClubView
@@ -170,6 +179,7 @@ open class RegistryAPI {
     }
 
     /**
+     A club.
      - GET /v1/clubs/{id}
      - parameter id: (path) The club 
      - parameter apiConfiguration: The configuration for the http request.
@@ -197,7 +207,8 @@ open class RegistryAPI {
     }
 
     /**
-
+     A player with their clubs.
+     
      - parameter id: (path) The player 
      - parameter apiConfiguration: The configuration for the http request.
      - returns: PlayerView
@@ -207,6 +218,7 @@ open class RegistryAPI {
     }
 
     /**
+     A player with their clubs.
      - GET /v1/players/{id}
      - parameter id: (path) The player 
      - parameter apiConfiguration: The configuration for the http request.

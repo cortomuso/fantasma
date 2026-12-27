@@ -1367,7 +1367,8 @@ open class LeaguesAPI {
     }
 
     /**
-
+     A league the caller is in, with their role and their member id.
+     
      - parameter leagueId: (path)  
      - parameter apiConfiguration: The configuration for the http request.
      - returns: LeagueView
@@ -1377,6 +1378,7 @@ open class LeaguesAPI {
     }
 
     /**
+     A league the caller is in, with their role and their member id.
      - GET /v1/leagues/{league_id}
      - Bearer Token:
        - type: http

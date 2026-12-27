@@ -402,11 +402,13 @@ async fn problem_for_bare_errors(response: Response) -> Response {
     response
 }
 
+/// Whether the process is up. It does not ask the database.
 #[utoipa::path(get, path = "/healthz", tag = "ops", responses((status = 204, description = "The process is up")))]
 async fn healthz() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
+/// Whether the server can answer requests, database included.
 #[utoipa::path(
     get,
     path = "/readyz",
@@ -487,6 +489,7 @@ static SPEC: LazyLock<(Bytes, HeaderValue)> = LazyLock::new(|| {
 /// The spec only changes with the binary, so caches may keep it briefly and revalidate by `ETag`.
 const SPEC_CACHE_CONTROL: HeaderValue = HeaderValue::from_static("public, max-age=300");
 
+/// This description of the API, for tools that generate clients.
 #[utoipa::path(
     get,
     path = "/openapi.json",

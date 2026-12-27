@@ -15,6 +15,7 @@
         "tags": [
           "oidc"
         ],
+        "summary": "The public keys that check this server's tokens.",
         "operationId": "jwks",
         "responses": {
           "200": {
@@ -34,6 +35,7 @@
         "tags": [
           "oidc"
         ],
+        "summary": "The sign-in endpoints of this server and what they support, for an OAuth library to read.",
         "operationId": "openid_configuration",
         "responses": {
           "200": {
@@ -718,6 +720,7 @@
         "tags": [
           "auth"
         ],
+        "summary": "The button of the sign-in link's page: signs in and opens a session. A link works once.",
         "operationId": "sign_in_with_magic_link",
         "requestBody": {
           "content": {
@@ -783,6 +786,7 @@
         "tags": [
           "auth"
         ],
+        "summary": "Ends this browser's session. Sessions on other devices stay.",
         "operationId": "sign_out",
         "responses": {
           "204": {
@@ -976,6 +980,7 @@
         "tags": [
           "ops"
         ],
+        "summary": "Whether the process is up. It does not ask the database.",
         "operationId": "healthz",
         "responses": {
           "204": {
@@ -989,6 +994,7 @@
         "tags": [
           "oidc"
         ],
+        "summary": "Where an app sends the browser to sign a person in. The person signs in, allows the app if they\nhave not before, and goes back to it with a code.",
         "operationId": "authorize",
         "parameters": [
           {
@@ -1105,6 +1111,7 @@
         "tags": [
           "oidc"
         ],
+        "summary": "The Allow and Deny buttons of the consent page.",
         "operationId": "consent",
         "requestBody": {
           "content": {
@@ -1229,6 +1236,7 @@
         "tags": [
           "oidc"
         ],
+        "summary": "The metadata of an application, for whoever registered it.",
         "operationId": "read_client",
         "parameters": [
           {
@@ -1422,6 +1430,7 @@
         "tags": [
           "oidc"
         ],
+        "summary": "Trades a code or a refresh token for an access token.",
         "operationId": "issue_token",
         "requestBody": {
           "content": {
@@ -1482,6 +1491,7 @@
         "tags": [
           "oidc"
         ],
+        "summary": "Who signed in: the account's id and, with the `email` scope, its address.",
         "operationId": "read_userinfo",
         "responses": {
           "200": {
@@ -1543,6 +1553,7 @@
         "tags": [
           "meta"
         ],
+        "summary": "This description of the API, for tools that generate clients.",
         "operationId": "openapi",
         "responses": {
           "200": {
@@ -1562,6 +1573,7 @@
         "tags": [
           "auth"
         ],
+        "summary": "The script of Fantasma's own pages. Apps do not need it.",
         "operationId": "passkeys_script",
         "responses": {
           "200": {
@@ -1581,6 +1593,7 @@
         "tags": [
           "ops"
         ],
+        "summary": "Whether the server can answer requests, database included.",
         "operationId": "readyz",
         "responses": {
           "204": {
@@ -1624,6 +1637,7 @@
         "tags": [
           "registry"
         ],
+        "summary": "A club.",
         "operationId": "read_club",
         "parameters": [
           {
@@ -2002,6 +2016,7 @@
         "tags": [
           "leagues"
         ],
+        "summary": "A league the caller is in, with their role and their member id.",
         "operationId": "read_league",
         "parameters": [
           {
@@ -5813,6 +5828,7 @@
         "tags": [
           "registry"
         ],
+        "summary": "Every player of the registry, of any season.",
         "operationId": "list_players",
         "parameters": [
           {
@@ -5890,6 +5906,7 @@
         "tags": [
           "registry"
         ],
+        "summary": "A player with their clubs.",
         "operationId": "read_player",
         "parameters": [
           {
@@ -6352,6 +6369,7 @@
         "tags": [
           "registry"
         ],
+        "summary": "The seasons a league can play.",
         "operationId": "list_seasons",
         "responses": {
           "200": {
@@ -6385,6 +6403,7 @@
         "tags": [
           "registry"
         ],
+        "summary": "The clubs of a season.",
         "operationId": "list_season_clubs",
         "parameters": [
           {
@@ -6450,6 +6469,7 @@
         "tags": [
           "registry"
         ],
+        "summary": "The matchdays of a season with their fixtures. A kick-off that is not known yet is left out.",
         "operationId": "list_season_matchdays",
         "parameters": [
           {

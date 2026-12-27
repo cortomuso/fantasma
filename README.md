@@ -21,13 +21,13 @@ just run serve
 just ci
 ```
 
-Released images are signed, with provenance and an SBOM. To check one:
+## Documentation
 
-```sh
-gh attestation verify oci://ghcr.io/cortomuso/fantasma:latest --repo cortomuso/fantasma
-```
+- [Write an app](docs/src/index.md)
+- [Sign people in](docs/src/sign-in.md)
+- [Run a server](docs/src/server.md)
 
-## Write a client
+`nix develop --command just docs` builds them as a site, with the API reference. Open `target/docs/index.html`.
 
 [Fantasma for Swift](sdk/swift/README.md), [Fantasma for Kotlin](sdk/kotlin/README.md) and [Fantasma for TypeScript](sdk/typescript/README.md) call the league API from an app. Any other language can use [`api/openapi.json`](api/openapi.json).
 

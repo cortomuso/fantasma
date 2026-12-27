@@ -358,6 +358,7 @@ const LIFETIME: RefreshLifetime = RefreshLifetime {
     absolute: REFRESH_ABSOLUTE,
 };
 
+/// Trades a code or a refresh token for an access token.
 #[utoipa::path(
     post,
     path = "/oauth/token",

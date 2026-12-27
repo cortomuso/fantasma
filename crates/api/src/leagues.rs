@@ -444,6 +444,7 @@ pub async fn list(
     tagged(&headers, &page, NEWEST_CACHE_CONTROL)
 }
 
+/// A league the caller is in, with their role and their member id.
 #[utoipa::path(
     get,
     path = "/v1/leagues/{league_id}",

@@ -294,6 +294,7 @@ fn credentials(
     Ok((id, token.hash()))
 }
 
+/// The metadata of an application, for whoever registered it.
 #[utoipa::path(
     get,
     path = "/oauth/register/{client_id}",

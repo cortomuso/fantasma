@@ -1,0 +1,56 @@
+name: fantasma
+
+services:
+  fantasma:
+    image: ghcr.io/cortomuso/fantasma:${FANTASMA_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:8080:8080
+    environment:
+      FANTASMA_DATABASE_URL: postgres://fantasma:fantasma@postgres/fantasma
+      FANTASMA_MIGRATE: "true"
+      FANTASMA_TRUSTED_PROXY_HOPS: 1
+      FANTASMA_PUBLIC_URL: ${FANTASMA_PUBLIC_URL:?}
+      FANTASMA_KEY_ENCRYPTION_KEY: ${FANTASMA_KEY_ENCRYPTION_KEY:?}
+      FANTASMA_SMTP_URL: ${FANTASMA_SMTP_URL:?}
+      FANTASMA_MAIL_FROM: ${FANTASMA_MAIL_FROM:?}
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fantasma
+      POSTGRES_PASSWORD: fantasma
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U fantasma
+      interval: 1s
+      retries: 60
+
+  # On your own computer: catches the emails, so that none is sent.
+  mailpit:
+    image: axllent/mailpit:v1
+    profiles: [trial]
+    ports:
+      - 127.0.0.1:8025:8025
+
+  # On a public server: gets a certificate for the domain and renews it.
+  caddy:
+    image: caddy:2-alpine
+    profiles: [production]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${FANTASMA_PUBLIC_URL} --to fantasma:8080
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    volumes:
+      - caddy:/data
+
+volumes:
+  postgres:
+  caddy:

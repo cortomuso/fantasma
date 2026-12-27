@@ -30,6 +30,7 @@
           filter = path: type:
             path != toString ./sdk
             && path != toString ./example
+            && path != toString ./docs
             && (craneLib.filterCargoSources path type
               || lib.hasSuffix ".sql" path
               || lib.hasSuffix ".json" path
@@ -93,6 +94,8 @@
             skopeo
             syft
             jq
+            mdbook
+            lychee
           ];
           env.RUST_BACKTRACE = "1";
         };

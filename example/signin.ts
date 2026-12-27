@@ -28,6 +28,7 @@ export function signOut() {
   expiry = 0
 }
 
+// ANCHOR: leave
 async function leave(): Promise<never> {
   const { authorization_endpoint } = await discover()
   const verifier = oauth.generateRandomCodeVerifier()
@@ -47,7 +48,9 @@ async function leave(): Promise<never> {
   location.assign(url)
   return new Promise(() => {})
 }
+// ANCHOR_END: leave
 
+// ANCHOR: finish
 /** Takes the token if the page was opened by the return from Fantasma, and says whether it was. */
 export async function finishSignIn(): Promise<boolean> {
   const url = new URL(location.href)
@@ -72,6 +75,7 @@ export async function finishSignIn(): Promise<boolean> {
   expiry = Date.now() + Math.max(seconds - 60, seconds / 2) * 1000
   return true
 }
+// ANCHOR_END: finish
 
 async function discover(): Promise<oauth.AuthorizationServer> {
   const response = await oauth.discoveryRequest(issuer, options)
