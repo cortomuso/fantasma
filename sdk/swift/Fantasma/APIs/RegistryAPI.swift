@@ -134,6 +134,45 @@ open class RegistryAPI {
     }
 
     /**
+     The players of a season with their club and role. A player who changed club is listed once, at the current one.
+     
+     - parameter id: (path) The season 
+     - parameter apiConfiguration: The configuration for the http request.
+     - returns: SeasonPlayers
+     */
+    open class func listSeasonPlayers(id: UUID, apiConfiguration: FantasmaAPIConfiguration = FantasmaAPIConfiguration.shared) async throws(ErrorResponse) -> SeasonPlayers {
+        return try await listSeasonPlayersWithRequestBuilder(id: id, apiConfiguration: apiConfiguration).execute().body
+    }
+
+    /**
+     The players of a season with their club and role. A player who changed club is listed once, at the current one.
+     - GET /v1/seasons/{id}/players
+     - parameter id: (path) The season 
+     - parameter apiConfiguration: The configuration for the http request.
+     - returns: RequestBuilder<SeasonPlayers> 
+     */
+    open class func listSeasonPlayersWithRequestBuilder(id: UUID, apiConfiguration: FantasmaAPIConfiguration = FantasmaAPIConfiguration.shared) -> RequestBuilder<SeasonPlayers> {
+        var localVariablePath = "/v1/seasons/{id}/players"
+        let idPreEscape = "\(APIHelper.mapValueToPathItem(id))"
+        let idPostEscape = idPreEscape.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        localVariablePath = localVariablePath.replacingOccurrences(of: "{id}", with: idPostEscape, options: .literal, range: nil)
+        let localVariableURLString = apiConfiguration.basePath + localVariablePath
+        let localVariableParameters: [String: any Sendable]? = nil
+
+        let localVariableUrlComponents = URLComponents(string: localVariableURLString)
+
+        let localVariableNillableHeaders: [String: (any Sendable)?] = [
+            :
+        ]
+
+        let localVariableHeaderParameters = APIHelper.rejectNilHeaders(localVariableNillableHeaders)
+
+        let localVariableRequestBuilder: RequestBuilder<SeasonPlayers>.Type = apiConfiguration.requestBuilderFactory.getBuilder()
+
+        return localVariableRequestBuilder.init(method: "GET", URLString: (localVariableUrlComponents?.string ?? localVariableURLString), parameters: localVariableParameters, headers: localVariableHeaderParameters, requiresAuthentication: false, apiConfiguration: apiConfiguration)
+    }
+
+    /**
      The seasons a league can play.
      
      - parameter apiConfiguration: The configuration for the http request.

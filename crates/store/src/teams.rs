@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::changes::{Change, record};
 use crate::leagues::{has_season, lock, lock_with_teams, permitted};
+use crate::registry::season_players;
 use crate::{Db, Error, Position, Refusal, Role};
 
 /// A member's team for a league season.
@@ -159,14 +160,10 @@ impl Db {
         if let Err(refusal) = permitted(caller, Role::runs_the_league) {
             return Ok(Err(refusal));
         }
-        // A player in two clubs' squads at once takes the role of the one they joined last.
         let Some(team) = sqlx::query!(
             r#"SELECT (SELECT document::text FROM league_rules WHERE league_season_id = $2
                        ORDER BY version DESC LIMIT 1) AS "rules!",
-                      (SELECT role FROM squad_members
-                       WHERE season_id = league_seasons.season_id AND player_id = $4
-                         AND left_on IS NULL
-                       ORDER BY joined_on DESC NULLS LAST LIMIT 1) AS "role: Position",
+                      league_seasons.season_id,
                       EXISTS (SELECT FROM roster_entries
                               WHERE league_season_id = $2 AND player_id = $4
                                 AND released_at IS NULL) AS "taken!",
@@ -189,7 +186,12 @@ impl Db {
         if team.frozen {
             return Ok(Err(Refusal::Frozen(team_id)));
         }
-        let Some(role) = team.role else {
+        let listed = season_players(&mut *tx, team.season_id, Some(purchase.player_id)).await?;
+        let Some(role) = listed
+            .first()
+            .filter(|player| player.left_on.is_none())
+            .map(|player| player.role)
+        else {
             return Ok(Ok(Bought::NotInSquads));
         };
         if team.taken {

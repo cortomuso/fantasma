@@ -100,9 +100,11 @@ async function section(league: LeagueView): Promise<HTMLElement> {
   const team = (await leagues.listTeams(at)).teams.find(({ memberId }) => memberId === league.memberId)
   if (!team) return show('You have no team in this league.')
   const where = { ...at, teamId: team.id, matchday: next.number }
-  const [{ roster }, lineup] = await Promise.all([leagues.readTeam(where), leagues.readLineup(where)])
-  const players = await Promise.all(roster.map(({ playerId }) => registry.readPlayer({ id: playerId })))
+  const [{ roster }, lineup, { players }] = await Promise.all([
+    leagues.readTeam(where), leagues.readLineup(where), registry.listSeasonPlayers({ id: season.seasonId }),
+  ])
   const names = new Map(players.map(({ id, name }) => [id, name]))
+  const nameOf = (id: string) => names.get(id) ?? 'a player in no squad'
 
   const first = (role: Position, count: number) =>
     roster.filter((entry) => entry.role === role).slice(0, count).map(({ playerId }) => playerId)
@@ -116,10 +118,10 @@ async function section(league: LeagueView): Promise<HTMLElement> {
   return show(
     element('h3', `${team.name}, matchday ${next.number}`),
     element('p', lineup.status === 'visible'
-      ? `Lineup: ${lineup.starters.map((id) => names.get(id) ?? 'a player you sold').join(', ')}`
+      ? `Lineup: ${lineup.starters.map(nameOf).join(', ')}`
       : 'No lineup yet.'),
     submit,
-    element('ul', ...roster.map(({ playerId, role }) => element('li', `${names.get(playerId)}, ${role}`))),
+    element('ul', ...roster.map(({ playerId, role }) => element('li', `${nameOf(playerId)}, ${role}`))),
   )
 }
 
@@ -133,19 +135,10 @@ async function createDemo() {
   const team = await leagues.createTeam({ ...at, newTeam: { name: 'Demo United' } })
 
   const wanted: Record<Position, number> = { goalkeeper: 3, defender: 8, midfielder: 8, forward: 6 }
-  let after: string | undefined
-  do {
-    const page = await registry.listPlayers({ after, limit: 500 })
-    for (const { id: playerId, position } of page.players) {
-      if (!position || !wanted[position]) continue
-      try {
-        await leagues.buyPlayer({ ...at, teamId: team.id, newPurchase: { playerId, price: 1 } })
-        wanted[position] -= 1
-      } catch (error) {
-        // The registry has players of every season. One who is not in this season cannot be bought.
-        if (!(error instanceof ResponseError) || error.response.status !== 400) throw error
-      }
-    }
-    after = page.next ? page.players.at(-1)?.id : undefined
-  } while (after && Object.values(wanted).some(Boolean))
+  const { players } = await registry.listSeasonPlayers({ id: season.id })
+  for (const { id: playerId, role, leftOn } of players) {
+    if (leftOn || !wanted[role]) continue
+    await leagues.buyPlayer({ ...at, teamId: team.id, newPurchase: { playerId, price: 1 } })
+    wanted[role] -= 1
+  }
 }

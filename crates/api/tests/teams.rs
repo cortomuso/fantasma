@@ -465,6 +465,65 @@ async fn the_owner_records_a_purchase_and_the_team_counts_it(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
+async fn a_purchase_takes_the_role_the_season_lists(pool: PgPool) {
+    let s = setup(pool).await;
+    let created = json(s.create(&s.owner, json!({"name": "Real Mario"})).await).await;
+    let team = created["id"].as_str().expect("id");
+    for name in [
+        "later", "earlier", "same day", "undated", "one club", "gone",
+    ] {
+        s.sign(name, "defender").await;
+    }
+    sqlx::raw_sql(
+        "INSERT INTO clubs (name, source, source_id, licence)
+         VALUES ('Milan', 'wikidata', 'Q1543', 'CC0-1.0');
+         INSERT INTO season_clubs (season_id, club_id, source, licence)
+         SELECT seasons.id, clubs.id, 'wikidata', 'CC0-1.0' FROM seasons, clubs
+         WHERE clubs.name = 'Milan';
+         UPDATE squad_members SET joined_on = '2026-09-02' FROM players
+         WHERE players.id = player_id AND players.name IN ('later', 'earlier', 'same day');
+         INSERT INTO squad_members (season_id, club_id, player_id, role, joined_on, revision_id,
+                                    source, licence)
+         SELECT seasons.id, clubs.id, players.id, 'forward', joined.day::date, 2, 'wikidata',
+                'CC0-1.0'
+         FROM seasons, clubs, players
+              JOIN (VALUES ('later', '2026-09-03'), ('earlier', '2026-09-01'),
+                           ('same day', '2026-09-02'), ('undated', NULL)) AS joined (name, day)
+                   ON joined.name = players.name
+         WHERE clubs.name = 'Milan';
+         UPDATE squad_members SET left_on = '2026-09-04' FROM players
+         WHERE players.id = player_id AND players.name = 'gone';",
+    )
+    .execute(s.app.db.write())
+    .await
+    .expect("Milan's squad");
+    let season = s.app.get("/v1/seasons", None).await;
+    let season = json(season).await["seasons"][0]["id"].clone();
+    let uri = format!("/v1/seasons/{}/players", season.as_str().expect("id"));
+    let listed = json(s.app.get(&uri, None).await).await;
+    let listed = listed["players"].as_array().expect("players");
+    assert_eq!(listed.len(), 6);
+
+    for player in listed {
+        let name = player["name"].as_str().expect("name");
+        match name {
+            "later" => assert_eq!(player["role"], "forward"),
+            "earlier" => assert_eq!(player["role"], "defender"),
+            _ => {}
+        }
+        let body = json!({"player_id": player["id"], "price": 1});
+        let response = s.buy(&s.owner, team, body).await;
+        if name == "gone" {
+            assert_eq!(player["left_on"], "2026-09-04");
+            assert_problem(response, StatusCode::BAD_REQUEST).await;
+        } else {
+            assert_eq!(response.status(), StatusCode::CREATED, "{name}");
+            assert_eq!(json(response).await["role"], player["role"], "{name}");
+        }
+    }
+}
+
+#[sqlx::test(migrator = "fantasma_store::MIGRATOR")]
 async fn a_refused_purchase_says_which_rule_it_breaks(pool: PgPool) {
     let s = setup(pool).await;
     let luigis = json(s.create(&s.member, json!({"name": "Luigi United"})).await).await;

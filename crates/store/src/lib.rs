@@ -60,8 +60,8 @@ pub use passkeys::{Added, Ceremony, MAX_PASSKEYS, Passkey, PasskeyCredential};
 pub use refresh::{ActiveRefresh, RefreshGrant, RefreshLifetime, Rotation};
 pub use registry::{
     CalendarImport, Club, Competition, Fixture, Licence, Matchday, Member, Player, PlayerKey,
-    Position, SavedCalendar, SavedSeason, SavedSquads, Season, SeasonImport, Source, Squad,
-    SquadImport, Stored, Written,
+    Position, SavedCalendar, SavedSeason, SavedSquads, Season, SeasonImport, SeasonPlayer, Source,
+    Squad, SquadImport, Stored, Written,
 };
 
 pub use rules::{Published, RulesVersion};

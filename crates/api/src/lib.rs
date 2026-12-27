@@ -152,6 +152,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(registry::seasons))
         .routes(routes!(registry::season_clubs))
         .routes(routes!(registry::season_matchdays))
+        .routes(routes!(registry::season_players))
         .routes(routes!(registry::club))
         .routes(routes!(registry::players))
         .routes(routes!(registry::player))

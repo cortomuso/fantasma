@@ -3,7 +3,9 @@ use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use fantasma_store::{Club, Competition, Db, Licence, Matchday, Player, Season, Source, Stored};
+use fantasma_store::{
+    Club, Competition, Db, Licence, Matchday, Player, Season, SeasonPlayer, Source, Stored,
+};
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 use utoipa::{IntoParams, ToSchema};
@@ -131,6 +133,19 @@ pub struct MatchdayAttribution {
     licence: &'static str,
 }
 
+/// Who published a club's squad and under which licence.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SquadAttribution {
+    #[schema(example = "itwiki")]
+    source: &'static str,
+    /// The revision of the source's page that lists the squad. For `itwiki` the page to credit is
+    /// `https://it.wikipedia.org/w/index.php?oldid=` followed by this number.
+    #[schema(example = 153_816_895)]
+    revision_id: i64,
+    #[schema(example = "CC-BY-SA-4.0")]
+    licence: &'static str,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Position {
@@ -188,6 +203,57 @@ impl From<Stored<Player>> for PlayerView {
             date_of_birth: player.date_of_birth,
             position: player.position.map(Position::from),
             attribution: Attribution::new(source, player.source_id, licence),
+        }
+    }
+}
+
+/// A player in the squads of a season.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeasonPlayerView {
+    #[schema(value_type = String, format = "uuid")]
+    id: Uuid,
+    #[schema(example = "Lautaro Martínez")]
+    name: String,
+    #[schema(value_type = Option<String>, format = Date)]
+    date_of_birth: Option<Date>,
+    /// The club they play for, or the last one when `left_on` is set.
+    #[schema(value_type = String, format = "uuid")]
+    club_id: Uuid,
+    /// The role for the season, which a team that buys the player now gets.
+    role: Position,
+    shirt_number: Option<i16>,
+    /// The day they left the club, when they are in no squad of the season any more. No team can
+    /// buy them then.
+    #[schema(value_type = Option<String>, format = Date)]
+    left_on: Option<Date>,
+    /// Attributes the name and the date of birth.
+    attribution: Attribution,
+    /// Attributes the club, the role, the shirt number and the day they left.
+    squad_attribution: SquadAttribution,
+}
+
+impl From<SeasonPlayer> for SeasonPlayerView {
+    fn from(listed: SeasonPlayer) -> Self {
+        let Stored {
+            id,
+            source,
+            licence,
+            value: player,
+        } = listed.player;
+        Self {
+            id,
+            name: player.name,
+            date_of_birth: player.date_of_birth,
+            club_id: listed.club_id,
+            role: listed.role.into(),
+            shirt_number: listed.shirt_number,
+            left_on: listed.left_on,
+            attribution: Attribution::new(source, player.source_id, licence),
+            squad_attribution: SquadAttribution {
+                source: source_name(listed.squad_source),
+                revision_id: listed.squad_revision_id,
+                licence: licence_name(listed.squad_licence),
+            },
         }
     }
 }
@@ -303,6 +369,11 @@ pub struct Matchdays {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+pub struct SeasonPlayers {
+    players: Vec<SeasonPlayerView>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
 pub struct PlayersPage {
     players: Vec<PlayerView>,
     /// The path of the next page, or null on the last one. To ask for it by parameters, pass the
@@ -410,6 +481,36 @@ pub async fn season_matchdays(
         .ok_or_else(not_found)?;
     let matchdays = matchdays.into_iter().map(MatchdayView::from).collect();
     Ok(reply(&headers, &Matchdays { matchdays }))
+}
+
+/// The players of a season with their club and role. A player who changed club is listed once, at
+/// the current one.
+#[utoipa::path(
+    get,
+    path = "/v1/seasons/{id}/players",
+    operation_id = "list_season_players",
+    tag = "registry",
+    params(("id" = String, Path, format = "uuid", description = "The season")),
+    responses(
+        (status = 200, description = "Every player of the season by name; empty until its squads are imported", body = SeasonPlayers),
+        (status = 304, description = "The cached copy is current"),
+        (status = 400, description = "The id is not a uuid", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such season", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The registry is unavailable", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn season_players(
+    State(db): State<Db>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Response, Problem> {
+    let players = db
+        .season_players(id(path)?)
+        .await
+        .map_err(|error| unavailable(&error))?
+        .ok_or_else(not_found)?;
+    let players = players.into_iter().map(SeasonPlayerView::from).collect();
+    Ok(reply(&headers, &SeasonPlayers { players }))
 }
 
 /// A club.

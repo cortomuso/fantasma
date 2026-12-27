@@ -6529,6 +6529,72 @@
           }
         }
       }
+    },
+    "/v1/seasons/{id}/players": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "The players of a season with their club and role. A player who changed club is listed once, at\nthe current one.",
+        "operationId": "list_season_players",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The season",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every player of the season by name; empty until its squads are imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonPlayers"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The cached copy is current"
+          },
+          "400": {
+            "description": "The id is not a uuid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such season",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10763,6 +10829,81 @@
           }
         }
       },
+      "SeasonPlayerView": {
+        "type": "object",
+        "description": "A player in the squads of a season.",
+        "required": [
+          "id",
+          "name",
+          "club_id",
+          "role",
+          "attribution",
+          "squad_attribution"
+        ],
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/Attribution",
+            "description": "Attributes the name and the date of birth."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The club they play for, or the last one when `left_on` is set."
+          },
+          "date_of_birth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day they left the club, when they are in no squad of the season any more. No team can\nbuy them then."
+          },
+          "name": {
+            "type": "string",
+            "example": "Lautaro Martínez"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Position",
+            "description": "The role for the season, which a team that buys the player now gets."
+          },
+          "shirt_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "squad_attribution": {
+            "$ref": "#/components/schemas/SquadAttribution",
+            "description": "Attributes the club, the role, the shirt number and the day they left."
+          }
+        }
+      },
+      "SeasonPlayers": {
+        "type": "object",
+        "required": [
+          "players"
+        ],
+        "properties": {
+          "players": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeasonPlayerView"
+            }
+          }
+        }
+      },
       "SeasonView": {
         "type": "object",
         "required": [
@@ -10879,6 +11020,31 @@
           "redirect": {
             "type": "string",
             "description": "Where the browser goes next."
+          }
+        }
+      },
+      "SquadAttribution": {
+        "type": "object",
+        "description": "Who published a club's squad and under which licence.",
+        "required": [
+          "source",
+          "revision_id",
+          "licence"
+        ],
+        "properties": {
+          "licence": {
+            "type": "string",
+            "example": "CC-BY-SA-4.0"
+          },
+          "revision_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision of the source's page that lists the squad. For `itwiki` the page to credit is\n`https://it.wikipedia.org/w/index.php?oldid=` followed by this number.",
+            "example": 153816895
+          },
+          "source": {
+            "type": "string",
+            "example": "itwiki"
           }
         }
       },

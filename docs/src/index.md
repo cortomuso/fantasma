@@ -30,7 +30,7 @@ The rest of this page uses TypeScript, from the example's [`app.ts`](https://git
 {{#include ../../example/app.ts:configure}}
 ```
 
-The registry has the seasons, clubs, players and matchdays, and is the same for every league. You can read it without a token.
+The registry has the seasons, clubs, players and matchdays, and is the same for every league. You can read it without a token. [One request](api.md#get-v1seasonsidplayers) gives every player of a season with club and role, for an auction or a lineup screen.
 
 ## Show a team and submit a lineup
 
