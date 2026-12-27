@@ -97,6 +97,9 @@
             jq
             mdbook
             lychee
+            opentofu
+            dnsutils
+            curl
           ];
           env.RUST_BACKTRACE = "1";
         };

@@ -17,6 +17,10 @@ lint: pg
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo sqlx prepare --workspace --check -- --all-targets --locked
     typos
+    tofu -chdir=deploy/tofu fmt -check
+    tofu -chdir=deploy/tofu init -backend=false -input=false -lockfile=readonly >/dev/null
+    tofu -chdir=deploy/tofu validate
+    tofu -chdir=deploy/tofu test
     git ls-files -z '*.sh' | xargs -0 shellcheck --severity warning
     ! git grep -nIE '\b(TODO|FIXME|XXX)\b' -- ':!justfile' ':!.github'
 
@@ -77,6 +81,11 @@ example mode="browse":
 # Builds the documentation in target/docs and checks its links. `just docs run` runs the commands of its pages against the image.
 docs mode="build":
     docs/{{mode}}.sh
+
+# `settings` prints what the settings note needs from UpCloud, with a password. `just infra staging destroy` deletes staging.
+# Creates the server, the database and the load balancer on UpCloud, or changes them. It shows the plan and asks first.
+infra env action="apply":
+    @scripts/infra.sh {{env}} {{action}}
 
 # Sets up the server of prod or staging, or brings it up to date. Send it the settings on stdin.
 host env:
