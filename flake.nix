@@ -105,9 +105,16 @@
             swiftpm
             nodejs
             typescript
+            jdk_headless
+            gradle
+            gnupg
+            curl
+            zip
           ];
           # The oldest Node the TypeScript SDK says it runs on.
           env.OLDEST_NODE = lib.getExe pkgs.nodejs-slim_22;
+          # The oldest Java the Kotlin SDK says it runs on.
+          env.OLDEST_JAVA = lib.getExe' pkgs.jre8_headless "java";
         };
       });
 }

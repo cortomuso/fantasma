@@ -1,0 +1,39 @@
+--- a/jvm-common/infrastructure/Serializer.kt.mustache
++++ b/jvm-common/infrastructure/Serializer.kt.mustache
+@@ -206,6 +206,7 @@
+             encodeDefaults = true
+             ignoreUnknownKeys = true
+             isLenient = true
++            explicitNulls = false
+ 
+             apply(kotlinxSerializationJsonConfiguration)
+         }
+--- a/oneof_class.mustache
++++ b/oneof_class.mustache
+@@ -128,6 +128,9 @@
+     {{^nonPublicApi}}{{#explicitApi}}public {{/explicitApi}}{{/nonPublicApi}} value class {{#fnToOneOfWrapperName}}{{mappingName}}{{/fnToOneOfWrapperName}}(val value: {{modelName}}) : {{classname}}
+ 
+ {{/discriminator.mappedModels}}
++    /** A variant this SDK does not know, sent by a newer server. */
++    @JvmInline
++    value class Unknown(val value: JsonObject) : {{classname}}
+ }
+ 
+ {{#nonPublicApi}}internal {{/nonPublicApi}}{{^nonPublicApi}}{{#explicitApi}}public {{/explicitApi}}{{/nonPublicApi}}object {{classname}}Serializer : KSerializer<{{classname}}> {
+@@ -143,6 +146,7 @@
+                 JsonObject(jsonMap)
+             }
+ {{/discriminator.mappedModels}}
++            is {{classname}}.Unknown -> value.value
+         }
+         encoder.encodeJsonElement(jsonObject)
+     }
+@@ -161,7 +165,7 @@
+                 {{classname}}.{{#fnToOneOfWrapperName}}{{mappingName}}{{/fnToOneOfWrapperName}}(decoded)
+             }
+ {{/discriminator.mappedModels}}
+-            else -> throw SerializationException("Unknown {{classname}} {{discriminator.propertyBaseName}}: $discriminatorValue")
++            else -> {{classname}}.Unknown(element)
+         }
+     }
+ }
