@@ -90,6 +90,8 @@ jobs:
           cargo-key: image
       - name: Image within budget, container becomes ready
         run: nix develop --command just smoke
+      - name: A browser signs in to the example and submits a lineup
+        run: nix develop --command just example
 
   # Always runs, so that ci-ok can require it. Without a change to the SDK it ends after the diff.
   sdk:

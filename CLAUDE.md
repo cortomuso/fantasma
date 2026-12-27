@@ -17,6 +17,7 @@ just smoke      # static musl image via crane: size budget, readiness, /readyz p
 just ci         # all of the above
 just sdk        # generates sdk/ from api/openapi.json; run it after `just openapi`
 just sdk-test   # the Swift SDK against a mock server
+just example    # a headless Chrome signs in to example/ and submits a lineup, against the image
 just release    # opens the release PR; merging it tags, publishes and signs the image
 ```
 
