@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::LeagueFile;
 use crate::auth::unavailable;
+use crate::document::AnyObject;
 use crate::leagues::{LeagueView, MAX_DISPLAY_NAME, WRITE, database, private, problem, trimmed};
 use crate::limits::MAX_LEAGUE_FILE_BYTES;
 use crate::oidc::bearer_account;
@@ -299,7 +300,7 @@ async fn read(
     operation_id = "import_league",
     tag = "leagues",
     params(ImportQuery),
-    request_body(content = Object, description = "A league file in the format of `/schemas/league/v1.json`, up to 16 MiB", content_type = "application/json"),
+    request_body(content = inline(AnyObject), description = "A league file in the format of `/schemas/league/v1.json`, up to 16 MiB", content_type = "application/json"),
     security(("bearer" = ["leagues:write"])),
     responses(
         (status = 200, description = "The caller imported this file before; the league it made", body = LeagueView),

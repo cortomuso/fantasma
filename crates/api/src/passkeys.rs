@@ -48,7 +48,7 @@ pub struct Challenge {
     #[schema(value_type = String, format = "uuid")]
     ceremony: Uuid,
     /// `{"publicKey": …}` for `navigator.credentials`, binary fields as unpadded base64url.
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, Object>, additional_properties)]
     options: serde_json::Value,
 }
 
@@ -57,7 +57,7 @@ pub struct PasskeySignIn {
     #[schema(value_type = String, format = "uuid")]
     ceremony: Uuid,
     /// The `PublicKeyCredential` from `navigator.credentials.get`, binary fields as base64url.
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, Object>, additional_properties)]
     credential: serde_json::Value,
     /// Where to go after signing in: an authorization request starting with `/oauth/authorize?`,
     /// or `/account`.
@@ -79,7 +79,7 @@ pub struct NewPasskey {
     #[schema(example = "Phone")]
     name: String,
     /// The `PublicKeyCredential` from `navigator.credentials.create`, binary fields as base64url.
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, Object>, additional_properties)]
     credential: serde_json::Value,
 }
 

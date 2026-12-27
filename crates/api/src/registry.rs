@@ -66,7 +66,7 @@ impl TryFrom<String> for WikidataId {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PlayersQuery {
-    /// The last player of the previous page; follow `next` rather than building it.
+    /// The `id` of the last player of the previous page.
     #[param(value_type = Option<String>, format = "uuid")]
     after: Option<Uuid>,
     #[serde(default)]
@@ -305,7 +305,8 @@ pub struct Matchdays {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PlayersPage {
     players: Vec<PlayerView>,
-    /// The next page, or null on the last one.
+    /// The path of the next page, or null on the last one. To ask for it by parameters, pass the
+    /// `id` of the last player here as `after`.
     #[schema(example = "/v1/players?after=01a276f3-8119-7034-859e-f616a38255da&limit=100")]
     next: Option<String>,
 }
