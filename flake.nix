@@ -103,8 +103,11 @@
             openapi-generator-cli
             swift
             swiftpm
-            nodejs-slim
+            nodejs
+            typescript
           ];
+          # The oldest Node the TypeScript SDK says it runs on.
+          env.OLDEST_NODE = lib.getExe pkgs.nodejs-slim_22;
         };
       });
 }
