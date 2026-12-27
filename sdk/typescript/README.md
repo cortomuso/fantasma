@@ -119,5 +119,5 @@ A page of any origin can call the league API and the token endpoint. There is no
 
 - Leave `credentials` out of the `Configuration`. The league API takes the token, never a cookie, and a browser refuses the answer to a request with `credentials: 'include'`.
 - Add no request headers. The server accepts `Authorization`, `Content-Type` and `If-None-Match` from a page.
-- Of the headers outside the browser's basic ones, a page can read only `ETag`. After a 429 it cannot read `Retry-After`, so wait and slow down by yourself.
+- Of the headers outside the browser's basic ones, a page can read `ETag` and `Retry-After`. After a 429, wait the seconds in `Retry-After`.
 - Register the app as a public client before you ship it. A page cannot call `/oauth/register`.

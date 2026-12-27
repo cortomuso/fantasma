@@ -184,6 +184,7 @@ async fn one_client_cannot_crowd_out_the_rest(pool: PgPool) {
     let other = app.public_client().await;
     let token = |client_id: uuid::Uuid| {
         Request::post("/oauth/token")
+            .header(header::ORIGIN, "https://app.example")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Body::from(format!(
                 "grant_type=authorization_code&code=nope&client_id={client_id}"
@@ -203,6 +204,11 @@ async fn one_client_cannot_crowd_out_the_rest(pool: PgPool) {
     };
     assert!(served >= 1000, "the whole burst is served first: {served}");
     assert!(limited.headers().contains_key(header::RETRY_AFTER));
+    assert_eq!(
+        limited.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
+        "etag,retry-after",
+        "a web app can read how long to wait"
+    );
     assert_eq!(json(limited).await["error"], "slow_down");
     let fine = send(&server, None, token(other.id)).await;
     assert_eq!(
