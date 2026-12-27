@@ -103,3 +103,33 @@ jobs:
         env:
           VERSION: ${{ needs.tag.outputs.version }}
         run: nix develop .#sdk --command sdk/typescript/publish.sh "$VERSION"
+
+  # The repository variable MAVEN_PUBLISH turns it on, once Maven Central knows the namespace and the signing key.
+  maven:
+    needs: tag
+    if: needs.tag.outputs.version != '' && vars.MAVEN_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    # Maven Central can take half an hour to publish.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build the Kotlin SDK
+        run: |
+          mkdir "$RUNNER_TEMP/maven"
+          nix develop .#sdk --command sdk/kotlin/pack.sh "$RUNNER_TEMP/maven"
+      - name: Sign it
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: nix develop .#sdk --command sdk/kotlin/sign.sh "$RUNNER_TEMP/maven"
+      - name: Publish it
+        env:
+          VERSION: ${{ needs.tag.outputs.version }}
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: nix develop .#sdk --command sdk/kotlin/publish.sh "$RUNNER_TEMP/maven" "$VERSION"

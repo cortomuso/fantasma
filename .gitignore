@@ -9,3 +9,7 @@
 Package.resolved
 /sdk/swift/test/Sources/Readme/
 /sdk/typescript/src/
+/sdk/kotlin/src/
+.gradle/
+.kotlin/
+/sdk/kotlin/build/
