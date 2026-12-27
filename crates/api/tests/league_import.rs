@@ -5,16 +5,14 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use axum::response::Response;
 use common::{access_token, assert_problem, json, text};
 use fantasma_api::Limits;
 use league::many::league;
-use league::played::{a_played_league, each, list, versions};
+use league::played::{IMPORT, a_played_league, each, list, versions};
 use league::{Setup, classic, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-const IMPORT: &str = "/v1/leagues/import";
 const REFUSED: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 const PATIENT: Duration = Duration::from_secs(60);
 
@@ -45,43 +43,7 @@ fn edited(file: &Value, edit: impl FnOnce(&mut Value)) -> Value {
     file
 }
 
-/// Where the league and its first season are.
-struct Moved {
-    league: String,
-    season: String,
-}
-
 impl Setup {
-    async fn import(&self, token: &str, query: &str, file: &Value) -> Response {
-        self.call(
-            Method::POST,
-            &format!("{IMPORT}{query}"),
-            token,
-            Some(file.clone()),
-        )
-        .await
-    }
-
-    /// Imports the file as Mario's seat.
-    async fn moved(&self, token: &str, file: &Value) -> Moved {
-        let response = self.import(token, "?seat=m1", file).await;
-        let status = response.status();
-        let body = text(response).await;
-        assert_eq!(status, StatusCode::CREATED, "{body}");
-        let league: Value = serde_json::from_str(&body).expect("league");
-        let league = format!("/v1/leagues/{}", league["id"].as_str().expect("id"));
-        let seasons = self.get(token, &format!("{league}/seasons")).await;
-        let season = seasons["seasons"][0]["id"].as_str().expect("season");
-        Moved {
-            season: format!("{league}/seasons/{season}"),
-            league,
-        }
-    }
-
-    async fn export_of(&self, token: &str, league: &str) -> Value {
-        self.get(token, &format!("{league}/export")).await
-    }
-
     /// What the season has at `path`, with the names of the teams for their ids.
     async fn by_name(&self, token: &str, season: &str, path: &str) -> Value {
         let teams = self.get(token, &format!("{season}/teams")).await;

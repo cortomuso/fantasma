@@ -1672,7 +1672,7 @@
         "tags": [
           "leagues"
         ],
-        "summary": "Joins the league an invite code belongs to.",
+        "summary": "Joins the league an invite code belongs to, as a new member or, with a code for a seat, as the\nmember whose seat it is.",
         "operationId": "accept_invite",
         "requestBody": {
           "content": {
@@ -1712,7 +1712,7 @@
             "description": "The token lacks `leagues:write`"
           },
           "404": {
-            "description": "The code is unknown, expired, revoked or used up",
+            "description": "The code is unknown, expired, revoked or used up, or its seat is taken or gone",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1722,7 +1722,7 @@
             }
           },
           "409": {
-            "description": "The caller is already a member",
+            "description": "The caller is already a member; the code is not used up",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1858,7 +1858,7 @@
         "tags": [
           "leagues"
         ],
-        "summary": "Makes a new league of a file from `/v1/leagues/{league_id}/export`, of this server or another.\nThe caller owns it. They take the place of the member `seat` names, with their team and\nresults; everyone else in the file is a member without an account, whatever their role was.\nThe whole file is imported or nothing is. Sending the same file again returns the league it\nmade, while the caller is in it.",
+        "summary": "Makes a new league of a file from `/v1/leagues/{league_id}/export`, of this server or another.\nThe caller owns it. They take the place of the member `seat` names, with their team and\nresults; everyone else in the file is a member without an account, whatever their role was,\nuntil they accept a code from `POST /v1/leagues/{league_id}/members/{member_id}/invites`.\nThe whole file is imported or nothing is. Sending the same file again returns the league it\nmade, while the caller is in it.",
         "description": "Anyone can edit a file, so this server vouches for none of it: the league has `imported_at`\nand its scoring runs say `imported`. Every season and player must be in the football registry\nof this server, and a matchday scored in the file must have started here. An account imports 3\nfiles, then one every 10 minutes.",
         "operationId": "import_league",
         "parameters": [
@@ -2779,6 +2779,108 @@
           },
           "409": {
             "description": "The member is the owner",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "leagues:write"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/leagues/{league_id}/members/{member_id}/invites": {
+      "post": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Creates a code for the seat of a member without an account, as everyone but the importer is\nafter an import. Owner and admins.",
+        "description": "Send it to the person whose seat it is. They accept it at `/v1/invites/accept` like any other\nand become this member, with the name, role, teams and results the member has. It works once,\nand no code gives a seat that is taken or whose member left.",
+        "operationId": "create_seat_invite",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "member_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSeatInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created; the code appears only here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedInvite"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid lifetime",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid access token"
+          },
+          "403": {
+            "description": "The token lacks `leagues:write`, or the caller is a plain member",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such league or current member, or the caller is not in the league",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The member has an account",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6404,7 +6506,7 @@
           },
           "display_name": {
             "type": "string",
-            "description": "1 to 40 characters."
+            "description": "What the league calls a new member, 1 to 40 characters. A code for the seat of a member\nleaves them the name they have."
           }
         }
       },
@@ -6925,7 +7027,7 @@
           },
           {
             "type": "object",
-            "description": "The members have another role.",
+            "description": "The members have another role, or someone took the seat of one who had no account.",
             "required": [
               "member_ids",
               "type"
@@ -7792,6 +7894,14 @@
             "format": "int32",
             "description": "Absent when any number of accounts may join with it."
           },
+          "member_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The member whose seat it gives; absent for an invite that adds a new member."
+          },
           "uses": {
             "type": "integer",
             "format": "int32"
@@ -8639,11 +8749,16 @@
           "id",
           "display_name",
           "role",
+          "has_account",
           "joined_at"
         ],
         "properties": {
           "display_name": {
             "type": "string"
+          },
+          "has_account": {
+            "type": "boolean",
+            "description": "False for a member who came with an imported league and whose seat nobody has taken yet.\n`POST /v1/leagues/{league_id}/members/{member_id}/invites` gives a code for it."
           },
           "id": {
             "type": "string",
@@ -9054,6 +9169,21 @@
             "type": "integer",
             "format": "int32",
             "description": "Credits paid.",
+            "minimum": 1
+          }
+        }
+      },
+      "NewSeatInvite": {
+        "type": "object",
+        "properties": {
+          "expires_in_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 to 720; 168 (a week) when absent.",
+            "maximum": 720,
             "minimum": 1
           }
         }

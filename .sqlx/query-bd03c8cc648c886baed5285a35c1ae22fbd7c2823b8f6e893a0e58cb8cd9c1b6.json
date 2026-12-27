@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO league_invites (token_hash, league_id, created_by, expires_at, max_uses)\n             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5)\n             RETURNING id, created_by, created_at, expires_at, max_uses, uses",
+  "query": "SELECT league_invites.id, league_invites.member_id, league_invites.created_by,\n                    league_invites.created_at, league_invites.expires_at, league_invites.max_uses,\n                    league_invites.uses\n             FROM league_invites JOIN league_members ON league_members.id = league_invites.created_by\n                                 LEFT JOIN league_members AS seats\n                                           ON seats.id = league_invites.member_id\n             WHERE league_invites.league_id = $1 AND league_invites.revoked_at IS NULL\n               AND league_invites.expires_at > now()\n               AND (league_invites.max_uses IS NULL OR league_invites.uses < league_invites.max_uses)\n               AND league_members.left_at IS NULL AND league_members.role IN ('owner', 'admin')\n               AND (league_invites.member_id IS NULL\n                    OR seats.left_at IS NULL AND seats.account_id IS NULL)\n               AND ($2::uuid IS NULL OR league_invites.id > $2)\n             ORDER BY league_invites.id\n             LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "member_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "league_invites",
+            "name": "member_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "created_by",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "max_uses",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "uses",
         "type_info": "Int4",
         "origin": {
@@ -72,15 +83,14 @@
     ],
     "parameters": {
       "Left": [
-        "Bytea",
         "Uuid",
         "Uuid",
-        "Float8",
-        "Int4"
+        "Int8"
       ]
     },
     "nullable": [
       false,
+      true,
       false,
       false,
       false,
@@ -88,5 +98,5 @@
       false
     ]
   },
-  "hash": "87df46b5425e2a173f748f4469673615109f70ee9b2397cd743775e2438cd32d"
+  "hash": "bd03c8cc648c886baed5285a35c1ae22fbd7c2823b8f6e893a0e58cb8cd9c1b6"
 }

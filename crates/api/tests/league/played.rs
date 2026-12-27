@@ -1,11 +1,50 @@
 use axum::http::{Method, StatusCode, header};
+use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{Setup, classic, setup};
 use crate::common::{ORIGIN, field, form, get, text};
 
+pub const IMPORT: &str = "/v1/leagues/import";
+
+/// Where the league and its first season are.
+pub struct Moved {
+    pub league: String,
+    pub season: String,
+}
+
 impl Setup {
+    pub async fn import(&self, token: &str, query: &str, file: &Value) -> Response {
+        self.call(
+            Method::POST,
+            &format!("{IMPORT}{query}"),
+            token,
+            Some(file.clone()),
+        )
+        .await
+    }
+
+    /// Imports the file as Mario's seat.
+    pub async fn moved(&self, token: &str, file: &Value) -> Moved {
+        let response = self.import(token, "?seat=m1", file).await;
+        let status = response.status();
+        let body = text(response).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let league: Value = serde_json::from_str(&body).expect("league");
+        let league = format!("/v1/leagues/{}", league["id"].as_str().expect("id"));
+        let seasons = self.get(token, &format!("{league}/seasons")).await;
+        let season = seasons["seasons"][0]["id"].as_str().expect("season");
+        Moved {
+            season: format!("{league}/seasons/{season}"),
+            league,
+        }
+    }
+
+    pub async fn export_of(&self, token: &str, league: &str) -> Value {
+        self.get(token, &format!("{league}/export")).await
+    }
+
     pub async fn exported(&self, token: &str) -> Value {
         self.get(token, &format!("{}/export", self.league)).await
     }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT FROM league_members\n                                  WHERE league_id = $1 AND account_id = $2 AND left_at IS NULL)\n                   AS \"exists!\"",
+  "query": "SELECT EXISTS (SELECT FROM league_members\n                              WHERE league_id = $1 AND account_id = $2 AND left_at IS NULL)\n               AS \"exists!\"",
   "describe": {
     "columns": [
       {
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "c6dbdeefc242353b5e29083b3c489a9b5042ea8a382f8ef1f940d5aee7e840c3"
+  "hash": "875cc20ec205bd913df5945bb221524b9ecf69c964db7255b0cf2c6fc4b1ff43"
 }

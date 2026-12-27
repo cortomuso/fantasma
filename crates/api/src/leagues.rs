@@ -91,6 +91,9 @@ pub struct MemberView {
     id: Uuid,
     display_name: String,
     role: Role,
+    /// False for a member who came with an imported league and whose seat nobody has taken yet.
+    /// `POST /v1/leagues/{league_id}/members/{member_id}/invites` gives a code for it.
+    has_account: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     joined_at: OffsetDateTime,
@@ -102,6 +105,7 @@ impl From<LeagueMember> for MemberView {
             id: member.id,
             display_name: member.display_name,
             role: member.role.into(),
+            has_account: member.account_id.is_some(),
             joined_at: member.joined_at,
         }
     }
@@ -111,6 +115,10 @@ impl From<LeagueMember> for MemberView {
 pub struct InviteView {
     #[schema(value_type = String, format = "uuid")]
     id: Uuid,
+    /// The member whose seat it gives; absent for an invite that adds a new member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    member_id: Option<Uuid>,
     /// The member who created it.
     #[schema(value_type = String, format = "uuid")]
     created_by: Uuid,
@@ -130,6 +138,7 @@ impl From<Invite> for InviteView {
     fn from(invite: Invite) -> Self {
         Self {
             id: invite.id,
+            member_id: invite.member_id,
             created_by: invite.created_by,
             created_at: invite.created_at,
             expires_at: invite.expires_at,
@@ -245,10 +254,18 @@ pub struct NewInvite {
     max_uses: Option<i32>,
 }
 
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct NewSeatInvite {
+    /// 1 to 720; 168 (a week) when absent.
+    #[schema(minimum = 1, maximum = 720)]
+    expires_in_hours: Option<u16>,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct Acceptance {
     code: String,
-    /// 1 to 40 characters.
+    /// What the league calls a new member, 1 to 40 characters. A code for the seat of a member
+    /// leaves them the name they have.
     display_name: String,
 }
 
@@ -343,6 +360,10 @@ pub(crate) fn refused(refusal: Refusal, owner: &str) -> Response {
             "the caller's role in the league does not allow this",
         ),
         Refusal::Owner => problem(StatusCode::CONFLICT, owner),
+        Refusal::Seated => problem(
+            StatusCode::CONFLICT,
+            "this member has an account, so their seat is taken",
+        ),
         Refusal::Frozen(team_id) => problem(
             StatusCode::CONFLICT,
             &format!("the member who plays team {team_id} has left the league"),
@@ -681,6 +702,29 @@ pub async fn transfer(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// How long an invite lasts, a week unless the caller says.
+fn lifetime(hours: Option<u16>) -> Result<Duration, Response> {
+    let hours = hours.unwrap_or(DEFAULT_INVITE_HOURS);
+    if !(1..=MAX_INVITE_HOURS).contains(&hours) {
+        return Err(problem(
+            StatusCode::BAD_REQUEST,
+            &format!("expires_in_hours must be between 1 and {MAX_INVITE_HOURS}"),
+        ));
+    }
+    Ok(Duration::from_hours(u64::from(hours)))
+}
+
+/// The new invite with its code, which nobody can read again.
+fn created(code: &Token, invite: Invite) -> Response {
+    private(
+        StatusCode::CREATED,
+        CreatedInvite {
+            code: code.encode(),
+            invite: invite.into(),
+        },
+    )
+}
+
 /// Creates an invite code. Owner and admins.
 #[utoipa::path(
     post,
@@ -706,13 +750,7 @@ pub async fn create_invite(
     let account_id = bearer_account(&state, &headers, WRITE)?;
     let league_id = id(&league_id)?;
     let request = body(request)?;
-    let hours = request.expires_in_hours.unwrap_or(DEFAULT_INVITE_HOURS);
-    if !(1..=MAX_INVITE_HOURS).contains(&hours) {
-        return Err(problem(
-            StatusCode::BAD_REQUEST,
-            &format!("expires_in_hours must be between 1 and {MAX_INVITE_HOURS}"),
-        ));
-    }
+    let ttl = lifetime(request.expires_in_hours)?;
     if request.max_uses.is_some_and(|uses| uses < 1) {
         return Err(problem(
             StatusCode::BAD_REQUEST,
@@ -722,23 +760,57 @@ pub async fn create_invite(
     let code = Token::generate();
     let invite = state
         .db
-        .create_invite(
-            account_id,
-            league_id,
-            &code.hash(),
-            Duration::from_hours(u64::from(hours)),
-            request.max_uses,
-        )
+        .create_invite(account_id, league_id, &code.hash(), ttl, request.max_uses)
         .await
         .map_err(|error| database(&error))?
         .map_err(|refusal| refused(refusal, ""))?;
-    Ok(private(
-        StatusCode::CREATED,
-        CreatedInvite {
-            code: code.encode(),
-            invite: invite.into(),
-        },
-    ))
+    Ok(created(&code, invite))
+}
+
+/// Creates a code for the seat of a member without an account, as everyone but the importer is
+/// after an import. Owner and admins.
+///
+/// Send it to the person whose seat it is. They accept it at `/v1/invites/accept` like any other
+/// and become this member, with the name, role, teams and results the member has. It works once,
+/// and no code gives a seat that is taken or whose member left.
+#[utoipa::path(
+    post,
+    path = "/v1/leagues/{league_id}/members/{member_id}/invites",
+    operation_id = "create_seat_invite",
+    tag = "leagues",
+    params(
+        ("league_id" = String, Path, format = "uuid"),
+        ("member_id" = String, Path, format = "uuid")
+    ),
+    request_body = NewSeatInvite,
+    security(("bearer" = ["leagues:write"])),
+    responses(
+        (status = 201, description = "Created; the code appears only here", body = CreatedInvite),
+        (status = 400, description = "Invalid lifetime", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "No valid access token"),
+        (status = 403, description = "The token lacks `leagues:write`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such league or current member, or the caller is not in the league", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The member has an account", body = Problem, content_type = "application/problem+json")
+    )
+)]
+pub async fn create_seat_invite(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((league_id, member_id)): Path<(String, String)>,
+    request: Result<Json<NewSeatInvite>, JsonRejection>,
+) -> Reply {
+    let account_id = bearer_account(&state, &headers, WRITE)?;
+    let league_id = id(&league_id)?;
+    let member_id = id(&member_id)?;
+    let ttl = lifetime(body(request)?.expires_in_hours)?;
+    let code = Token::generate();
+    let invite = state
+        .db
+        .create_seat_invite(account_id, league_id, member_id, &code.hash(), ttl)
+        .await
+        .map_err(|error| database(&error))?
+        .map_err(|refusal| refused(refusal, ""))?;
+    Ok(created(&code, invite))
 }
 
 /// The league's invites that still admit someone. Owner and admins.
@@ -816,7 +888,8 @@ pub async fn revoke_invite(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Joins the league an invite code belongs to.
+/// Joins the league an invite code belongs to, as a new member or, with a code for a seat, as the
+/// member whose seat it is.
 #[utoipa::path(
     post,
     path = "/v1/invites/accept",
@@ -829,8 +902,8 @@ pub async fn revoke_invite(
         (status = 400, description = "Invalid display name", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:write`"),
-        (status = 404, description = "The code is unknown, expired, revoked or used up", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The caller is already a member", body = Problem, content_type = "application/problem+json")
+        (status = 404, description = "The code is unknown, expired, revoked or used up, or its seat is taken or gone", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The caller is already a member; the code is not used up", body = Problem, content_type = "application/problem+json")
     )
 )]
 pub async fn accept(
@@ -844,7 +917,7 @@ pub async fn accept(
     let invalid = || {
         problem(
             StatusCode::NOT_FOUND,
-            "this invite is unknown, expired, revoked or used up",
+            "this invite is unknown, expired, revoked or used up, or its seat is no longer free",
         )
     };
     let code = Token::parse(&request.code).ok_or_else(invalid)?;

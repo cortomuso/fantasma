@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_invites\n             SET uses = CASE WHEN member_id IS NULL THEN uses + 1 ELSE uses END\n             WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()\n               AND (max_uses IS NULL OR uses < max_uses)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b041d5376f66d5771db86af0cb4b241904ea5cd6fc30985749874f11471699f"
+}
