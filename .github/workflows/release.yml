@@ -85,6 +85,36 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
+  # The repository variable DOCS_PUBLISH turns it on, once GitHub Pages is on with GitHub Actions as its source.
+  # After the image, so that the site never describes a version nobody can pull.
+  docs:
+    needs: [tag, image]
+    if: needs.tag.outputs.version != '' && vars.DOCS_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/devshell
+        with:
+          cargo-key: release
+      - name: Build the documentation
+        run: nix develop --command just docs
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: target/docs
+      - name: Publish it
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
   # The repository variable NPM_PUBLISH turns it on, once the package exists on npm and trusts this workflow.
   npm:
     needs: tag

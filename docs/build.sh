@@ -22,7 +22,8 @@ jq -r '.paths | to_entries[] | .key as $path | .value | keys[] | "\(ascii_upcase
     grep -qF ">$operation</a>" target/docs/api.html || fail "missing from the reference: $operation"
   done
 
-# Links to this repository are checked against the files here.
+# Links to this repository are checked against the files here, and those under the address of the site against its build.
 lychee --offline --no-progress --include-fragments --root-dir "$PWD/target/docs" \
+  --remap "file://$PWD/target/docs/fantasma file://$PWD/target/docs" \
   --remap "https://github.com/cortomuso/fantasma/blob/main/ file://$PWD/" \
   'target/docs/*.html'
