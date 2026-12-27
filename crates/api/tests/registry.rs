@@ -429,7 +429,7 @@ async fn browser_apps_on_any_origin_read_the_registry_and_nothing_else(pool: PgP
     );
     assert_eq!(
         response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
-        "etag"
+        "etag,retry-after"
     );
 
     for (method, uri, wanted) in [
