@@ -328,6 +328,13 @@ pub struct MembershipExport {
     )]
     #[schema(value_type = Option<String>, format = DateTime)]
     left_at: Option<OffsetDateTime>,
+    /// When the account brought the league from another server, if it did.
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    imported_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -579,6 +586,7 @@ impl From<AccountData> for AccountExport {
                     role: membership.role.into(),
                     joined_at: membership.joined_at,
                     left_at: membership.left_at,
+                    imported_at: membership.imported_at,
                 })
                 .collect(),
             teams: data

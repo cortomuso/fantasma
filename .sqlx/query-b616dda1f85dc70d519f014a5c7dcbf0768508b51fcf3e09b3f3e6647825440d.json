@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lineups (team_id, matchday, version, starters, bench, rules_version, late,\n                              submitted_by, submitted_at)\n         SELECT team_id, matchday, version,\n                ($10::uuid[])[starters_end - starting + 1 : starters_end],\n                ($11::uuid[])[bench_end - benched + 1 : bench_end],\n                rules_version, late, submitted_by, submitted_at\n         FROM (SELECT *, sum(starting) OVER (ORDER BY nth)::integer AS starters_end,\n                      sum(benched) OVER (ORDER BY nth)::integer AS bench_end\n               FROM unnest($1::uuid[], $2::smallint[], $3::integer[], $4::integer[], $5::integer[],\n                           $6::integer[], $7::boolean[], $8::uuid[], $9::timestamptz[])\n                    WITH ORDINALITY\n                    AS lineup (team_id, matchday, version, starting, benched, rules_version, late,\n                               submitted_by, submitted_at, nth)) AS lineup",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int2Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "BoolArray",
+        "UuidArray",
+        "TimestamptzArray",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b616dda1f85dc70d519f014a5c7dcbf0768508b51fcf3e09b3f3e6647825440d"
+}

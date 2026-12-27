@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE league_imports SET account_id = NULL WHERE account_id = $1 AND file_hash = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "349ecb3c4e6c88a0d6a0c537289100df5442eab7b2fb940b6fb41c102ba6bba5"
+}

@@ -23,7 +23,7 @@ use crate::registry::Position;
 use crate::rules::league_season;
 use crate::{AppState, Problem};
 
-const MAX_NAME: usize = 40;
+pub(crate) const MAX_NAME: usize = 40;
 
 type Reply = Result<Response, Response>;
 

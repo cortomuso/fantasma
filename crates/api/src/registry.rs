@@ -86,6 +86,12 @@ pub(crate) fn source_name(source: Source) -> &'static str {
     }
 }
 
+pub(crate) fn source_named(name: &str) -> Option<Source> {
+    [Source::Wikidata, Source::Openfootball, Source::Itwiki]
+        .into_iter()
+        .find(|source| source_name(*source) == name)
+}
+
 pub(crate) fn licence_name(licence: Licence) -> &'static str {
     match licence {
         Licence::Cc0 => "CC0-1.0",
@@ -141,6 +147,17 @@ impl From<fantasma_store::Position> for Position {
             fantasma_store::Position::Defender => Self::Defender,
             fantasma_store::Position::Midfielder => Self::Midfielder,
             fantasma_store::Position::Forward => Self::Forward,
+        }
+    }
+}
+
+impl From<Position> for fantasma_store::Position {
+    fn from(position: Position) -> Self {
+        match position {
+            Position::Goalkeeper => Self::Goalkeeper,
+            Position::Defender => Self::Defender,
+            Position::Midfielder => Self::Midfielder,
+            Position::Forward => Self::Forward,
         }
     }
 }

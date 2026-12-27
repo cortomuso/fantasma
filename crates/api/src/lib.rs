@@ -157,6 +157,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(leagues::create, leagues::list))
         .routes(routes!(leagues::read, leagues::update, leagues::delete))
         .routes(routes!(league_file::export))
+        .routes(routes!(league_file::import::import))
         .routes(routes!(league_file::schema))
         .routes(routes!(changes::list))
         .routes(routes!(leagues::members))
@@ -242,6 +243,7 @@ const CROSS_ORIGIN_PATHS: &[&str] = &[
 
 /// Where the schema of the league file is served.
 const LEAGUE_SCHEMA: &str = "/schemas/league/v1.json";
+const LEAGUE_IMPORT: &str = "/v1/leagues/import";
 
 /// Collections whose reads are public and use no cookies: the registry, the rules templates and
 /// the schema of the league file.

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO league_rules (league_season_id, version, effective_from_matchday,\n                                   schema_version, document, created_by, created_at)\n         SELECT league_season_id, version, effective_from_matchday,\n                (document::json ->> 'schema_version')::smallint, document::jsonb, created_by,\n                created_at\n         FROM unnest($1::uuid[], $2::integer[], $3::smallint[], $4::text[], $5::uuid[],\n                     $6::timestamptz[])\n              AS rules (league_season_id, version, effective_from_matchday, document, created_by,\n                        created_at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int4Array",
+        "Int2Array",
+        "TextArray",
+        "UuidArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4194bbddeabed21489b5095da5ebaf02eefdc6fa4a5f2432cc773c69333cf95d"
+}

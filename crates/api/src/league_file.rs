@@ -1,6 +1,8 @@
 //! The league file: a whole league in an open format, version 1. The types write the file, read
 //! it and make its JSON Schema, so a field is documented where it is declared.
 
+pub(crate) mod import;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::LazyLock;
@@ -16,7 +18,9 @@ use fantasma_store::{
     RosterRecord, RoundRecord, RulesRecord, SeasonCompetition, SeasonLineup, SeasonRun, SeasonTeam,
     TeamRunScore,
 };
-use serde::{Deserialize, Serialize};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use utoipa::{PartialSchema, ToSchema};
@@ -30,6 +34,9 @@ use crate::oidc::bearer_account;
 use crate::registry::{Position, licence_name, source_name};
 use crate::teams::rules;
 use crate::{AppState, Problem, SPEC_CACHE_CONTROL, cached, etag};
+
+/// Several times the longest a `Format` can be, however it is indented.
+const MAX_FORMAT_BYTES: usize = 8 * 1024;
 
 /// A fantacalcio league and its whole history, to keep, read or move to another server. Ids mean
 /// something only inside the file. Points and totals are integers, in hundredths. Fields this
@@ -316,6 +323,7 @@ pub struct FilePlace {
 #[serde(deny_unknown_fields)]
 pub struct FileCompetition {
     name: String,
+    #[serde(deserialize_with = "format_of_few_bytes")]
     format: Format,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -324,6 +332,18 @@ pub struct FileCompetition {
     #[schema(example = json!(["s1t1", "s1t2"]))]
     teams: Vec<String>,
     rounds: Vec<FileRound>,
+}
+
+/// serde keeps a tagged value whole, in many times its bytes, before it reads the variant.
+fn format_of_few_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Format, D::Error> {
+    let json = Box::<RawValue>::deserialize(deserializer)?;
+    let json = json.get();
+    if json.len() > MAX_FORMAT_BYTES {
+        return Err(D::Error::custom(format!(
+            "the format of a competition has at most {MAX_FORMAT_BYTES} bytes"
+        )));
+    }
+    serde_json::from_str(json).map_err(|error| D::Error::custom(format!("format: {error}")))
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

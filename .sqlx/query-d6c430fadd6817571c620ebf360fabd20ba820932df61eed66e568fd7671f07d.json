@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT players.id AS \"id?\"\n               FROM unnest($1::registry_source[], $2::text[]) WITH ORDINALITY\n                    AS entry (source, source_id, nth)\n                    LEFT JOIN players ON players.source = entry.source\n                                     AND players.source_id = entry.source_id\n               ORDER BY entry.nth",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "players",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "registry_source[]",
+            "kind": {
+              "Array": {
+                "Custom": {
+                  "name": "registry_source",
+                  "kind": {
+                    "Enum": [
+                      "wikidata",
+                      "openfootball",
+                      "itwiki"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d6c430fadd6817571c620ebf360fabd20ba820932df61eed66e568fd7671f07d"
+}
