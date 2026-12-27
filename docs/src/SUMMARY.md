@@ -5,4 +5,5 @@
 - [Run a server](server.md)
 - [Run two copies](operate.md)
 - [Start on UpCloud](upcloud.md)
+- [Back up to another company](backup.md)
 - [API reference](api.md)

@@ -1,0 +1,10 @@
+[Unit]
+Description=A backup every hour
+
+[Timer]
+OnCalendar=hourly
+# Makes up for the one that the server missed while it was off.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -37,7 +37,10 @@ restart() {
 main() {
   image=$1
   exec 9> /run/fantasma-deploy.lock
-  flock --nonblock 9 || fail "Another deploy is running on this server. Nothing was changed."
+  if ! flock --nonblock 9; then
+    echo "A backup or another deploy is running on this server. Waiting up to 10 minutes for it to end."
+    flock --timeout 600 9 || fail "It is still running after 10 minutes. Nothing was changed."
+  fi
   [ -f /etc/fantasma/env ] || fail "This server is not set up. Run \`just host\` first."
   address=$(sed -n 's/^FANTASMA_PRIVATE_ADDRESS=//p' /etc/fantasma/env)
 

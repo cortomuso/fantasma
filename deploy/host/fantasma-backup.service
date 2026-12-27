@@ -1,0 +1,15 @@
+[Unit]
+Description=Encrypted copy of Fantasma's database
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/fantasma/backup.sh
+ExecStopPost=/usr/local/lib/fantasma/backup.sh after
+# The exit code of a skipped backup.
+SuccessExitStatus=75
+CacheDirectory=fantasma-backup
+CacheDirectoryMode=0700
+# A deploy waits for the backup, so a backup must not hang.
+TimeoutStartSec=30min
