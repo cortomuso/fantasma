@@ -57,6 +57,13 @@ openapi:
     cargo run -q -p fantasma -- openapi > api/openapi.json
     cargo run -q -p fantasma-api --example league_schema > api/league-v1.schema.json
 
+# Generate the SDKs from api/openapi.json.
+sdk:
+    nix develop .#sdk --command sdk/generate.sh
+
+sdk-test:
+    nix develop .#sdk --command sdk/swift/test/run.sh
+
 smoke:
     scripts/smoke.sh
 

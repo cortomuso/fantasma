@@ -4,3 +4,7 @@
 .env
 .claude/
 /graphify-out
+.build/
+.swiftpm/
+Package.resolved
+/sdk/swift/test/Sources/Readme/

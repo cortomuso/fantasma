@@ -15,6 +15,8 @@ just workflows  # actionlint + zizmor
 just run serve  # the server against the devshell Postgres
 just smoke      # static musl image via crane: size budget, readiness, /readyz p99 under load
 just ci         # all of the above
+just sdk        # generates sdk/ from api/openapi.json; run it after `just openapi`
+just sdk-test   # the Swift SDK against a mock server
 just release    # opens the release PR; merging it tags, publishes and signs the image
 ```
 

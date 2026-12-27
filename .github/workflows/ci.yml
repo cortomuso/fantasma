@@ -91,15 +91,46 @@ jobs:
       - name: Image within budget, container becomes ready
         run: nix develop --command just smoke
 
+  # Always runs, so that ci-ok can require it. Without a change to the SDK it ends after the diff.
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Is the SDK affected
+        id: affected
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && git diff --quiet "$BASE" HEAD -- sdk Package.swift api/openapi.json flake.nix flake.lock justfile .github/workflows/ci.yml; then
+            echo "sdk=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "sdk=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.affected.outputs.sdk == 'true'
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: The committed SDK is the generated one
+        if: steps.affected.outputs.sdk == 'true'
+        run: |
+          nix develop .#sdk --command just sdk
+          git add --intent-to-add sdk
+          git diff --exit-code
+      - name: The package builds and reads today's server and a newer one
+        if: steps.affected.outputs.sdk == 'true'
+        run: nix develop .#sdk --command just sdk-test
+
   ci-ok:
     if: always()
-    needs: [lint, test, audit, security, image]
+    needs: [lint, test, audit, security, image, sdk]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every required job passed
         env:
-          RESULTS: ${{ needs.lint.result }} ${{ needs.test.result }} ${{ needs.audit.result }} ${{ needs.security.result }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.test.result }} ${{ needs.audit.result }} ${{ needs.security.result }} ${{ needs.sdk.result }}
           IMAGE: ${{ needs.image.result }}
           EVENT: ${{ github.event_name }}
         run: |

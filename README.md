@@ -26,3 +26,9 @@ Released images are signed, with provenance and an SBOM. To check one:
 ```sh
 gh attestation verify oci://ghcr.io/cortomuso/fantasma:latest --repo cortomuso/fantasma
 ```
+
+## Write a client
+
+[Fantasma for Swift](sdk/swift/README.md) calls the league API from an app. Any other language can use [`api/openapi.json`](api/openapi.json).
+
+The server is under the [AGPL-3.0](LICENSE). The code in `sdk/` is under the [MIT licence](sdk/LICENSE).
