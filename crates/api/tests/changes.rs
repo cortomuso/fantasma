@@ -771,27 +771,28 @@ async fn a_deletion_meets_a_lineup_and_a_run(pool: PgPool) {
     s.publish(&publisher_id, 600).await;
     let after = s.last_change().await;
 
-    // The run holds the league when the others come.
     let (scoring, started) = oneshot::channel();
     let (go_on, wait) = oneshot::channel();
-    let (processed, (), (), ()) = tokio::join!(
+    let (processed, ()) = tokio::join!(
         s.score_next(async |inputs| {
             scoring.send(()).expect("the others wait");
             wait.await.expect("go on");
             Ok(Ok(nothing(&inputs)))
         }),
         async {
+            // The run holds the league when the others come.
             started.await.expect("scoring");
-            s.wait_for_lock_waiters(2).await;
-            go_on.send(()).expect("scoring");
-        },
-        async {
-            s.wait_for_lock_waiters(1).await;
-            s.submit(&s.mario, &s.marios, 2, s.marios.lineup(0)).await;
-        },
-        async {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            s.delete_account(&s.daisy).await;
+            tokio::join!(
+                s.delete_account(&s.daisy),
+                async {
+                    s.wait_for_lock_waiters(1).await;
+                    s.submit(&s.mario, &s.marios, 2, s.marios.lineup(0)).await;
+                },
+                async {
+                    s.wait_for_lock_waiters(2).await;
+                    go_on.send(()).expect("scoring");
+                },
+            );
         },
     );
     assert!(matches!(processed, Processed::Scored(_)));
