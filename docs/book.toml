@@ -8,6 +8,8 @@ build-dir = "../target/docs"
 create-missing = false
 
 [output.html]
+# Only the 404 page needs it: it answers at any depth.
+site-url = "/fantasma/"
 git-repository-url = "https://github.com/cortomuso/fantasma"
 
 [output.html.print]
