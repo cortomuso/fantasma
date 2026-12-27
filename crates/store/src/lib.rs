@@ -81,6 +81,10 @@ pub enum Error {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Migrate(#[from] MigrateError),
+    #[error(
+        "the database is empty or older than this version: run `fantasma migrate`, or `serve` with FANTASMA_MIGRATE=true"
+    )]
+    NotMigrated,
     /// A write committed on the primary but the replica did not show it within `REPLICA_WAIT`.
     #[error("the replica did not catch up")]
     ReplicaBehind,
@@ -142,6 +146,30 @@ impl Db {
     pub async fn migrate(&self) -> Result<(), Error> {
         MIGRATOR.run(&self.write).await?;
         Ok(())
+    }
+
+    /// Fails with `NotMigrated` unless every migration of this version has run. The database may
+    /// have newer ones: that is a rollback.
+    pub async fn check_migrated(&self) -> Result<(), Error> {
+        let recorded =
+            sqlx::query_scalar::<_, bool>("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+                .fetch_one(&self.write)
+                .await?;
+        if !recorded {
+            return Err(Error::NotMigrated);
+        }
+        let applied =
+            sqlx::query_scalar::<_, i64>("SELECT version FROM _sqlx_migrations WHERE success")
+                .fetch_all(&self.write)
+                .await?;
+        if MIGRATOR
+            .iter()
+            .all(|migration| applied.contains(&migration.version))
+        {
+            Ok(())
+        } else {
+            Err(Error::NotMigrated)
+        }
     }
 
     pub async fn ping(&self) -> Result<(), Error> {

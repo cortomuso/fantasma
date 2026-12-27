@@ -38,6 +38,7 @@ async fn account(db: &Db, email: &str, seed: u8) -> Uuid {
 async fn populate(db: &Db, account_id: Uuid, seed: u8) {
     let client = db
         .create_client(
+            "web",
             &format!("App {seed}"),
             &["https://app.example/callback".into()],
             None,

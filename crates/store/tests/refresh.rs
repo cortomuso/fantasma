@@ -80,7 +80,7 @@ async fn fixture(pool: PgPool) -> Fixture {
         .account
         .id;
     let client = db
-        .create_client("App", &["https://app.example/callback".into()], None)
+        .create_client("web", "App", &["https://app.example/callback".into()], None)
         .await
         .expect("client");
     let grant = RefreshGrant {
@@ -161,7 +161,7 @@ async fn replaying_a_stale_secret_revokes_the_family(pool: PgPool) {
 async fn a_token_works_only_for_its_client(pool: PgPool) {
     let f = fixture(pool).await;
     let other =
-        f.db.create_client("Other", &["https://other.example/cb".into()], None)
+        f.db.create_client("web", "Other", &["https://other.example/cb".into()], None)
             .await
             .expect("client");
     let rotation =
@@ -230,7 +230,7 @@ async fn idle_and_absolute_lifetimes_both_end_a_family(pool: PgPool) {
 async fn another_client_cannot_trigger_replay_detection(pool: PgPool) {
     let f = fixture(pool).await;
     let other =
-        f.db.create_client("Other", &["https://other.example/cb".into()], None)
+        f.db.create_client("web", "Other", &["https://other.example/cb".into()], None)
             .await
             .expect("client");
     let rotation =

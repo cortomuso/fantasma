@@ -302,6 +302,7 @@ async fn client_names_cannot_inject_markup(pool: PgPool) {
     let client = app
         .db
         .create_client(
+            "web",
             "<script>alert(1)</script>",
             &[REDIRECT_URI.to_owned()],
             None,
@@ -369,7 +370,7 @@ async fn grants_page_by_client(pool: PgPool) {
     for n in 0..51 {
         let client = app
             .db
-            .create_client(&format!("App {n}"), &[REDIRECT_URI.to_owned()], None)
+            .create_client("web", &format!("App {n}"), &[REDIRECT_URI.to_owned()], None)
             .await
             .expect("client");
         app.db

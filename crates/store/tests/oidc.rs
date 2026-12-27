@@ -57,21 +57,24 @@ async fn shift(db: &Db, table_update: &'static str, by: Duration) {
 async fn creates_and_finds_clients(pool: PgPool) {
     let db = Db::from_pool(pool);
     let uris = vec!["https://app.example/callback".to_owned()];
-    let public = db.create_client("App", &uris, None).await.expect("create");
+    let public = db
+        .create_client("web", "App", &uris, None)
+        .await
+        .expect("create");
     assert_eq!(public.name, "App");
     assert_eq!(public.redirect_uris, uris);
     assert_eq!(public.secret_hash, None);
     assert_eq!(db.client(public.id).await.expect("find"), Some(public));
 
     let confidential = db
-        .create_client("Server", &uris, Some(&hash(9)))
+        .create_client("web", "Server", &uris, Some(&hash(9)))
         .await
         .expect("create");
     assert_eq!(confidential.secret_hash, Some(hash(9).to_vec()));
     assert_eq!(db.client(Uuid::nil()).await.expect("find"), None);
 
     let error = db
-        .create_client("Nowhere", &[], None)
+        .create_client("web", "Nowhere", &[], None)
         .await
         .expect_err("a client needs a redirect URI");
     assert!(error.to_string().contains("check constraint"), "{error}");
@@ -82,7 +85,7 @@ async fn a_code_redeems_once_and_a_second_presentation_is_a_replay(pool: PgPool)
     let db = Db::from_pool(pool);
     let account_id = account(&db).await;
     let client = db
-        .create_client("App", &["https://app.example/callback".into()], None)
+        .create_client("web", "App", &["https://app.example/callback".into()], None)
         .await
         .expect("client");
     let grant = grant(client.id, account_id);
@@ -119,7 +122,7 @@ async fn expired_codes_do_not_redeem_and_are_swept(pool: PgPool) {
     let db = Db::from_pool(pool);
     let account_id = account(&db).await;
     let client = db
-        .create_client("App", &["https://app.example/callback".into()], None)
+        .create_client("web", "App", &["https://app.example/callback".into()], None)
         .await
         .expect("client");
     for seed in [1, 2] {

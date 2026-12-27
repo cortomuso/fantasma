@@ -50,6 +50,7 @@ async fn confidential(app: &App) -> (Client, Token) {
     let client = app
         .db
         .create_client(
+            "web",
             "Resource server",
             &[REDIRECT_URI.to_owned()],
             Some(&secret.hash()),

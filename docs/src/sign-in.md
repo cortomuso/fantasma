@@ -82,7 +82,7 @@ A refresh token gets a new access token without asking the person. The app gets 
 - It registered with `refresh_token` in `grant_types`.
 - It asks for the `offline_access` scope.
 
-**Without the grant, nothing fails.** The person is told that the app can stay connected, and the answer lists `offline_access` in its scopes, but it has no `refresh_token`. After 15 minutes the app must send the person to Fantasma again.
+**Without the grant, nothing fails.** Fantasma ignores `offline_access`: the `scope` of the answer leaves it out, and there is no `refresh_token`. After 15 minutes the app must send the person to Fantasma again.
 
 To add the grant to an app that lacks it, send the registration again with the `registration_access_token`. Then sign the person in again.
 

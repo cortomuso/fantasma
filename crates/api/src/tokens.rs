@@ -401,7 +401,7 @@ pub async fn token(
     }
 }
 
-fn allows_refresh(client: &Client) -> bool {
+pub(crate) fn allows_refresh(client: &Client) -> bool {
     client
         .grant_types
         .iter()
