@@ -283,7 +283,7 @@ impl App {
 
     pub async fn public_client(&self) -> Client {
         self.db
-            .create_client("Fanta App", &[REDIRECT_URI.to_owned()], None)
+            .create_client("web", "Fanta App", &[REDIRECT_URI.to_owned()], None)
             .await
             .expect("client")
     }

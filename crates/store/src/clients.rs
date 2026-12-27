@@ -31,9 +31,11 @@ pub struct ClientMetadata {
 }
 
 impl Db {
-    /// An operator-created web client allowed both grants, confidential when it has a secret.
+    /// An operator-created client allowed both grants, confidential when it has a secret. Only a
+    /// `web` one may have it.
     pub async fn create_client(
         &self,
+        application_type: &str,
         name: &str,
         redirect_uris: &[String],
         secret_hash: Option<&TokenHash>,
@@ -47,13 +49,14 @@ impl Db {
             Client,
             "INSERT INTO clients (name, redirect_uris, secret_hash, application_type,
                                   token_endpoint_auth_method, grant_types)
-             VALUES ($1, $2, $3, 'web', $4, '{authorization_code,refresh_token}')
+             VALUES ($1, $2, $3, $4, $5, '{authorization_code,refresh_token}')
              RETURNING id, name, redirect_uris, secret_hash, application_type,
                        token_endpoint_auth_method, grant_types, created_at,
                        registration_token_hash IS NOT NULL AS \"self_registered!\"",
             name,
             redirect_uris,
             secret_hash.map(|hash| &hash[..]),
+            application_type,
             method,
         )
         .fetch_one(self.write())

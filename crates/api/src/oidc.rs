@@ -19,7 +19,7 @@ use crate::auth::{
     unavailable,
 };
 use crate::pages::{continue_to, escape, page, page_with_passkeys};
-use crate::tokens::{AccessClaims, verify_access_token};
+use crate::tokens::{AccessClaims, allows_refresh, verify_access_token};
 use crate::{AppState, Problem, cached, scopes};
 
 pub const CODE_TTL: Duration = Duration::from_mins(1);
@@ -275,8 +275,9 @@ impl AuthorizeRequest {
         let Some(mut scopes) = scopes::parse(params.scope.as_deref()) else {
             return Err(callback.error("invalid_scope", "a requested scope is not supported"));
         };
-        // A long-lived grant needs the user in front of the screen (OIDC Core §11).
-        if params.prompt.as_deref() == Some("none") {
+        // A long-lived grant needs the user in front of the screen (OIDC Core §11), and an
+        // application that can use it, or consent would promise what never comes.
+        if params.prompt.as_deref() == Some("none") || !allows_refresh(&client) {
             scopes.retain(|scope| *scope != "offline_access");
         }
         if !matches!(

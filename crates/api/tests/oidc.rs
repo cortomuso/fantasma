@@ -412,7 +412,12 @@ async fn confidential_clients_must_authenticate(pool: PgPool) {
     let secret = Token::generate();
     let client = app
         .db
-        .create_client("Server", &[REDIRECT_URI.to_owned()], Some(&secret.hash()))
+        .create_client(
+            "web",
+            "Server",
+            &[REDIRECT_URI.to_owned()],
+            Some(&secret.hash()),
+        )
         .await
         .expect("client");
     let cookie = app.signed_in("mario@example.it").await;

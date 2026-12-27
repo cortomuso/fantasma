@@ -67,6 +67,12 @@ impl Database {
         })
         .await?)
     }
+
+    async fn connect_migrated(self) -> anyhow::Result<Db> {
+        let db = self.connect().await?;
+        db.check_migrated().await?;
+        Ok(db)
+    }
 }
 
 #[derive(Debug, Args)]
@@ -135,16 +141,23 @@ enum Command {
         source: ImportSource,
     },
     /// Registers an application allowed to sign users in.
-    CreateClient {
-        #[arg(long)]
-        name: String,
-        /// Exact URIs the application may receive codes at; repeat for several.
-        #[arg(long = "redirect-uri", required = true)]
-        redirect_uris: Vec<String>,
-        /// A server-side application that can keep a secret; browser and mobile apps are public.
-        #[arg(long)]
-        confidential: bool,
-    },
+    CreateClient(NewClient),
+}
+
+#[derive(Debug, Args)]
+struct NewClient {
+    #[arg(long)]
+    name: String,
+    /// Exact URIs the application may receive codes at; repeat for several.
+    #[arg(long = "redirect-uri", required = true)]
+    redirect_uris: Vec<String>,
+    /// A server-side application that can keep a secret; browser and mobile apps are public.
+    #[arg(long)]
+    confidential: bool,
+    /// An app installed on a device, which may also receive codes at its own scheme, like
+    /// `com.example.app:/signed-in`.
+    #[arg(long, conflicts_with = "confidential")]
+    native: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -183,7 +196,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Import { source } => {
             let _telemetry = telemetry::init(cli.log_format)?;
-            let db = cli.database.connect().await?;
+            let db = cli.database.connect_migrated().await?;
             match source {
                 ImportSource::Wikidata { season } => import_wikidata(&db, season).await?,
                 ImportSource::Itwiki { season } => import_itwiki(&db, season).await?,
@@ -192,11 +205,7 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        Command::CreateClient {
-            name,
-            redirect_uris,
-            confidential,
-        } => create_client(cli.database, &name, &redirect_uris, confidential).await?,
+        Command::CreateClient(client) => create_client(cli.database, client).await?,
         Command::Serve {
             listen,
             request_timeout_ms,
@@ -219,6 +228,8 @@ async fn main() -> anyhow::Result<()> {
             let db = cli.database.connect().await?;
             if migrate {
                 db.migrate().await?;
+            } else {
+                db.check_migrated().await?;
             }
             let kek = Kek::parse(
                 &kek.context("FANTASMA_KEY_ENCRYPTION_KEY is required: 32 random bytes in base64")?,
@@ -263,25 +274,26 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn create_client(
-    database: Database,
-    name: &str,
-    redirect_uris: &[String],
-    confidential: bool,
-) -> anyhow::Result<()> {
+async fn create_client(database: Database, new: NewClient) -> anyhow::Result<()> {
+    let application_type = if new.native {
+        ApplicationType::Native
+    } else {
+        ApplicationType::Web
+    };
     // Stored as typed: authorize compares the client's redirect_uri byte for byte, and
     // normalizing (a trailing slash, lowercased host) would make the client's own string miss.
-    for uri in redirect_uris {
-        redirect::validate(uri, ApplicationType::Web)
+    for uri in &new.redirect_uris {
+        redirect::validate(uri, application_type)
             .map_err(|reason| anyhow::anyhow!("{uri}: {reason}"))?;
     }
-    let secret = confidential.then(Token::generate);
+    let secret = new.confidential.then(Token::generate);
     let client = database
-        .connect()
+        .connect_migrated()
         .await?
         .create_client(
-            name,
-            redirect_uris,
+            application_type.as_str(),
+            &new.name,
+            &new.redirect_uris,
             secret.as_ref().map(Token::hash).as_ref(),
         )
         .await?;

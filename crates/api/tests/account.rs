@@ -40,7 +40,7 @@ async fn account_id(app: &App, cookie: &str) -> Uuid {
 async fn connect(app: &App, account_id: Uuid, name: &str) -> Uuid {
     let client = app
         .db
-        .create_client(name, &[REDIRECT_URI.to_owned()], None)
+        .create_client("web", name, &[REDIRECT_URI.to_owned()], None)
         .await
         .expect("client");
     app.db

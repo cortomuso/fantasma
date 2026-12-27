@@ -28,7 +28,7 @@ async fn account(db: &Db, email: &str, seed: u8) -> Uuid {
 }
 
 async fn client(db: &Db, name: &str) -> Uuid {
-    db.create_client(name, &["https://app.example/callback".into()], None)
+    db.create_client("web", name, &["https://app.example/callback".into()], None)
         .await
         .expect("client")
         .id

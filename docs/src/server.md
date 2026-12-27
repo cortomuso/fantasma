@@ -89,7 +89,7 @@ Apps can [register themselves](sign-in.md#register-the-app). An app that you reg
 docker compose exec fantasma fantasma create-client --name "My app" --redirect-uri http://127.0.0.1:5173/
 ```
 
-For an app that runs on its own server and can keep a secret, add `--confidential`. The secret is printed once. Phone apps register themselves.
+For an app that runs on its own server and can keep a secret, add `--confidential`. The secret is printed once. For a phone or desktop app, add `--native`. Its redirect address can then use [a scheme of its own](sign-in.md#what-to-put-in-the-registration).
 
 ## Back up
 

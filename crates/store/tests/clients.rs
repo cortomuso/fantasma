@@ -74,7 +74,7 @@ async fn registers_and_manages_a_client_with_its_token(pool: PgPool) {
 async fn operator_clients_cannot_be_managed_by_token(pool: PgPool) {
     let db = Db::from_pool(pool);
     let client = db
-        .create_client("Ops", &["https://ops.example/cb".into()], None)
+        .create_client("web", "Ops", &["https://ops.example/cb".into()], None)
         .await
         .expect("create");
     assert_eq!(client.grant_types, ["authorization_code", "refresh_token"]);

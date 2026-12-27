@@ -218,6 +218,7 @@ async fn refresh_tokens_need_the_refresh_grant(pool: PgPool) {
     let code = code_for(&app, client_id, redirect, "openid%20offline_access").await;
     let tokens = json(app.send(exchange(client_id, &code, redirect, "")).await).await;
     assert!(tokens.get("refresh_token").is_none());
+    assert_eq!(tokens["scope"], "openid", "it says what the app got");
 
     let response = app
         .send(form(

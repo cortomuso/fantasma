@@ -76,7 +76,7 @@ sign_in "$(jq -r .client_id app)" com.example.app:/signed-in | jq -e .refresh_to
 eval "$(block sign-in register-web)" > app
 CLIENT_ID=$(jq -r .client_id app)
 REGISTRATION_TOKEN=$(jq -r .registration_access_token app)
-sign_in "$CLIENT_ID" http://127.0.0.1:5173/ | jq -e '.refresh_token == null and (.scope | contains("offline_access"))'
+sign_in "$CLIENT_ID" http://127.0.0.1:5173/ | jq -e '.refresh_token == null and (.scope | contains("offline_access") | not)'
 eval "$(block sign-in add-grant)" | jq -e '.grant_types | contains(["refresh_token"])'
 REFRESH_TOKEN=$(sign_in "$CLIENT_ID" http://127.0.0.1:5173/ | jq -r .refresh_token)
 TOKEN=$(eval "$(block sign-in refresh)" | jq -er .access_token)
