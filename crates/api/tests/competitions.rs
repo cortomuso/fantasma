@@ -177,6 +177,7 @@ async fn a_drawn_championship_shows_its_calendar_and_an_empty_table(pool: PgPool
         json!({"rounds": [expected[1]]})
     );
     let table = s.table(&uri).await;
+    assert_eq!(table["kind"], "championship");
     assert_eq!(
         table["tie_breakers"],
         json!(["total", "head_to_head", "goal_difference", "goals_scored"])

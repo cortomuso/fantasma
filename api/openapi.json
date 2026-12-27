@@ -1887,7 +1887,8 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "additionalProperties": true
               }
             }
           },
@@ -2285,7 +2286,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "additionalProperties": true
                 }
               }
             }
@@ -5799,7 +5801,7 @@
           {
             "name": "after",
             "in": "query",
-            "description": "The last player of the previous page; follow `next` rather than building it.",
+            "description": "The `id` of the last player of the previous page.",
             "required": false,
             "schema": {
               "type": "string",
@@ -6688,6 +6690,31 @@
           }
         }
       },
+      "BenchOrderSubstitutions": {
+        "type": "object",
+        "description": "Bench players who played come on in bench order, up to `max`, each for the first starter\nin the lineup who is still absent and whom they may replace. One who may replace nobody\nis passed over, and a starter nobody replaces leaves the team short.\n\nWith `same_role` a player replaces only their own role. Without it a goalkeeper still\nreplaces only a goalkeeper, and the players on the pitch must fit in an allowed formation\nor the one that started, counting no absent starter. When a 4-4-2 loses a defender and a\nmidfielder, a forward may come on, since 3-3-3 fits in 3-4-3; then a second one may not,\nsince no formation has room for 3-3-4.",
+        "required": [
+          "max",
+          "same_role",
+          "strategy"
+        ],
+        "properties": {
+          "max": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "same_role": {
+            "type": "boolean"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "bench_order"
+            ]
+          }
+        }
+      },
       "Challenge": {
         "type": "object",
         "required": [
@@ -6702,400 +6729,125 @@
           },
           "options": {
             "type": "object",
-            "description": "`{\"publicKey\": …}` for `navigator.credentials`, binary fields as unpadded base64url."
+            "description": "`{\"publicKey\": …}` for `navigator.credentials`, binary fields as unpadded base64url.",
+            "additionalProperties": true
           }
         }
       },
-      "ChangeType": {
-        "oneOf": [
-          {
-            "type": "object",
-            "description": "The matchday has a new run, and so the standings changed. So did the results and the table\nof every competition with a round on the matchday, and a cup stage it completed has its next\none's matches.",
-            "required": [
-              "league_season_id",
-              "matchday",
-              "version",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "matchday": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "matchday.scored"
-                ]
-              },
-              "version": {
-                "type": "integer",
-                "format": "int32",
-                "description": "The run's."
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The rules could not score the matchday. Its results say why.",
-            "required": [
-              "league_season_id",
-              "matchday",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "matchday": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "matchday.failed"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "A team has a new lineup, which may still be hidden from the caller.",
-            "required": [
-              "league_season_id",
-              "team_id",
-              "matchday",
-              "version",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "matchday": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "team_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "lineup.submitted"
-                ]
-              },
-              "version": {
-                "type": "integer",
-                "format": "int32",
-                "description": "The lineup's."
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "league_season_id",
-              "version",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "rules.published"
-                ]
-              },
-              "version": {
-                "type": "integer",
-                "format": "int32",
-                "description": "The rules'."
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The league season follows another publisher, or nobody.",
-            "required": [
-              "league_season_id",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "publisher.changed"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "league_season_id",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "season.added"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "league_season_id",
-              "competition_id",
-              "type"
-            ],
-            "properties": {
-              "competition_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "competition.created"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "One of the competition's rounds has another matchday or other matches.",
-            "required": [
-              "league_season_id",
-              "competition_id",
-              "type"
-            ],
-            "properties": {
-              "competition_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "competition.changed"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "league_season_id",
-              "competition_id",
-              "type"
-            ],
-            "properties": {
-              "competition_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "competition.deleted"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "type"
-            ],
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "league.renamed"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "league_season_id",
-              "team_ids",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "team_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "team.created"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The teams bought, released or traded players.",
-            "required": [
-              "league_season_id",
-              "team_ids",
-              "type"
-            ],
-            "properties": {
-              "league_season_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "team_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "roster.changed"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "member_ids",
-              "type"
-            ],
-            "properties": {
-              "member_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "member.joined"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The members have another role, or someone took the seat of one who had no account.",
-            "required": [
-              "member_ids",
-              "type"
-            ],
-            "properties": {
-              "member_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "member.changed"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The members are gone, and every player their teams held is back in the pool.",
-            "required": [
-              "member_ids",
-              "type"
-            ],
-            "properties": {
-              "member_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "member.left"
-                ]
-              }
-            }
-          }
+      "ChampionshipCompetitionTable": {
+        "type": "object",
+        "required": [
+          "tie_breakers",
+          "teams",
+          "kind"
         ],
-        "description": "What changed, and the ids, matchdays and versions that say where to read it. New types may\ncome: ignore one you do not know."
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "championship"
+            ]
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableRowView"
+            },
+            "description": "Every team of the competition, by rank and then in draw order."
+          },
+          "tie_breakers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TieBreaker"
+            },
+            "description": "What orders teams level on points, the first that tells them apart. The rules of the last\nround with a result say so."
+          }
+        }
+      },
+      "ChampionshipFormat": {
+        "type": "object",
+        "description": "Every team meets the others in turn, and points make the table.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "championship"
+            ]
+          }
+        }
       },
       "ChangeView": {
-        "allOf": [
+        "oneOf": [
           {
-            "$ref": "#/components/schemas/ChangeType"
+            "$ref": "#/components/schemas/MatchdayScoredChange"
           },
           {
-            "type": "object",
-            "required": [
-              "seq",
-              "at"
-            ],
-            "properties": {
-              "at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "seq": {
-                "type": "integer",
-                "format": "int64",
-                "description": "Goes up by one with every change in the league."
-              }
-            }
+            "$ref": "#/components/schemas/MatchdayFailedChange"
+          },
+          {
+            "$ref": "#/components/schemas/LineupSubmittedChange"
+          },
+          {
+            "$ref": "#/components/schemas/RulesPublishedChange"
+          },
+          {
+            "$ref": "#/components/schemas/PublisherChangedChange"
+          },
+          {
+            "$ref": "#/components/schemas/SeasonAddedChange"
+          },
+          {
+            "$ref": "#/components/schemas/CompetitionCreatedChange"
+          },
+          {
+            "$ref": "#/components/schemas/CompetitionChangedChange"
+          },
+          {
+            "$ref": "#/components/schemas/CompetitionDeletedChange"
+          },
+          {
+            "$ref": "#/components/schemas/LeagueRenamedChange"
+          },
+          {
+            "$ref": "#/components/schemas/TeamCreatedChange"
+          },
+          {
+            "$ref": "#/components/schemas/RosterChangedChange"
+          },
+          {
+            "$ref": "#/components/schemas/MemberJoinedChange"
+          },
+          {
+            "$ref": "#/components/schemas/MemberChangedChange"
+          },
+          {
+            "$ref": "#/components/schemas/MemberLeftChange"
           }
-        ]
+        ],
+        "description": "What changed, and the ids, matchdays and versions that say where to read it. New types may\ncome: ignore one you do not know.",
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "competition.changed": "#/components/schemas/CompetitionChangedChange",
+            "competition.created": "#/components/schemas/CompetitionCreatedChange",
+            "competition.deleted": "#/components/schemas/CompetitionDeletedChange",
+            "league.renamed": "#/components/schemas/LeagueRenamedChange",
+            "lineup.submitted": "#/components/schemas/LineupSubmittedChange",
+            "matchday.failed": "#/components/schemas/MatchdayFailedChange",
+            "matchday.scored": "#/components/schemas/MatchdayScoredChange",
+            "member.changed": "#/components/schemas/MemberChangedChange",
+            "member.joined": "#/components/schemas/MemberJoinedChange",
+            "member.left": "#/components/schemas/MemberLeftChange",
+            "publisher.changed": "#/components/schemas/PublisherChangedChange",
+            "roster.changed": "#/components/schemas/RosterChangedChange",
+            "rules.published": "#/components/schemas/RulesPublishedChange",
+            "season.added": "#/components/schemas/SeasonAddedChange",
+            "team.created": "#/components/schemas/TeamCreatedChange"
+          }
+        }
       },
       "ChangesPage": {
         "type": "object",
@@ -7153,19 +6905,133 @@
           }
         }
       },
+      "CompetitionChangedChange": {
+        "type": "object",
+        "description": "One of the competition's rounds has another matchday or other matches.",
+        "required": [
+          "league_season_id",
+          "competition_id",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "competition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "competition.changed"
+            ]
+          }
+        }
+      },
+      "CompetitionCreatedChange": {
+        "type": "object",
+        "required": [
+          "league_season_id",
+          "competition_id",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "competition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "competition.created"
+            ]
+          }
+        }
+      },
+      "CompetitionDeletedChange": {
+        "type": "object",
+        "required": [
+          "league_season_id",
+          "competition_id",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "competition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "competition.deleted"
+            ]
+          }
+        }
+      },
       "CompetitionTableView": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TableView"
+            "$ref": "#/components/schemas/ChampionshipCompetitionTable"
           },
           {
-            "$ref": "#/components/schemas/GroupTablesView"
+            "$ref": "#/components/schemas/CupCompetitionTable"
           },
           {
-            "$ref": "#/components/schemas/FormulaOneTableView"
+            "$ref": "#/components/schemas/FormulaOneCompetitionTable"
           }
         ],
-        "description": "The table of a competition, as its format has it."
+        "description": "The table of a competition, as its format has it.",
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "championship": "#/components/schemas/ChampionshipCompetitionTable",
+            "cup": "#/components/schemas/CupCompetitionTable",
+            "formula_one": "#/components/schemas/FormulaOneCompetitionTable"
+          }
+        }
       },
       "CompetitionView": {
         "type": "object",
@@ -7213,57 +7079,23 @@
       "CountedLineupView": {
         "oneOf": [
           {
-            "type": "object",
-            "description": "None counted, so the team scored zero.",
-            "required": [
-              "status"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "none"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/NoneCountedLineup"
           },
           {
-            "type": "object",
-            "description": "The kick-off was put back since, and until it comes only the member who plays the team\nsees its lineup.",
-            "required": [
-              "status"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "hidden"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/HiddenCountedLineup"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ScoredLineupView"
-              },
-              {
-                "type": "object",
-                "required": [
-                  "status"
-                ],
-                "properties": {
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "visible"
-                    ]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/VisibleCountedLineup"
           }
-        ]
+        ],
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "hidden": "#/components/schemas/HiddenCountedLineup",
+            "none": "#/components/schemas/NoneCountedLineup",
+            "visible": "#/components/schemas/VisibleCountedLineup"
+          }
+        }
       },
       "CreatedInvite": {
         "allOf": [
@@ -7283,6 +7115,69 @@
           }
         ],
         "description": "A new invite. Its `code` appears only here: share it, Fantasma keeps only its hash."
+      },
+      "CupCompetitionTable": {
+        "type": "object",
+        "description": "The tables of a cup's groups. The first teams of each go through to the knockout.",
+        "required": [
+          "tie_breakers",
+          "groups",
+          "kind"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupTableView"
+            }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cup"
+            ]
+          },
+          "tie_breakers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TieBreaker"
+            },
+            "description": "As in the table of a championship. The rules of the last group round with a result say so."
+          }
+        }
+      },
+      "CupFormat": {
+        "type": "object",
+        "description": "A knockout, after a group stage when there are `groups`. The winners meet again until one\nis left. A tie goes to the team with more goals, then with the higher total, then to the\nbetter seed.",
+        "required": [
+          "legs",
+          "kind"
+        ],
+        "properties": {
+          "groups": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Groups"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cup"
+            ]
+          },
+          "legs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matches of each knockout tie. The better seed is at home in the last.",
+            "maximum": 2,
+            "minimum": 1
+          }
+        }
       },
       "DecidedBy": {
         "type": "string",
@@ -7306,6 +7201,33 @@
           "token": {
             "type": "string",
             "description": "The anti-forgery token the account page carried."
+          }
+        }
+      },
+      "FailedMatchdayResults": {
+        "type": "object",
+        "description": "The rules cannot score it. Another final set, another publisher or a request for a run\ntries again.",
+        "required": [
+          "reason",
+          "status"
+        ],
+        "properties": {
+          "final_fantavoti_set_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The final set to name when asking for a run; absent when there is none."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "failed"
+            ]
           }
         }
       },
@@ -7452,83 +7374,74 @@
       "Format": {
         "oneOf": [
           {
-            "type": "object",
-            "description": "Every team meets the others in turn, and points make the table.",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "championship"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/ChampionshipFormat"
           },
           {
-            "type": "object",
-            "description": "A knockout, after a group stage when there are `groups`. The winners meet again until one\nis left. A tie goes to the team with more goals, then with the higher total, then to the\nbetter seed.",
-            "required": [
-              "legs",
-              "kind"
-            ],
-            "properties": {
-              "groups": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/Groups"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "cup"
-                ]
-              },
-              "legs": {
-                "type": "integer",
-                "format": "int32",
-                "description": "The matches of each knockout tie. The better seed is at home in the last.",
-                "maximum": 2,
-                "minimum": 1
-              }
-            }
+            "$ref": "#/components/schemas/CupFormat"
           },
           {
-            "type": "object",
-            "description": "Each matchday places the teams by their totals and gives points for it.",
-            "required": [
-              "points",
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "formula_one"
-                ]
-              },
-              "points": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "maximum": 1000,
-                  "minimum": 0
-                },
-                "description": "What each place gives, the first place first. They never increase, and a place beyond\nthem gives none.",
-                "maxItems": 50,
-                "minItems": 1
-              }
-            }
+            "$ref": "#/components/schemas/FormulaOneFormat"
           }
         ],
-        "description": "How a competition is played."
+        "description": "How a competition is played.",
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "championship": "#/components/schemas/ChampionshipFormat",
+            "cup": "#/components/schemas/CupFormat",
+            "formula_one": "#/components/schemas/FormulaOneFormat"
+          }
+        }
+      },
+      "FormulaOneCompetitionTable": {
+        "type": "object",
+        "required": [
+          "teams",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "formula_one"
+            ]
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaOneRowView"
+            },
+            "description": "Every team of the competition, by rank and then in draw order."
+          }
+        }
+      },
+      "FormulaOneFormat": {
+        "type": "object",
+        "description": "Each matchday places the teams by their totals and gives points for it.",
+        "required": [
+          "points",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "formula_one"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 1000,
+              "minimum": 0
+            },
+            "description": "What each place gives, the first place first. They never increase, and a place beyond\nthem gives none.",
+            "maxItems": 50,
+            "minItems": 1
+          }
+        }
       },
       "FormulaOnePlacingExport": {
         "type": "object",
@@ -7614,21 +7527,6 @@
           }
         }
       },
-      "FormulaOneTableView": {
-        "type": "object",
-        "required": [
-          "teams"
-        ],
-        "properties": {
-          "teams": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FormulaOneRowView"
-            },
-            "description": "Every team of the competition, by rank and then in draw order."
-          }
-        }
-      },
       "GrantView": {
         "type": "object",
         "required": [
@@ -7684,6 +7582,20 @@
           }
         }
       },
+      "GroupStage": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "group"
+            ]
+          }
+        }
+      },
       "GroupTableView": {
         "type": "object",
         "required": [
@@ -7696,29 +7608,6 @@
               "$ref": "#/components/schemas/TableRowView"
             },
             "description": "Every team of the group, by rank and then in seed order."
-          }
-        }
-      },
-      "GroupTablesView": {
-        "type": "object",
-        "description": "The tables of a cup's groups. The first teams of each go through to the knockout.",
-        "required": [
-          "tie_breakers",
-          "groups"
-        ],
-        "properties": {
-          "groups": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GroupTableView"
-            }
-          },
-          "tie_breakers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TieBreaker"
-            },
-            "description": "As in the table of a championship. The rules of the last group round with a result say so."
           }
         }
       },
@@ -7751,6 +7640,71 @@
           }
         },
         "additionalProperties": false
+      },
+      "HiddenCountedLineup": {
+        "type": "object",
+        "description": "The kick-off was put back since, and until it comes only the member who plays the team\nsees its lineup.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "hidden"
+            ]
+          }
+        }
+      },
+      "HiddenLineupVersion": {
+        "type": "object",
+        "description": "Only the member who plays the team sees it yet.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "hidden"
+            ]
+          }
+        }
+      },
+      "HiddenMatchdayLineup": {
+        "type": "object",
+        "description": "There is one, and only the member who plays the team sees it yet.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "hidden"
+            ]
+          }
+        }
+      },
+      "HiddenTeamLineup": {
+        "type": "object",
+        "description": "There is one, and only the member who plays the team sees it yet.",
+        "required": [
+          "status",
+          "team_id"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "hidden"
+            ]
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "ImportProblem": {
         "allOf": [
@@ -7929,6 +7883,32 @@
           }
         }
       },
+      "KnockoutStage": {
+        "type": "object",
+        "required": [
+          "teams",
+          "leg",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "knockout"
+            ]
+          },
+          "leg": {
+            "type": "integer",
+            "maximum": 2,
+            "minimum": 1
+          },
+          "teams": {
+            "type": "integer",
+            "description": "The places of the stage, those left empty by byes included: 2 is the final.",
+            "minimum": 2
+          }
+        }
+      },
       "LeagueChange": {
         "type": "object",
         "required": [
@@ -7993,6 +7973,31 @@
             ],
             "format": "uuid",
             "description": "Pass as `after` for the next page; absent on the last one."
+          }
+        }
+      },
+      "LeagueRenamedChange": {
+        "type": "object",
+        "required": [
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "league.renamed"
+            ]
           }
         }
       },
@@ -8165,46 +8170,70 @@
           }
         ]
       },
+      "LineupSubmittedChange": {
+        "type": "object",
+        "description": "A team has a new lineup, which may still be hidden from the caller.",
+        "required": [
+          "league_season_id",
+          "team_id",
+          "matchday",
+          "version",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "lineup.submitted"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The lineup's."
+          }
+        }
+      },
       "LineupVersionView": {
         "oneOf": [
           {
-            "type": "object",
-            "description": "Only the member who plays the team sees it yet.",
-            "required": [
-              "status"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "hidden"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/HiddenLineupVersion"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/LineupView"
-              },
-              {
-                "type": "object",
-                "required": [
-                  "status"
-                ],
-                "properties": {
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "visible"
-                    ]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/VisibleLineupVersion"
           }
         ],
-        "description": "One version of a team's lineup, as far as the caller may see it."
+        "description": "One version of a team's lineup, as far as the caller may see it.",
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "hidden": "#/components/schemas/HiddenLineupVersion",
+            "visible": "#/components/schemas/VisibleLineupVersion"
+          }
+        }
       },
       "LineupVersionsPage": {
         "type": "object",
@@ -8517,179 +8546,131 @@
           }
         }
       },
+      "MatchdayFailedChange": {
+        "type": "object",
+        "description": "The rules could not score the matchday. Its results say why.",
+        "required": [
+          "league_season_id",
+          "matchday",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "matchday.failed"
+            ]
+          }
+        }
+      },
       "MatchdayLineupView": {
         "oneOf": [
           {
-            "type": "object",
-            "description": "There is none, and without one the team scores zero.",
-            "required": [
-              "status"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "none"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/NoneMatchdayLineup"
           },
           {
-            "type": "object",
-            "description": "There is one, and only the member who plays the team sees it yet.",
-            "required": [
-              "status"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "hidden"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/HiddenMatchdayLineup"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/LineupView",
-                "description": "Its `matchday` is an earlier one when the rules carry the team's last lineup over."
-              },
-              {
-                "type": "object",
-                "required": [
-                  "status"
-                ],
-                "properties": {
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "visible"
-                    ]
-                  }
-                }
-              }
-            ],
-            "description": "Its `matchday` is an earlier one when the rules carry the team's last lineup over."
+            "$ref": "#/components/schemas/VisibleMatchdayLineup"
           }
         ],
-        "description": "The lineup that counts for a team on a matchday, as far as the caller may see it."
+        "description": "The lineup that counts for a team on a matchday, as far as the caller may see it.",
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "hidden": "#/components/schemas/HiddenMatchdayLineup",
+            "none": "#/components/schemas/NoneMatchdayLineup",
+            "visible": "#/components/schemas/VisibleMatchdayLineup"
+          }
+        }
       },
       "MatchdayResultsView": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/MatchdayStateView"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "final_fantavoti_set_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid",
-                "description": "The final set to name when asking for a run; absent when there is none."
-              }
-            }
-          }
-        ],
-        "description": "Where a league season stands with a matchday."
-      },
-      "MatchdayStateView": {
         "oneOf": [
           {
-            "type": "object",
-            "description": "The followed publisher has no final set for the matchday, or the league season follows\nnobody.",
-            "required": [
-              "status"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "not_scored"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/NotScoredMatchdayResults"
           },
           {
-            "type": "object",
-            "description": "Its final set is about to score it.",
-            "required": [
-              "status"
-            ],
-            "properties": {
-              "status": {
-                "type": "string",
-                "enum": [
-                  "queued"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/QueuedMatchdayResults"
           },
           {
-            "type": "object",
-            "description": "The rules cannot score it. Another final set, another publisher or a request for a run\ntries again.",
-            "required": [
-              "reason",
-              "status"
-            ],
-            "properties": {
-              "reason": {
-                "type": "string"
-              },
-              "status": {
-                "type": "string",
-                "enum": [
-                  "failed"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/FailedMatchdayResults"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ScoresView"
-              },
-              {
-                "type": "object",
-                "required": [
-                  "run",
-                  "outdated"
-                ],
-                "properties": {
-                  "outdated": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/OutdatedView"
-                    },
-                    "description": "Why the owner or an admin may want to score the matchday again; empty when nothing\nchanged. Nothing here changes the results until they do."
-                  },
-                  "run": {
-                    "$ref": "#/components/schemas/RunView"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "description": "The results of the newest run.",
-                "required": [
-                  "status"
-                ],
-                "properties": {
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "scored"
-                    ]
-                  }
-                }
-              }
-            ],
-            "description": "The results of the newest run."
+            "$ref": "#/components/schemas/ScoredMatchdayResults"
           }
-        ]
+        ],
+        "description": "Where a league season stands with a matchday.",
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "failed": "#/components/schemas/FailedMatchdayResults",
+            "not_scored": "#/components/schemas/NotScoredMatchdayResults",
+            "queued": "#/components/schemas/QueuedMatchdayResults",
+            "scored": "#/components/schemas/ScoredMatchdayResults"
+          }
+        }
+      },
+      "MatchdayScoredChange": {
+        "type": "object",
+        "description": "The matchday has a new run, and so the standings changed. So did the results and the table\nof every competition with a round on the matchday, and a cup stage it completed has its next\none's matches.",
+        "required": [
+          "league_season_id",
+          "matchday",
+          "version",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "matchday.scored"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The run's."
+          }
+        }
       },
       "MatchdayView": {
         "type": "object",
@@ -8740,6 +8721,104 @@
             "items": {
               "$ref": "#/components/schemas/MatchdayView"
             }
+          }
+        }
+      },
+      "MemberChangedChange": {
+        "type": "object",
+        "description": "The members have another role, or someone took the seat of one who had no account.",
+        "required": [
+          "member_ids",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "member.changed"
+            ]
+          }
+        }
+      },
+      "MemberJoinedChange": {
+        "type": "object",
+        "required": [
+          "member_ids",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "member.joined"
+            ]
+          }
+        }
+      },
+      "MemberLeftChange": {
+        "type": "object",
+        "description": "The members are gone, and every player their teams held is back in the pool.",
+        "required": [
+          "member_ids",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "member.left"
+            ]
           }
         }
       },
@@ -9129,7 +9208,8 @@
           },
           "credential": {
             "type": "object",
-            "description": "The `PublicKeyCredential` from `navigator.credentials.create`, binary fields as base64url."
+            "description": "The `PublicKeyCredential` from `navigator.credentials.create`, binary fields as base64url.",
+            "additionalProperties": true
           },
           "name": {
             "type": "string",
@@ -9235,6 +9315,79 @@
           }
         }
       },
+      "NoneCountedLineup": {
+        "type": "object",
+        "description": "None counted, so the team scored zero.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "none"
+            ]
+          }
+        }
+      },
+      "NoneMatchdayLineup": {
+        "type": "object",
+        "description": "There is none, and without one the team scores zero.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "none"
+            ]
+          }
+        }
+      },
+      "NoneTeamLineup": {
+        "type": "object",
+        "description": "There is none, and without one the team scores zero.",
+        "required": [
+          "status",
+          "team_id"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "none"
+            ]
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "NotScoredMatchdayResults": {
+        "type": "object",
+        "description": "The followed publisher has no final set for the matchday, or the league season follows\nnobody.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "final_fantavoti_set_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The final set to name when asking for a run; absent when there is none."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_scored"
+            ]
+          }
+        }
+      },
       "OAuthError": {
         "type": "object",
         "description": "RFC 6749 §5.2 error responses.",
@@ -9292,7 +9445,8 @@
           },
           "credential": {
             "type": "object",
-            "description": "The `PublicKeyCredential` from `navigator.credentials.get`, binary fields as base64url."
+            "description": "The `PublicKeyCredential` from `navigator.credentials.get`, binary fields as base64url.",
+            "additionalProperties": true
           },
           "return_to": {
             "type": [
@@ -9475,7 +9629,7 @@
               "string",
               "null"
             ],
-            "description": "The next page, or null on the last one.",
+            "description": "The path of the next page, or null on the last one. To ask for it by parameters, pass the\n`id` of the last player here as `after`.",
             "example": "/v1/players?after=01a276f3-8119-7034-859e-f616a38255da&limit=100"
           },
           "players": {
@@ -9569,6 +9723,37 @@
         },
         "additionalProperties": false
       },
+      "PublisherChangedChange": {
+        "type": "object",
+        "description": "The league season follows another publisher, or nobody.",
+        "required": [
+          "league_season_id",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "publisher.changed"
+            ]
+          }
+        }
+      },
       "PublisherView": {
         "type": "object",
         "description": "Who fantavoti come from. Its id is what an account gives a league to follow.",
@@ -9603,6 +9788,29 @@
               "$ref": "#/components/schemas/PublisherView"
             },
             "description": "Oldest first."
+          }
+        }
+      },
+      "QueuedMatchdayResults": {
+        "type": "object",
+        "description": "Its final set is about to score it.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "final_fantavoti_set_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The final set to name when asking for a run; absent when there is none."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued"
+            ]
           }
         }
       },
@@ -9951,6 +10159,44 @@
         },
         "additionalProperties": false
       },
+      "RosterChangedChange": {
+        "type": "object",
+        "description": "The teams bought, released or traded players.",
+        "required": [
+          "league_season_id",
+          "team_ids",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "team_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "roster.changed"
+            ]
+          }
+        }
+      },
       "RosterEntryView": {
         "type": "object",
         "description": "A player a team holds.",
@@ -10199,6 +10445,42 @@
           }
         }
       },
+      "RulesPublishedChange": {
+        "type": "object",
+        "required": [
+          "league_season_id",
+          "version",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "rules.published"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The rules'."
+          }
+        }
+      },
       "RulesView": {
         "type": "object",
         "description": "One version of a league season's rules.",
@@ -10310,32 +10592,54 @@
           }
         }
       },
-      "ScoredLineupView": {
+      "ScoredMatchdayResults": {
         "type": "object",
-        "description": "The lineup a team was scored with.",
+        "description": "The results of the newest run.",
         "required": [
-          "matchday",
-          "version",
-          "places"
+          "scores",
+          "run",
+          "outdated",
+          "status"
         ],
         "properties": {
-          "matchday": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The matchday it was submitted for: an earlier one when it was carried over.",
-            "minimum": 1
+          "final_fantavoti_set_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The final set to name when asking for a run; absent when there is none."
           },
-          "places": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after` for the next page; absent on the last one."
+          },
+          "outdated": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PlaceView"
+              "$ref": "#/components/schemas/OutdatedView"
             },
-            "description": "One for each starter."
+            "description": "Why the owner or an admin may want to score the matchday again; empty when nothing\nchanged. Nothing here changes the results until they do."
           },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 1
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamScoreView"
+            },
+            "description": "One for each team the league season had, ordered by team id."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scored"
+            ]
           }
         }
       },
@@ -10391,6 +10695,36 @@
             }
           }
         ]
+      },
+      "SeasonAddedChange": {
+        "type": "object",
+        "required": [
+          "league_season_id",
+          "type",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "season.added"
+            ]
+          }
+        }
       },
       "SeasonView": {
         "type": "object",
@@ -10514,47 +10848,20 @@
       "StageView": {
         "oneOf": [
           {
-            "type": "object",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "group"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/GroupStage"
           },
           {
-            "type": "object",
-            "required": [
-              "teams",
-              "leg",
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "knockout"
-                ]
-              },
-              "leg": {
-                "type": "integer",
-                "maximum": 2,
-                "minimum": 1
-              },
-              "teams": {
-                "type": "integer",
-                "description": "The places of the stage, those left empty by byes included: 2 is the final.",
-                "minimum": 2
-              }
-            }
+            "$ref": "#/components/schemas/KnockoutStage"
           }
         ],
-        "description": "The part of a cup a round belongs to."
+        "description": "The part of a cup a round belongs to.",
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "group": "#/components/schemas/GroupStage",
+            "knockout": "#/components/schemas/KnockoutStage"
+          }
+        }
       },
       "StandingView": {
         "type": "object",
@@ -10608,32 +10915,16 @@
       "Substitutions": {
         "oneOf": [
           {
-            "type": "object",
-            "description": "Bench players who played come on in bench order, up to `max`, each for the first starter\nin the lineup who is still absent and whom they may replace. One who may replace nobody\nis passed over, and a starter nobody replaces leaves the team short.\n\nWith `same_role` a player replaces only their own role. Without it a goalkeeper still\nreplaces only a goalkeeper, and the players on the pitch must fit in an allowed formation\nor the one that started, counting no absent starter. When a 4-4-2 loses a defender and a\nmidfielder, a forward may come on, since 3-3-3 fits in 3-4-3; then a second one may not,\nsince no formation has room for 3-3-4.",
-            "required": [
-              "max",
-              "same_role",
-              "strategy"
-            ],
-            "properties": {
-              "max": {
-                "type": "integer",
-                "format": "int32",
-                "minimum": 0
-              },
-              "same_role": {
-                "type": "boolean"
-              },
-              "strategy": {
-                "type": "string",
-                "enum": [
-                  "bench_order"
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/BenchOrderSubstitutions"
           }
         ],
-        "description": "How the bench covers starters who did not play."
+        "description": "How the bench covers starters who did not play.",
+        "discriminator": {
+          "propertyName": "strategy",
+          "mapping": {
+            "bench_order": "#/components/schemas/BenchOrderSubstitutions"
+          }
+        }
       },
       "TableRowView": {
         "type": "object",
@@ -10699,26 +10990,40 @@
           }
         }
       },
-      "TableView": {
+      "TeamCreatedChange": {
         "type": "object",
         "required": [
-          "tie_breakers",
-          "teams"
+          "league_season_id",
+          "team_ids",
+          "type",
+          "seq",
+          "at"
         ],
         "properties": {
-          "teams": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TableRowView"
-            },
-            "description": "Every team of the competition, by rank and then in draw order."
+          "at": {
+            "type": "string",
+            "format": "date-time"
           },
-          "tie_breakers": {
+          "league_season_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change in the league."
+          },
+          "team_ids": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TieBreaker"
-            },
-            "description": "What orders teams level on points, the first that tells them apart. The rules of the last\nround with a result say so."
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "team.created"
+            ]
           }
         }
       },
@@ -10754,24 +11059,26 @@
         }
       },
       "TeamLineupView": {
-        "allOf": [
+        "oneOf": [
           {
-            "$ref": "#/components/schemas/MatchdayLineupView"
+            "$ref": "#/components/schemas/NoneTeamLineup"
           },
           {
-            "type": "object",
-            "required": [
-              "team_id"
-            ],
-            "properties": {
-              "team_id": {
-                "type": "string",
-                "format": "uuid"
-              }
-            }
+            "$ref": "#/components/schemas/HiddenTeamLineup"
+          },
+          {
+            "$ref": "#/components/schemas/VisibleTeamLineup"
           }
         ],
-        "description": "What a team has for a matchday."
+        "description": "What a team has for a matchday.",
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "hidden": "#/components/schemas/HiddenTeamLineup",
+            "none": "#/components/schemas/NoneTeamLineup",
+            "visible": "#/components/schemas/VisibleTeamLineup"
+          }
+        }
       },
       "TeamRosterView": {
         "allOf": [
@@ -11159,6 +11466,245 @@
           }
         }
       },
+      "VisibleCountedLineup": {
+        "type": "object",
+        "description": "The lineup a team was scored with.",
+        "required": [
+          "matchday",
+          "version",
+          "places",
+          "status"
+        ],
+        "properties": {
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matchday it was submitted for: an earlier one when it was carried over.",
+            "minimum": 1
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaceView"
+            },
+            "description": "One for each starter."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "visible"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        }
+      },
+      "VisibleLineupVersion": {
+        "type": "object",
+        "description": "A submitted lineup.",
+        "required": [
+          "matchday",
+          "version",
+          "starters",
+          "bench",
+          "rules_version",
+          "late",
+          "submitted_by",
+          "submitted_at",
+          "status"
+        ],
+        "properties": {
+          "bench": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the order they come on."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "Whether it was submitted once its matchday had started."
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matchday it was submitted for.",
+            "minimum": 1
+          },
+          "rules_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The rules version it was checked under, which also sets who sees it before its matchday\nstarts."
+          },
+          "starters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "visible"
+            ]
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "submitted_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The member who submitted it: the one who plays the team, the owner or an admin."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts the lineups the team submitted for that matchday.",
+            "minimum": 1
+          }
+        }
+      },
+      "VisibleMatchdayLineup": {
+        "type": "object",
+        "description": "Its `matchday` is an earlier one when the rules carry the team's last lineup over.",
+        "required": [
+          "matchday",
+          "version",
+          "starters",
+          "bench",
+          "rules_version",
+          "late",
+          "submitted_by",
+          "submitted_at",
+          "status"
+        ],
+        "properties": {
+          "bench": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the order they come on."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "Whether it was submitted once its matchday had started."
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matchday it was submitted for.",
+            "minimum": 1
+          },
+          "rules_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The rules version it was checked under, which also sets who sees it before its matchday\nstarts."
+          },
+          "starters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "visible"
+            ]
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "submitted_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The member who submitted it: the one who plays the team, the owner or an admin."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts the lineups the team submitted for that matchday.",
+            "minimum": 1
+          }
+        }
+      },
+      "VisibleTeamLineup": {
+        "type": "object",
+        "description": "Its `matchday` is an earlier one when the rules carry the team's last lineup over.",
+        "required": [
+          "matchday",
+          "version",
+          "starters",
+          "bench",
+          "rules_version",
+          "late",
+          "submitted_by",
+          "submitted_at",
+          "status",
+          "team_id"
+        ],
+        "properties": {
+          "bench": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the order they come on."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "Whether it was submitted once its matchday had started."
+          },
+          "matchday": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The matchday it was submitted for.",
+            "minimum": 1
+          },
+          "rules_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The rules version it was checked under, which also sets who sees it before its matchday\nstarts."
+          },
+          "starters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "visible"
+            ]
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "submitted_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The member who submitted it: the one who plays the team, the owner or an admin."
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts the lineups the team submitted for that matchday.",
+            "minimum": 1
+          }
+        }
+      },
       "WithdrawForm": {
         "type": "object",
         "required": [
@@ -11176,6 +11722,18 @@
             "description": "The anti-forgery token the account page carried."
           }
         }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An access token from `/oauth/token` with the scopes the operation lists."
+      },
+      "registration_access_token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The `registration_access_token` the client got when it registered."
       }
     }
   }

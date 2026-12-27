@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use crate::auth::NO_STORE;
 use crate::competitions::stored;
+use crate::document::AnyObject;
 use crate::leagues::{READ, Role, database, id, refused};
 use crate::lineups::Viewer;
 use crate::oidc::bearer_account;
@@ -840,7 +841,7 @@ impl From<ResultRecord> for FileResult {
     params(("league_id" = String, Path, format = "uuid")),
     security(("bearer" = ["leagues:read"])),
     responses(
-        (status = 200, description = "The league, as an attachment in the format of `/schemas/league/v1.json`", body = Object, content_type = "application/json", headers(("content-disposition" = String, description = "attachment; filename=\"fantasma-league.json\""))),
+        (status = 200, description = "The league, as an attachment in the format of `/schemas/league/v1.json`", body = inline(AnyObject), content_type = "application/json", headers(("content-disposition" = String, description = "attachment; filename=\"fantasma-league.json\""))),
         (status = 401, description = "No valid access token"),
         (status = 403, description = "The token lacks `leagues:read`, or the caller is a plain member", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such league, or the caller is not in it", body = Problem, content_type = "application/problem+json")

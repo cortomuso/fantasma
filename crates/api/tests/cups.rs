@@ -115,6 +115,7 @@ async fn a_cup_of_ten_with_groups_and_two_legs_ends_with_one_winner(pool: PgPool
         })
         .collect();
     assert_eq!(order, [[0, 3, 4, 7, 8], [9, 1, 2, 5, 6]]);
+    assert_eq!(table["kind"], "cup");
     assert_eq!(table["groups"][0]["teams"][0]["points"], 12);
 
     l.score(7, &totals).await;
@@ -512,7 +513,10 @@ async fn a_formula_one_places_the_totals_of_the_newest_run(pool: PgPool) {
         json!({"round": 1, "matchday": 4, "matches": [], "placings": []})
     );
     let started: Vec<_> = (0..5).map(|team| row(1, team, 0, 0)).collect();
-    assert_eq!(l.s.table(&uri).await, json!({"teams": started}));
+    assert_eq!(
+        l.s.table(&uri).await,
+        json!({"kind": "formula_one", "teams": started})
+    );
     let first = format!("{uri}/rounds/1");
     l.s.done(Method::PUT, &first, &l.s.owner, json!({"matchday": 3}))
         .await;
@@ -526,7 +530,10 @@ async fn a_formula_one_places_the_totals_of_the_newest_run(pool: PgPool) {
         row(5, 4, 0, 0),
     ]);
     assert_eq!(l.s.rounds(&uri).await[1]["placings"], placings);
-    assert_eq!(l.s.table(&uri).await, json!({"teams": placings}));
+    assert_eq!(
+        l.s.table(&uri).await,
+        json!({"kind": "formula_one", "teams": placings})
+    );
 
     l.score(3, &[6600, 6000, 6700, 7000, 6000]).await;
     let correction = [6600, 6000, 6600, 6500, 6000];

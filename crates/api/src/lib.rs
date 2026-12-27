@@ -3,6 +3,7 @@ mod auth;
 mod changes;
 mod competitions;
 mod cups;
+mod document;
 mod following;
 mod grants;
 mod keys;
@@ -308,7 +309,9 @@ fn cors() -> CorsLayer {
 
 #[must_use]
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().into_openapi()
+    let mut document = api().into_openapi();
+    document::complete(&mut document);
+    document
 }
 
 pub fn router(

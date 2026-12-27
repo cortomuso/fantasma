@@ -467,7 +467,7 @@ pub struct FormulaOneTableView {
 
 /// The table of a competition, as its format has it.
 #[derive(Debug, Serialize, ToSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CompetitionTableView {
     Championship(TableView),
     Cup(GroupTablesView),
