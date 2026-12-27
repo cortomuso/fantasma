@@ -296,6 +296,7 @@ pub async fn confirm_magic_link(
     Ok(page(StatusCode::OK, "Sign in to Fantasma", &form))
 }
 
+/// The button of the sign-in link's page: signs in and opens a session. A link works once.
 #[utoipa::path(
     post,
     path = "/auth/email/verify",
@@ -341,6 +342,7 @@ pub async fn sign_in(
     })
 }
 
+/// Ends this browser's session. Sessions on other devices stay.
 #[utoipa::path(
     post,
     path = "/auth/logout",

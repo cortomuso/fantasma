@@ -73,6 +73,10 @@ smoke:
 example mode="browse":
     nix develop .#example --command example/test/run.sh {{mode}}
 
+# Builds the documentation in target/docs and checks its links. `just docs run` runs the commands of its pages against the image.
+docs mode="build":
+    docs/{{mode}}.sh
+
 # Opens the release pull request: next version and changelog. Merging it publishes the image.
 release:
     test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"

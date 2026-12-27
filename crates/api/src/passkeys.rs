@@ -155,6 +155,7 @@ async fn signed_in_recently(state: &AppState, headers: &HeaderMap) -> Result<Ses
     Ok(session)
 }
 
+/// The script of Fantasma's own pages. Apps do not need it.
 #[utoipa::path(
     get,
     path = "/passkeys.js",

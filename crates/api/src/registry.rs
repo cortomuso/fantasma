@@ -336,6 +336,7 @@ fn not_found() -> Problem {
     Problem::new(StatusCode::NOT_FOUND)
 }
 
+/// The seasons a league can play.
 #[utoipa::path(
     get,
     path = "/v1/seasons",
@@ -353,6 +354,7 @@ pub async fn seasons(State(db): State<Db>, headers: HeaderMap) -> Result<Respons
     Ok(reply(&headers, &Seasons { seasons }))
 }
 
+/// The clubs of a season.
 #[utoipa::path(
     get,
     path = "/v1/seasons/{id}/clubs",
@@ -381,6 +383,7 @@ pub async fn season_clubs(
     Ok(reply(&headers, &Clubs { clubs }))
 }
 
+/// The matchdays of a season with their fixtures. A kick-off that is not known yet is left out.
 #[utoipa::path(
     get,
     path = "/v1/seasons/{id}/matchdays",
@@ -409,6 +412,7 @@ pub async fn season_matchdays(
     Ok(reply(&headers, &Matchdays { matchdays }))
 }
 
+/// A club.
 #[utoipa::path(
     get,
     path = "/v1/clubs/{id}",
@@ -436,6 +440,7 @@ pub async fn club(
     Ok(reply(&headers, &ClubView::from(club)))
 }
 
+/// Every player of the registry, of any season.
 #[utoipa::path(
     get,
     path = "/v1/players",
@@ -498,6 +503,7 @@ pub async fn players(
     Ok(reply(&headers, &PlayersPage { players, next }))
 }
 
+/// A player with their clubs.
 #[utoipa::path(
     get,
     path = "/v1/players/{id}",

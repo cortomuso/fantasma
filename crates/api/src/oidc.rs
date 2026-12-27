@@ -60,6 +60,7 @@ pub fn discovery(issuer: &str) -> serde_json::Value {
     })
 }
 
+/// The sign-in endpoints of this server and what they support, for an OAuth library to read.
 #[utoipa::path(
     get,
     path = "/.well-known/openid-configuration",
@@ -75,6 +76,7 @@ pub async fn configuration(State(state): State<AppState>, headers: HeaderMap) ->
     cached(&headers, body.clone(), etag, METADATA_CACHE_CONTROL)
 }
 
+/// The public keys that check this server's tokens.
 #[utoipa::path(
     get,
     path = "/.well-known/jwks.json",
@@ -407,6 +409,8 @@ fn consent_page(request: &AuthorizeRequest, raw: &str, token: &str) -> Response 
     page(StatusCode::OK, "Allow access", &body)
 }
 
+/// Where an app sends the browser to sign a person in. The person signs in, allows the app if they
+/// have not before, and goes back to it with a code.
 #[utoipa::path(
     get,
     path = "/oauth/authorize",
@@ -478,6 +482,7 @@ pub struct ConsentForm {
     token: String,
 }
 
+/// The Allow and Deny buttons of the consent page.
 #[utoipa::path(
     post,
     path = "/oauth/consent",
@@ -628,6 +633,7 @@ pub async fn userinfo_by_post(state: State<AppState>, headers: HeaderMap) -> Res
     userinfo(state, headers).await
 }
 
+/// Who signed in: the account's id and, with the `email` scope, its address.
 #[utoipa::path(
     get,
     path = "/oauth/userinfo",

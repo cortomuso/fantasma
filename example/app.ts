@@ -6,9 +6,11 @@ import { accessToken, finishSignIn, signIn, signOut } from './signin.js'
 
 const main = document.querySelector('main')!
 const status = document.querySelector('[role=status]')!
+// ANCHOR: configure
 const configuration = new Configuration({ basePath: server, accessToken })
 const leagues = new LeaguesApi(configuration)
 const registry = new RegistryApi(configuration)
+// ANCHOR_END: configure
 
 // The browser's Back button can bring the page back as it was left, waiting. Start again instead.
 addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
@@ -30,6 +32,7 @@ async function run(action: () => Promise<unknown>) {
   main.inert = false
 }
 
+// ANCHOR: explain
 async function explain(error: unknown): Promise<string> {
   if (error instanceof AuthorizationResponseError || error instanceof ResponseBodyError) {
     if (error.error === 'access_denied') return 'You did not allow this app to see your leagues.'
@@ -43,6 +46,7 @@ async function explain(error: unknown): Promise<string> {
   const problem: Problem | undefined = await error.response.json().catch(() => undefined)
   return problem?.detail ?? problem?.title ?? `Fantasma answered ${status}.`
 }
+// ANCHOR_END: explain
 
 function button(text: string, action: () => Promise<unknown>): HTMLElement {
   const element = document.createElement('button')
@@ -82,6 +86,7 @@ async function showLeagues() {
 async function section(league: LeagueView): Promise<HTMLElement> {
   const show = (...content: (string | Node)[]) => element('section', element('h2', league.name), ...content)
 
+  // ANCHOR: lineup
   const season = (await leagues.listLeagueSeasons({ leagueId: league.id })).seasons.at(-1)
   if (!season) return show('This league plays no season yet.')
   const at = { leagueId: league.id, leagueSeasonId: season.id }
@@ -106,6 +111,7 @@ async function section(league: LeagueView): Promise<HTMLElement> {
     await leagues.submitLineup({ ...where, newLineup: { starters, bench: [] } })
     await showLeagues()
   })
+  // ANCHOR_END: lineup
 
   return show(
     element('h3', `${team.name}, matchday ${next.number}`),
