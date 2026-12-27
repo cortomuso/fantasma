@@ -69,6 +69,10 @@ sdk-test:
 smoke:
     scripts/smoke.sh
 
+# A headless Chrome signs in to example/ and submits a lineup, against the image. `just example serve` leaves it all running to try by hand.
+example mode="browse":
+    nix develop .#example --command example/test/run.sh {{mode}}
+
 # Opens the release pull request: next version and changelog. Merging it publishes the image.
 release:
     test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"

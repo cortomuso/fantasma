@@ -29,6 +29,7 @@
           src = ./.;
           filter = path: type:
             path != toString ./sdk
+            && path != toString ./example
             && (craneLib.filterCargoSources path type
               || lib.hasSuffix ".sql" path
               || lib.hasSuffix ".json" path
@@ -94,6 +95,20 @@
             jq
           ];
           env.RUST_BACKTRACE = "1";
+        };
+
+        devShells.example = pkgs.mkShell {
+          packages = with pkgs; [
+            jq
+            openapi-generator-cli
+            nodejs
+            typescript
+            postgresql_18
+            openssl
+            curl
+            mailpit
+          ];
+          env.CHROME = "${pkgs.playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-linux64/chrome-headless-shell";
         };
 
         devShells.sdk = pkgs.mkShell {

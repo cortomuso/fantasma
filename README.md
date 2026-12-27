@@ -31,4 +31,6 @@ gh attestation verify oci://ghcr.io/cortomuso/fantasma:latest --repo cortomuso/f
 
 [Fantasma for Swift](sdk/swift/README.md), [Fantasma for Kotlin](sdk/kotlin/README.md) and [Fantasma for TypeScript](sdk/typescript/README.md) call the league API from an app. Any other language can use [`api/openapi.json`](api/openapi.json).
 
-The server is under the [AGPL-3.0](LICENSE). The code in `sdk/` is under the [MIT licence](sdk/LICENSE).
+[`example/`](example/README.md) is a small web app to copy. It signs in, shows a team and submits a lineup.
+
+The server is under the [AGPL-3.0](LICENSE). The code in `sdk/` and `example/` is under the [MIT licence](sdk/LICENSE).

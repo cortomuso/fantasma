@@ -1,0 +1,15 @@
+{
+  "name": "fantasma-example",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "tsc && node serve.js"
+  },
+  "dependencies": {
+    "oauth4webapi": "3.8.9"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}
