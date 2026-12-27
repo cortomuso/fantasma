@@ -66,8 +66,10 @@ export async function finishSignIn(): Promise<boolean> {
     metadata, client, oauth.None(), answer, redirectUri, verifier, options)
   const granted = await oauth.processAuthorizationCodeResponse(metadata, client, response)
   token = granted.access_token
-  // A minute early, so that a request does not arrive with a token that has just ended.
-  expiry = Date.now() + (granted.expires_in! - 60) * 1000
+  // A server may not say how long the token lasts. It is then used until a call answers 401.
+  const seconds = granted.expires_in ?? Infinity
+  // Early, so that a request does not arrive with a token that has just ended.
+  expiry = Date.now() + Math.max(seconds - 60, seconds / 2) * 1000
   return true
 }
 
