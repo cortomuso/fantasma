@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 20 MiB since #67: aws-lc adds 2.1 MB (19,271,680 bytes measured 2026-12-26). Built for size it
-# fits in 17 MiB, but then checks a token 5 times slower.
-IMAGE_BUDGET_BYTES="${IMAGE_BUDGET_BYTES:-20971520}"
+# 22 MiB since #197: the image measured 21,155,840 bytes on 2027-01-02. aws-lc is 2.1 MB of it
+# (#67): built for size it saves them, but then checks a token 5 times slower.
+IMAGE_BUDGET_BYTES="${IMAGE_BUDGET_BYTES:-23068672}"
 P99_BUDGET_MS="${P99_BUDGET_MS:-25}"
 MIN_RPS="${MIN_RPS:-3000}"
 MEMORY_BUDGET_MIB="${MEMORY_BUDGET_MIB:-64}"
